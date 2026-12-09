@@ -1,6 +1,6 @@
 # Roadmap: Strömungssimulation (Aero und Fluid)
 
-Stand: 2026-12-09 · Status: **Phase 0–3 abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md)) · Nächster Schritt: Phase 4 (Rechnen aus der Oberfläche)
+Stand: 2026-12-09 · Status: **Phase 0–4 abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md), [Phase 4](cfd/PHASE4.md)) · Nächster Schritt: turbulente Durchströmung robust machen, dann Phase 5 (Ergebnisse im 3D-Fenster)
 
 | Phase | Status |
 |---|---|
@@ -9,8 +9,10 @@ Stand: 2026-12-09 · Status: **Phase 0–3 abgeschlossen** ([Phase 0](cfd/PHASE0
 | 1 Datenmodell | ✓ 2026-12-09: Studien AERO/FLUID, Fluid-Bibliothek, Strömungs-Randbedingungen, Einstellungen, Re/Ma, Volumenstrom-Regelung ([Bericht](cfd/PHASE1_2.md)) |
 | 2 Strömungsgebiet | ✓ 2026-12-09: Windkanal, Hohlraum mit automatischen Deckeln, Bauteil als Fluid, Vorschau ([Bericht](cfd/PHASE1_2.md)) |
 | 3 Vernetzung | ✓ 2026-12-09: Tetraeder + eigene Prismenschichten (y⁺ ≈ 1, Auslauf in Spalten), Stufen grob/mittel/fein, Schnittanzeige; Rohr < 1,3 %, Kugel mittel 1,44 % / fein 0,41 % über die ganze Kette ([Bericht](cfd/PHASE3.md)) |
-| 4 Rechnen | **nächster Schritt** |
-| 5–10 | offen |
+| 4 Rechnen | ✓ 2026-12-09: SU2 aus der Oberfläche (Konfiguration aus der Studie, laminar/SST), Stopp, Live-Verlauf, Kräfte/Δp/Durchfluss; Kugel 1,27 %, Rohr 1,14 % über `run.py`. Offen: turbulente Durchströmung mit Umlenkung konvergiert nicht ([Bericht](cfd/PHASE4.md)) |
+| 4b Turbulenz robust | **nächster Schritt**: Rohrbogen SST zum Konvergieren bringen |
+| 5 Ergebnisse | danach |
+| 6–10 | offen |
 
 ## Ziel
 

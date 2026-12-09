@@ -116,6 +116,23 @@ w.chk_flow_mesh.setChecked(False)
 assert not any(n.startswith("dom_mesh") for n in w.viewer.plotter.actors)
 w.chk_flow_mesh.setChecked(True)
 
+# Phase 4: Rechnen (wenige Iterationen), Verlauf, Kennwerte
+w.study.flow.iterations = 40
+w.run_solve()                                    # Netz ist aktuell -> rechnet direkt
+wait()
+assert not errors, errors
+fr = w.flow_results[id(w.study)][0]
+print("Strömung Fluid:", fr.iterations, "It.,", f"Δp = {fr.dp:.3g} Pa,",
+      ", ".join(f"{k}: {o['Q'] * 60000:.3g} l/min" for k, o in fr.openings.items()))
+assert fr.iterations > 0 and fr.dp > 0 and set(fr.openings) == {"inlet_0", "outlet_1"}, fr
+assert len(w.conv_plot.it) >= 30, len(w.conv_plot.it)
+assert w.tbl_summary.rowCount() >= 5 and "Druckverlust" in w.tbl_summary.item(2, 0).text()
+assert w.right_tabs.isTabVisible(w._conv_tab)
+shot("fluid_rohrbogen_ergebnis.png")
+w.right_tabs.setCurrentIndex(w._conv_tab)
+shot("fluid_rohrbogen_verlauf.png")
+w.right_tabs.setCurrentIndex(0)
+
 # Änderung -> Gebiet als veraltet markiert
 w.flow_w["domain"].setCurrentIndex(1)
 assert "neu erzeugen" in w.lbl_domain.text()
@@ -153,8 +170,7 @@ assert "Ma = 0.087" in w.lbl_flow_info.text() or "Ma = 0,087" in w.lbl_flow_info
 w.viewer.view("iso")
 w.viewer.plotter.reset_camera()
 shot("aero_koerper.png")
-w.run_solve()                                    # erzeugt Gebiet (aktuell) und Netz
-wait()
+w.build_flow_mesh()
 wait()
 assert not errors, errors
 fm = w.flow_meshes[id(w.study)][0]
@@ -177,6 +193,23 @@ def look(focal, zoom):
 
 look(c, 8)
 shot("aero_koerper_netz.png")
+
+# Rechnen mit Abbruch: nach 15 Iterationen „Stopp“, Zwischenstand wird ausgewertet
+w.study.flow.iterations = 2000
+w.run_solve()
+assert w.btn_stop.isEnabled()
+loop_t = __import__("time").time()
+while len(w.conv_plot.it) < 15 and __import__("time").time() - loop_t < 300:
+    pump(5)
+shot("aero_koerper_rechnet.png")
+w.stop_flow()
+wait()
+assert not errors, errors
+fr = w.flow_results[id(w.study)][0]
+print("Aero abgebrochen nach", fr.iterations, "It.: c_W =", round(fr.forces["cd"], 4))
+assert fr.stopped and fr.iterations < 40 and not w.btn_stop.isEnabled(), (fr.stopped, fr.iterations)
+assert "Widerstand" in w.tbl_summary.item(2, 0).text()
+shot("aero_koerper_ergebnis.png")
 w._set_ribbon(1)
 shot("aero_ribbon_lasten.png")
 w.new_study(1 and "static")

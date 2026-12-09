@@ -123,5 +123,6 @@ _tools\python\     portables Python mit allen Paketen (nicht im Git)
 ```
 
 Einrichtung, Aufbau, Konventionen und Entscheidungen: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) ·
-Änderungen: [CHANGELOG.md](CHANGELOG.md) · Strömungssimulation (in Arbeit; die Studien Aero/Strömung erzeugen in der Oberfläche schon Gebiet und Netz mit Wandschichten):
+Änderungen: [CHANGELOG.md](CHANGELOG.md) · Strömungssimulation (in Arbeit; die Studien Aero/Strömung rechnen schon aus der Oberfläche – Kräfte, c_W, Druckverlust, Durchfluss;
+Ergebnisbilder folgen):
 [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md)

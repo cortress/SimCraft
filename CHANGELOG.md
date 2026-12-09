@@ -43,6 +43,22 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
   - Kugel Re 100: c_W 1,44 % (mittel), 0,41 % (fein).
 - Neue Tests: `cfd_mesh_test.py`; `cfd_validate.py rohr_netz / kugel_netz`.
 
+**Strömung: Phase 4 (Rechnen aus der Oberfläche)** ([Bericht](docs/cfd/PHASE4.md))
+- *Rechnen* löst Strömungsstudien vollständig: Gebiet → Netz → SU2 im Hintergrund.
+  - *Stopp* bricht ab und wertet den Zwischenstand aus.
+  - Neuer Reiter *Verlauf* mit Residuum und c_W live.
+- `src/simcraft/cfd/run.py`: SU2-Konfiguration aus der Studie (alle Randarten, laminar oder turbulent mit SST),
+  Volumenstrom-Regelung und Auswertung.
+  - Aero: Kräfte [N], c_W, c_A.
+  - Durchströmung: Druckverlust statisch und total, Volumenstrom je Öffnung.
+  - Beide: größte Geschwindigkeit.
+- Aero endet, sobald c_W stabil ist (Cauchy 10⁻⁴; gemessen −24 % Rechenzeit bei +0,02 % c_W).
+- Fester Boden bekommt Prismenschichten. Ohne sie verstopfte die SST-Bodengrenzschicht den Windkanal.
+- Auslässe werden um 5 hydraulische Durchmesser verlängert, damit am Druckauslass keine Rückströmung entsteht.
+- Fluid-Ergebnisse mit verletzter Massenbilanz (> 5 %) heißen in der Bewertung „Ergebnis unbrauchbar“.
+  - Bekannte Grenze: Turbulente Durchströmung mit Umlenkung (Rohrbogen, SST) konvergiert noch nicht.
+- Neuer Test `cfd_run_test.py`; `gui_flow_smoke.py` rechnet und bricht ab; `cfd_bench.py --base`.
+
 ## 0.3.0 – 2026-12-09 · „SimCraft“
 
 **Umbenennung FEMSim → SimCraft**

@@ -1,0 +1,169 @@
+"""Test Phase 4: Strömung rechnen mit cfd/run.py (Konfiguration aus der Studie, wie in der Oberfläche).
+
+Fälle (einzeln wählbar, Vorgabe alle):
+  kugel      Kugel Re 100, Netz mittel: c_W gegen Referenz 1,087 (< 2 %) – prüft Aero-Konfiguration und Kräfte
+  rohr       Rohr laminar Re 50, Volumenstrom 4 l/min geregelt, Netz grob: Durchfluss, Δp im Kernbereich
+             gegen Hagen-Poiseuille (< 2 %), Massenbilanz – prüft Fluid-Konfiguration und Auswertung
+  rohrbogen  Rohrbogen 10 l/min Wasser, turbulent (SST), Netz grob: Konvergenz, Massenbilanz, Δp plausibel
+  koerper    Körper 120 mm auf festem Boden, 30 m/s, turbulent (SST), Netz grob: Konvergenz, c_W plausibel
+Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_run_test.py [fall ...]
+"""
+from __future__ import annotations
+
+import math
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from simcraft import geometry as geom  # noqa: E402
+from simcraft.model import Study, BC, AERO, FLUID  # noqa: E402
+from simcraft.fluids import Fluid, FLUID_LIB  # noqa: E402
+from simcraft.cfd import domain, mesh, run, su2  # noqa: E402
+import cfd_validate as cv  # noqa: E402
+import gmsh  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SAMPLES = os.path.join(ROOT, "samples")
+WORK = os.path.join(ROOT, "cache", "cfd_run_test")
+fails = []
+
+
+def check(name, got, ref, tol=0.02):
+    err = abs(got - ref) / abs(ref)
+    good = err <= tol
+    if not good:
+        fails.append(name)
+    print(f"  [{'OK ' if good else 'FEHLER'}] {name}: {got:.6g} (Soll {ref:.6g}, Abw. {100 * err:.2f} %)")
+
+
+def ok(name, cond, info=""):
+    if not cond:
+        fails.append(name)
+    print(f"  [{'OK ' if cond else 'FEHLER'}] {name} {info}")
+
+
+def chain(name, step, st, level, must_converge=True):
+    d = os.path.join(WORK, name)
+    dom = domain.build(step, st, d)
+    m = mesh.build(dom, st, d, level, log=None)
+    print(f"     {m.summary()} ({m.seconds:.1f} s)")
+    its = []
+    t = time.time()
+    r = run.solve(st, dom, m, log=None, progress=lambda it, res, cd: its.append(it))
+    print(f"     SU2: {r.iterations} Iterationen, {time.time() - t:.0f} s, "
+          f"{'konvergiert' if r.converged else 'NICHT konvergiert'}")
+    for w in r.warnings:
+        print("     WARNUNG:", w)
+    for k, v in r.summary_rows():
+        print(f"       {k}: {v}")
+    ok("Fortschritt je Iteration gemeldet", len(its) >= r.iterations * 0.9, f"({len(its)} Meldungen)")
+    if must_converge:
+        ok("konvergiert", r.converged)
+    else:                       # turbulente Plausibilitätsfälle: Konvergenz wird berichtet, nicht verlangt
+        print(f"  [INFO] konvergiert: {'ja' if r.converged else 'nein (Hinweis in der Bewertung)'}")
+        ok("Warnung bei fehlender Konvergenz", r.converged or bool(r.warnings))
+    return d, dom, m, r
+
+
+def kugel():
+    D = 100.0
+    print("\nKugel Re 100 über run.solve (Netz mittel)")
+    step = cv._write_step("kugel_100.step", lambda occ: occ.addSphere(0, 0, 0, D / 2))
+    geom.load_cad(step)
+    st = Study(AERO)
+    st.flow.fluid = Fluid("Test", 1.0, 1e-3, 1000, 0.03)
+    st.flow.velocity, st.flow.upstream, st.flow.downstream, st.flow.side = 1.0, 10.0, 20.0, 10.0
+    d, dom, m, r = chain("kugel", step, st, "medium")
+    ok("laminar erkannt", not r.turbulent, f"(Re = {r.Re:.0f})")
+    check("c_W Kugel Re 100 (Johnson & Patel)", r.forces["cd"], 1.087)
+    check("Widerstand = c_W · ½ρU² · A [N]", r.forces["drag"], r.forces["cd"] * 0.5 * r.ref_area, 1e-6)
+    check("Stirnfläche = π D²/4 [m²]", r.ref_area, math.pi * 0.05 ** 2, 0.005)
+    ok("Auftrieb ≈ 0 (Symmetrie)", abs(r.forces["cl"]) < 0.01 * r.forces["cd"], f"(c_A = {r.forces['cl']:.2g})")
+
+
+def rohr():
+    D, L, rho, mu = 10.0, 100.0, 1000.0, 1e-3
+    q_lmin = 50 * mu / (rho * D * 1e-3) * math.pi * (D / 2e3) ** 2 * 60000       # Re 50
+    print(f"\nRohr laminar über run.solve (Netz grob, {q_lmin:.4g} l/min geregelt)")
+    step = cv._write_step("rohr_12_10.step", lambda occ: occ.cut([(3, occ.addCylinder(0, 0, 0, L, 0, 0, 6))],
+                                                                  [(3, occ.addCylinder(0, 0, 0, L, 0, 0, 5))]))
+    geo = geom.load_cad(step)
+    ends = sorted((f for f in geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0] - L / 2) > L / 2 - 1e-6),
+                  key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
+    st = Study(FLUID)
+    st.flow.fluid = Fluid("Test", rho, mu, 4000, 0.6)
+    st.bcs = [BC("inlet", faces=[ends[0]], value=q_lmin, flow_spec="volume"), BC("outlet", faces=[ends[-1]])]
+    d, dom, m, r = chain("rohr", step, st, "coarse")
+    q_soll = q_lmin / 60000
+    o_in, o_out = r.openings["inlet_0"], r.openings["outlet_1"]
+    # Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Phase 3: 0,94–1,12 %) -> 2 %
+    check("Volumenstrom Auslass = Sollwert [m³/s]", o_out["Q"], q_soll)
+    check("Massenbilanz Einlass = Auslass", o_in["Q"], o_out["Q"])
+    rs = su2.read_csv(os.path.join(r.case_dir, "restart.csv"))
+    x, y, z, p = rs["x"], rs["y"], rs["z"], rs["Pressure"]
+    h, R = m.h_wall * 1e-3, D / 2e3
+
+    def p_at(x0):
+        s = (np.abs(x - x0) < 0.6 * h) & (np.hypot(y, z) < 0.8 * R)
+        return p[s].mean()
+    dp = p_at(0.040) - p_at(0.090)
+    check("Δp Kern = 128 μ L Q / (π D⁴) [Pa]", dp, 128 * mu * 0.050 * o_out["Q"] / (math.pi * (D * 1e-3) ** 4))
+    hp_all = 128 * mu * L * 1e-3 * o_out["Q"] / (math.pi * (D * 1e-3) ** 4)
+    ok("Δp gesamt > Hagen-Poiseuille (Einlaufverlust)", hp_all < r.dp < 1.5 * hp_all,
+       f"({r.dp:.4g} Pa, HP {hp_all:.4g} Pa)")
+
+
+def rohrbogen():
+    print("\nRohrbogen 10 l/min Wasser, turbulent (Netz grob)")
+    p = os.path.join(SAMPLES, "rohrbogen.step")
+    geo = geom.load_cad(p)
+    ends = [f for f in geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0]) < 1e-6 or
+            abs(gmsh.model.occ.getCenterOfMass(2, f)[1] - 100.0) < 1e-6]
+    fin = min(ends, key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
+    fout = [f for f in ends if f != fin][0]
+    st = Study(FLUID)
+    st.bcs = [BC("inlet", faces=[fin], value=10.0, flow_spec="volume"), BC("outlet", faces=[fout])]
+    d, dom, m, r = chain("rohrbogen", p, st, "coarse", must_converge=False)
+    ok("turbulent (SST)", r.turbulent, f"(Re = {r.Re:.0f})")
+    # Bekannte Grenze (PHASE4): SST mit Umlenkung konvergiert auf groben Netzen nicht. Dann muss die Bewertung das
+    # Ergebnis als unbrauchbar kennzeichnen, statt Zahlen anzuzeigen.
+    if r.mass_error > run.MASS_TOL:
+        v = run.assess(r)
+        print(f"  [INFO] nicht auskonvergiert, Massenbilanz {100 * r.mass_error:.0f} % – bekannte Grenze")
+        ok("als unbrauchbar gekennzeichnet", v.color == "#FF5F4F" and "unbrauchbar" in v.headline, v.headline)
+        return
+    q = 10 / 60000
+    check("Volumenstrom Auslass = 10 l/min", r.openings["outlet_1"]["Q"], q)
+    check("Massenbilanz", r.openings["inlet_0"]["Q"], r.openings["outlet_1"]["Q"])
+    # Plausibilität: Blasius-Rohrreibung für die gestreckte Länge (≈ 2 × 80 mm + Bogen) ± Faktor 3
+    u = q / (math.pi * 0.01 ** 2)
+    fl = st.flow.fluid
+    Re = u * 0.02 / fl.nu
+    lam = 0.3164 * Re ** -0.25
+    dp_est = lam * 0.2 / 0.02 * 0.5 * fl.rho * u ** 2
+    ok("Δp plausibel (Blasius, Faktor 3)", dp_est / 3 < r.dp < 3 * dp_est, f"({r.dp:.4g} Pa, Schätzung {dp_est:.4g} Pa)")
+
+
+def koerper():
+    print("\nKörper 120 mm auf festem Boden, 30 m/s, turbulent (Netz grob)")
+    p = os.path.join(SAMPLES, "koerper.step")
+    geom.load_cad(p)
+    st = Study(AERO)
+    st.flow.ground, st.flow.velocity = "fixed", 30.0
+    d, dom, m, r = chain("koerper", p, st, "coarse", must_converge=False)
+    ok("turbulent (SST)", r.turbulent, f"(Re = {r.Re:.0f})")
+    ok("c_W plausibel (stumpfer Körper 0,2 … 1,5)", 0.2 < r.forces["cd"] < 1.5, f"(c_W = {r.forces['cd']:.3g})")
+
+
+CASES = {"kugel": kugel, "rohr": rohr, "rohrbogen": rohrbogen, "koerper": koerper}
+
+if __name__ == "__main__":
+    for n in sys.argv[1:] or list(CASES):
+        CASES[n]()
+    print()
+    print("ALLE RECHENTESTS BESTANDEN" if not fails else f"FEHLER: {fails}")
+    sys.exit(1 if fails else 0)

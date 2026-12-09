@@ -1,7 +1,9 @@
 """Rechenzeit-Messung SU2: gleiche Kugel (Re 100, ~73 k Knoten) mit verschiedenen Löser-Einstellungen.
 
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_bench.py [variante ...]
+Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_bench.py [--base Fallordner] [variante ...]
 Voraussetzung: cfd_validate.py kugel wurde einmal gerechnet (Netz in cache\\cfd_validate\\kugel_hs0.0125_hw0.04).
+Phase 4: --base kugel_100_medium (Netzkette, 340 k Knoten, aus cfd_validate.py kugel_netz=medium) mit den
+Varianten netz_*.
 Ergebnis je Variante: Gesamtzeit, Iterationen, Zeit je Iteration, c_W.
 """
 from __future__ import annotations
@@ -40,6 +42,15 @@ VARIANTS = {
                             "HISTORY_OUTPUT": "( ITER, RMS_RES, REL_RMS_RES, AERO_COEFF )"}),
     "cauchy_lusgs": (8, {**CAUCHY, "LINEAR_SOLVER_PREC": "LU_SGS"}),
     "cauchy_lusgs_t16": (16, {**CAUCHY, "LINEAR_SOLVER_PREC": "LU_SGS"}),
+    # Netzkette (Basis wie cfd_validate kugel_netz: rms[P] < 10⁻¹⁰, LU_SGS, CFL 1000)
+    "netz_basis": (8, {}),
+    "netz_abs9": (8, {"CONV_RESIDUAL_MINVAL": -9}),
+    "netz_cauchy4": (8, {"CONV_FIELD": "DRAG", "CONV_CAUCHY_ELEMS": 10, "CONV_CAUCHY_EPS": 1e-4,
+                         "CONV_STARTITER": 10}),
+    "netz_cauchy5": (8, {"CONV_FIELD": "DRAG", "CONV_CAUCHY_ELEMS": 10, "CONV_CAUCHY_EPS": 1e-5,
+                         "CONV_STARTITER": 10}),
+    "netz_t16": (16, {}),
+    "netz_cfl1e4": (8, {"CFL_NUMBER": 1e4}),
 }
 
 
@@ -68,5 +79,10 @@ def bench(name):
 
 
 if __name__ == "__main__":
-    for v in sys.argv[1:] or list(VARIANTS):
+    args = sys.argv[1:]
+    if args[:1] == ["--base"]:
+        BASE = os.path.join(ROOT, "cache", "cfd_validate", args[1])
+        OUT = os.path.join(ROOT, "cache", "cfd_bench", args[1])
+        args = args[2:]
+    for v in args or list(VARIANTS):
         bench(v)

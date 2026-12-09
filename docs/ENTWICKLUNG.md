@@ -40,6 +40,8 @@ src/simcraft/
   cfd/su2.py                 Strömung: SU2 starten, Konfiguration, CSV/Netz-Marker lesen, Volumenstrom, Regelung
   cfd/domain.py              Strömungsgebiet: Windkanal (AERO), Hohlraum mit Deckeln / Bauteil als Fluid (FLUID)
   cfd/mesh.py                Strömungsnetz: Tetraeder + eigene Prismenschichten (y⁺-Rechner), Stufen, .su2
+  cfd/run.py                 Strömung rechnen: SU2-Konfiguration aus der Studie, Lauf mit Fortschritt/Stopp, Kennwerte
+  gui/convergence.py         Live-Verlauf (Residuum, c_W) im Reiter „Verlauf“
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
   gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
   gui/viewer.py              3D-Ansicht (pyvistaqt): Flächenauswahl, Ergebnisse, Animation, Ansichtswürfel, Projektion
@@ -51,6 +53,7 @@ src/tests/cfd_validate.py    Strömung gegen exakte Lösungen/Benchmarks (Rohr, 
 src/tests/cfd_bench.py       Rechenzeit-Messung SU2 (Threads, Vorkonditionierer, Mehrgitter, Konvergenz)
 src/tests/cfd_domain_test.py Strömungsgebiet (Volumen, Stirnflächen, Randgruppen)
 src/tests/cfd_mesh_test.py   Strömungsnetz (y⁺-Rechner, Volumen, Zellen positiv, Schichten, Marker, SU2 liest)
+src/tests/cfd_run_test.py    Strömung rechnen über run.py (Kugel, Rohr < 2 %; Rohrbogen, Körper turbulent plausibel)
 src/tests/gui_flow_smoke.py  Oberflächentest Strömung (Studien, Randbedingungen, Gebiet, Netz, Speichern)
 build/make_flow_samples.py   samples/rohrbogen.step, samples/koerper.step
 build/setup.ps1              Entwicklungsumgebung einrichten
@@ -143,6 +146,11 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Prismenschichten selbst erzeugen (Normalen, Strahltest, Glättung), gmsh HXT füllt den Kern | `extrudeBoundaryLayer` scheitert an Nähten; kein snappyHexMesh nötig ([PHASE3](cfd/PHASE3.md)) |
 | 2026-12-09 | Schichten laufen in Spalten/Berührstellen aus (Pyramiden/Tetraeder) statt Abbruch | echte Teile haben ständig Spalte; Rest behält die Schichten |
 | 2026-12-09 | Netz-Nachweis < 2 % ab Stufe „mittel“; „grob“ ist zum Ausprobieren | Kugel grob 2,37 %, mittel 1,44 % |
+| 2026-12-09 | Aero-Abbruch nach Cauchy-Kriterium auf c_W (10⁻⁴), Durchströmung relativer Residuenabfall | −24 % Zeit bei +0,02 % c_W ([PHASE4](cfd/PHASE4.md)) |
+| 2026-12-09 | SST: Venkatakrishnan-Limiter (Koeffizient 20), adaptive CFL; laminar unverändert ohne Limiter | MUSCL ohne Limiter divergiert an y⁺≈1-Zellen; 0,05 macht 1. Ordnung |
+| 2026-12-09 | Auslässe um 5 D_h verlängern, Druck an der Bauteil-Öffnung messen | Rückströmung am Druckauslass hinter Bögen machte SU2 instabil |
+| 2026-12-09 | Fluid-Ergebnis mit > 5 % Massenbilanzfehler als „unbrauchbar“ kennzeichnen | nicht auskonvergierte Felder lieferten z. B. −23 bar |
+| 2026-12-09 | Fester Boden mit Prismenschichten statt Wandfunktion | ohne Schichten verstopft die SST-Bodengrenzschicht den Kanal; Wandfunktionen stürzen ab |
 
 ## 7. Offene Punkte
 
@@ -150,21 +158,20 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
-- Strömung: Phase 0–3 abgeschlossen. Nächster Schritt **Phase 4 (Rechnen aus der Oberfläche)** –
-  [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE3.md](cfd/PHASE3.md). *Rechnen* erzeugt bei
-  Strömungsstudien vorerst Gebiet und Netz.
-- Netz: Der Boden bekommt keine Wandschichten. Körper liegen genau auf dem Boden (Spitzwinkel, Schichten laufen
-  dort aus) – evtl. kleiner Abstand in Phase 2.
+- Strömung: Phase 0–4 abgeschlossen. Nächster Schritt **Phase 5 (Ergebnisse im 3D-Fenster)** –
+  [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE4.md](cfd/PHASE4.md).
+- Turbulente Fälle (SST) sind nur auf Plausibilität geprüft; Referenzfälle (ebene Platte, NACA 0012) fehlen.
+  Stumpfe Körper konvergieren mit SST langsam (siehe PHASE4 „Offen“).
+- Netz: Körper liegen genau auf dem Boden (Spitzwinkel, Schichten laufen dort aus) – evtl. kleiner Abstand in Phase 2.
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
-- Rechenzeit: Mehrgitter, CFL 10⁴ und Abbruch nach Cauchy-Kriterium auf c_W noch nicht gemessen
-  ([cfd/PHASE1_2.md](cfd/PHASE1_2.md#1-rechenzeit-su2)) – vor Phase 4 nachholen.
-- Volumenstrom-Regelung trifft den Sollwert im Rohr auf 0,8 % (Messung am Einlassrand); in Phase 4 verfeinern.
+- Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
+- Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
 
-## 8. Übergabe / Weitermachen (Stand 2026-12-09, Phase 3 fertig)
+## 8. Übergabe / Weitermachen (Stand 2026-12-09, Phase 4 fertig)
 
-Letzter Stand: Phase 0–3 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_domain_test.py`,
-`cfd_mesh_test.py grob --su2`, `gui_flow_smoke.py`, `cfd_validate.py rohr_netz=… kugel_netz=medium`). Auf dem anderen Rechner:
+Letzter Stand: Phase 0–4 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_domain_test.py`,
+`cfd_mesh_test.py grob --su2`, `cfd_run_test.py rohr kugel`, `gui_flow_smoke.py`). Auf dem anderen Rechner:
 
 ```powershell
 git pull
@@ -175,14 +182,19 @@ cd src
 ```
 
 Nächste Arbeit, in dieser Reihenfolge:
-1. Rechenzeit-Varianten messen, vor allem den Cauchy-Abbruch auf c_W (Befehl in [cfd/PHASE1_2.md](cfd/PHASE1_2.md)).
-   Das ist wichtig, weil das mittlere Kugelnetz 102 s braucht.
-2. **Phase 4 – Rechnen aus der Oberfläche:** SU2 im Worker auf `FlowMesh.su2` mit Markern = Gruppennamen,
-   Fortschritt (Live-Residuen/Kräfte), Abbruch, Regelung für Volumen-/Massenstrom, SST bei turbulent.
+0. **Turbulente Durchströmung robust machen:** Der Rohrbogen mit SST konvergiert nicht (Bewertung zeigt „Ergebnis
+   unbrauchbar“). Untersuchungsplan in [cfd/PHASE4.md](cfd/PHASE4.md) („Offen“), Testskript-Vorlage:
+   `cfd_run_test.py rohrbogen`.
+1. **Phase 5 – Ergebnisse im 3D-Fenster:** `…\solve\restart.csv` (Knotenwerte p, u, k, ω in Netz-Reihenfolge
+   nach `PointID`) auf `mesh_view.npz` abbilden. Druck/c_p auf der Wand, Geschwindigkeit auf Schnittebenen mit
+   Regler, Stromlinien (pyvista `streamlines`), Wandschubspannung/y⁺ (SU2: `OUTPUT_FILES` um `SURFACE_CSV`
+   ergänzen).
+2. Turbulente Konvergenz stumpfer Körper verbessern (siehe [cfd/PHASE4.md](cfd/PHASE4.md) „Offen“), danach
+   turbulente Referenzfälle (ebene Platte, NACA 0012).
 
 Wichtige Einstiegspunkte:
 - `simcraft/cfd/domain.py` (`build`, `FlowDomain.groups`)
 - `simcraft/cfd/mesh.py` (`build`, `FlowMesh`, `layer_spec`, `mesh_sizes`)
-- `simcraft/cfd/su2.py` (`inc_base`, `run`, `regulate_inflow`, `flow_rate`)
-- `gui/main_window.py` (`build_domain`, `build_flow_mesh`, `_draw_flow_mesh`, `run_solve`, Karte `_build_flow_card`)
-- Vorlage für die SU2-Konfiguration auf dem Netz: `tests/cfd_validate.py` (`rohr_netz`, `kugel_netz`)
+- `simcraft/cfd/run.py` (`make_config`, `solve`, `evaluate`, `FlowResult`, `assess`)
+- `simcraft/cfd/su2.py` (`inc_base`, `run` mit `on_history`/`stop`, `regulate_inflow`, `flow_rate`)
+- `gui/main_window.py` (`build_domain`, `build_flow_mesh`, `run_flow`, `stop_flow`, `_show_flow_result`)

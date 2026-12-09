@@ -51,7 +51,14 @@ fout = [f for f in ends if f != fin][0]
 st.bcs = [BC("inlet", faces=[fin], value=5.0, flow_spec="volume"), BC("outlet", faces=[fout])]
 dom = domain.build(p, st, os.path.join(WORK, "rohr"))
 print(" ", dom.summary())
-check("Fluidvolumen [mm³] = π Ri² · Rohrlänge", dom.volume, math.pi * 10 ** 2 * (120 + math.pi / 2 * 40))
+def ext_vol(d):
+    """Volumen der Auslass-Verlängerungen (Querschnitt × Länge)."""
+    return sum(d.areas[g] / len(pl) * e[3] for g, pl in d.outlet_planes.items() for e in pl)
+
+
+check("Auslass verlängert um 5 D_h [mm]", dom.outlet_planes["outlet_1"][0][3], 5 * 20.0)
+check("Fluidvolumen [mm³] = π Ri² · Rohrlänge (+ Verlängerung)", dom.volume - ext_vol(dom),
+      math.pi * 10 ** 2 * (120 + math.pi / 2 * 40))
 assert set(dom.groups) == {"inlet_0", "outlet_1", "wall"}, dom.groups
 assert gmsh.model.getCurrent() == "simcraft", gmsh.model.getCurrent()
 assert len(geo.faces) == len(gmsh.model.getEntities(2)), "Bauteilmodell verändert"
@@ -64,7 +71,8 @@ st2.flow.domain = "solid"
 st2.bcs = [BC("inlet", faces=[fin]), BC("outlet", faces=[fout])]
 dom2 = domain.build(p, st2, os.path.join(WORK, "solid"))
 print(" ", dom2.summary())
-check("Volumen = Bauteilvolumen [mm³]", dom2.volume, math.pi * (12 ** 2 - 10 ** 2) * (120 + math.pi / 2 * 40))
+check("Volumen = Bauteilvolumen [mm³] (+ Verlängerung)", dom2.volume - ext_vol(dom2),
+      math.pi * (12 ** 2 - 10 ** 2) * (120 + math.pi / 2 * 40))
 assert {"inlet_0", "outlet_1", "wall"} <= set(dom2.groups), dom2.groups
 
 print("\nKörper – Windkanal in +X mit Boden")

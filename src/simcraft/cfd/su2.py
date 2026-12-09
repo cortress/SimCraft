@@ -58,23 +58,63 @@ def read_cfg(path: str) -> dict:
     return out
 
 
-def run(case_dir: str, cfg: str = "case.cfg", threads: int | None = None, log=print, stop=None) -> int:
-    """Startet SU2_CFD im Fallordner, gibt die Ausgabe zeilenweise an `log`. `stop()` -> True bricht ab."""
+def run(case_dir: str, cfg: str = "case.cfg", threads: int | None = None, log=print, stop=None,
+        on_history=None, history="history.csv") -> int:
+    """Startet SU2_CFD im Fallordner, gibt die Ausgabe zeilenweise an `log`. `stop()` -> True bricht ab.
+
+    `on_history(zeile: dict)` bekommt jede neue Zeile der Verlaufsdatei. SU2 schreibt history.csv je Iteration,
+    die Bildschirmausgabe in eine Pipe dagegen blockweise gepuffert (~60 Iterationen) – Fortschritt und Abbruch
+    laufen deshalb über die Datei (Abfrage alle 0,25 s), die Ausgabe in einem eigenen Thread ins Protokoll."""
+    import threading
+    import time as _time
     # Vorgabe: physische Kerne (= logische/2). Gemessen: 16 logische Threads langsamer als 8
     threads = threads or max(1, (os.cpu_count() or 2) // 2)
     cmd = [su2_exe(), "-t", str(threads), cfg]
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    hist_path = os.path.join(case_dir, history)
+    if on_history and os.path.exists(hist_path):
+        os.remove(hist_path)
     with open(os.path.join(case_dir, "su2.log"), "w", encoding="utf-8", errors="replace") as lf:
         p = subprocess.Popen(cmd, cwd=case_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, errors="replace", creationflags=flags)
-        for line in p.stdout:
-            lf.write(line)
-            if log:
-                log(line.rstrip())
+
+        def drain():
+            for line in p.stdout:
+                lf.write(line)
+                if log:
+                    log(line.rstrip())
+        t = threading.Thread(target=drain, daemon=True)
+        t.start()
+        head, pos, buf = None, 0, ""
+        while True:
+            done = p.poll() is not None
             if stop and stop():
                 p.kill()
                 break
+            if on_history and os.path.exists(hist_path):
+                try:
+                    with open(hist_path, encoding="ascii", errors="replace") as hf:
+                        hf.seek(pos)
+                        chunk = hf.read()
+                        pos = hf.tell()
+                except OSError:
+                    chunk = ""
+                buf += chunk
+                *lines, buf = buf.split("\n")
+                for ln in lines:
+                    cells = [c.strip().strip('"').strip() for c in ln.split(",")]
+                    if head is None:
+                        head = cells
+                        continue
+                    try:
+                        on_history(dict(zip(head, map(float, cells))))
+                    except ValueError:
+                        pass
+            if done:
+                break
+            _time.sleep(0.25)
         rc = p.wait()
+        t.join(timeout=5)
     return rc
 
 
@@ -83,7 +123,15 @@ def read_csv(path: str) -> dict[str, np.ndarray]:
     with open(path, newline="") as f:
         rows = list(csv.reader(f))
     head = [h.strip().strip('"').strip() for h in rows[0]]
-    data = np.array([[float(x) for x in r] for r in rows[1:] if r], dtype=float)
+    good = []
+    for r in rows[1:]:                    # nach Abbruch kann die letzte Zeile unvollständig sein
+        if len(r) != len(head):
+            continue
+        try:
+            good.append([float(x) for x in r])
+        except ValueError:
+            continue
+    data = np.array(good, dtype=float).reshape(-1, len(head))
     return {h: data[:, i] for i, h in enumerate(head)}
 
 
@@ -136,7 +184,7 @@ def flow_rate(restart: dict, elems: np.ndarray) -> float:
 
 
 def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads=None, log=print,
-                    tol=0.005, rounds=5, stop=None) -> dict[str, tuple[float, float]]:
+                    tol=0.005, rounds=5, stop=None, on_history=None) -> dict[str, tuple[float, float]]:
     """Rechnet so lange mit Restart weiter, bis jeder Einlass seinen Soll-Volumenstrom [m³/s] auf `tol` trifft.
 
     Grund (Phase 0): SU2 speichert Werte an Knoten; die Knoten am Rand Einlass/Wand haften, eine reine
@@ -149,12 +197,18 @@ def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads
     res = {}
     for r in range(rounds):
         write_cfg(os.path.join(case_dir, "case.cfg"), cfg)
-        rc = run(case_dir, threads=threads, log=log, stop=stop)
-        if rc != 0:
-            raise RuntimeError(f"SU2 Fehlercode {rc} (siehe su2.log)")
+        rc = run(case_dir, threads=threads, log=log, stop=stop, on_history=on_history)
         if stop and stop():
             break
+        if rc != 0:
+            raise RuntimeError(f"SU2 Fehlercode {rc} (siehe su2.log)")
         rs = read_csv(os.path.join(case_dir, cfg.get("RESTART_FILENAME", "restart.csv")))
+        with open(os.path.join(case_dir, "su2.log"), encoding="utf-8", errors="replace") as lf:
+            if "All convergence criteria satisfied" not in lf.read():
+                # nicht auskonvergiert: Durchfluss-Messung unsicher, Nachregeln schaukelt auf (Rohrbogen SST)
+                if log:
+                    log("Volumenstrom-Regelung: Rechnung nicht konvergiert – keine weitere Runde.")
+                return res
         worst = 0.0
         for i in range(0, len(inl), 6):
             name = inl[i]
@@ -163,6 +217,11 @@ def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads
             q = flow_rate(rs, mk[name])
             res[name] = (q, float(inl[i + 2]))
             ratio = targets[name] / q if q > 0 else 1.0
+            if not 0.7 <= ratio <= 1.4:
+                # Feld nicht auskonvergiert (Messung unbrauchbar): nicht nachregeln, sonst schaukelt es sich auf
+                if log:
+                    log(f"Volumenstrom-Regelung: Messwert {name} unplausibel (Faktor {ratio:.2f}), keine Korrektur.")
+                return res
             worst = max(worst, abs(ratio - 1))
             inl[i + 2] = float(inl[i + 2]) * ratio
         if log:
@@ -171,6 +230,16 @@ def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads
             break
         cfg = dict(cfg, MARKER_INLET=tuple(inl), RESTART_SOL=True, READ_BINARY_RESTART=False,
                    SOLUTION_FILENAME=cfg.get("RESTART_FILENAME", "restart.csv"))
+        if r == 0:
+            # Folgerunden starten aus der fast fertigen Lösung. Ein relatives Kriterium (REL_RMS_*) zählt ab dem
+            # Neustart und verlangt dann noch einmal volle Größenordnungen -> jede Runde liefe bis ITER (Rohrbogen
+            # SST: 5 × 2000). Daher: absolutes Ziel = in Runde 1 erreichtes Residuum, Iterationen begrenzt.
+            try:
+                reached = float(read_csv(os.path.join(case_dir, "history.csv"))["rms[P]"][-1])
+                cfg.update({"CONV_FIELD": "RMS_PRESSURE", "CONV_RESIDUAL_MINVAL": reached, "CONV_STARTITER": 10})
+            except (OSError, KeyError, IndexError, ValueError):
+                pass
+            cfg["ITER"] = max(200, int(cfg.get("ITER", 2000)) // 4)
     return res
 
 

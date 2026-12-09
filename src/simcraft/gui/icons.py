@@ -48,6 +48,7 @@ _P = {
     "left": '<path d="M5 5h10l4 3v11H9l-4-3z"/>',
     "right": '<path d="M19 5H9L5 8v11h10l4-3z"/>',
     "pause": '<path d="M8 5v14M16 5v14"/>',
+    "stop": '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     "first": '<path d="M6 5v14M18 6l-9 6 9 6z"/>',
     "last": '<path d="M18 5v14M6 6l9 6-9 6z"/>',
     "prev": '<path d="M15 6l-6 6 6 6"/>',

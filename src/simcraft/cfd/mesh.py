@@ -34,6 +34,9 @@ from .domain import FlowDomain, _Model
 
 LEVELS = {"coarse": ("Grob", 1.6), "medium": ("Mittel", 1.0), "fine": ("Fein", 0.65)}
 LAYER_GROUPS = ("wall",)                 # haftende Wände bekommen Prismenschichten
+# Fester Boden (Aero) ebenfalls: SST braucht an jeder haftenden Wand y⁺ ≈ 1. Ohne Schichten liegt die erste
+# Bodenzelle ~50 mm hoch, ω an der Wand wird winzig, die Wirbelviskosität riesig und die Bodengrenzschicht
+# verstopft den Kanal (Körper 30 m/s: Kern 30 -> 40 m/s, 600 Pa Druckabfall). SU2-Wandfunktionen stürzen ab.
 
 
 # ================================================================== Kennzahlen, y⁺
@@ -276,8 +279,9 @@ def build(dom: FlowDomain, study: Study, out_dir: str, level: str = "medium", la
     if log:
         log(f"Netz {LEVELS[level][0]}: Wand {h_wall:.3g} mm, außen {h_far:.3g} mm"
             + (f", {spec.n} Schichten ab {spec.first * 1000:.3g} µm" if spec.n else ", ohne Wandschichten"))
+    groups = LAYER_GROUPS + ("ground",) if dom.kind == AERO and study.flow.ground == "fixed" else LAYER_GROUPS
     try:
-        _mesh(dom, spec, h_wall, h_far, h_wake, res, log)
+        _mesh(dom, spec, h_wall, h_far, h_wake, res, log, groups)
     except _LayerError as e:
         if not spec.n:
             raise
@@ -286,7 +290,7 @@ def build(dom: FlowDomain, study: Study, out_dir: str, level: str = "medium", la
         if log:
             log("WARNUNG: " + res.warnings[-1])
         spec = LayerSpec()
-        _mesh(dom, spec, h_wall, h_far, h_wake, res, log)
+        _mesh(dom, spec, h_wall, h_far, h_wake, res, log, groups)
     res.layers = asdict(spec) | {"total": spec.total}
     if spec.n:                                             # Schätzung y⁺ der ersten Zelle (Vorgabedicke)
         res.layers["y_plus"] = y_plus_of(spec.first / 1000, U, L, fl.nu, dom.kind != AERO)
@@ -302,7 +306,7 @@ class _LayerError(RuntimeError):
 _runs = [0]
 
 
-def _mesh(dom, spec, h_wall, h_far, h_wake, res: FlowMesh, log):
+def _mesh(dom, spec, h_wall, h_far, h_wake, res: FlowMesh, log, groups=LAYER_GROUPS):
     _runs[0] += 1                                          # eigener Modellname je Versuch (nach HXT-Fehlern
     with _Model(f"cfd_mesh_{_runs[0]}"):                   # blieb ein gleichnamiges Modell leer)
         gmsh.option.setNumber("Mesh.ElementOrder", 1)
@@ -319,9 +323,8 @@ def _mesh(dom, spec, h_wall, h_far, h_wake, res: FlowMesh, log):
                 sign[abs(t)] = 1 if t > 0 else -1
                 count[abs(t)] = count.get(abs(t), 0) + 1
         faces = [f for f in sign if count[f] == 1]
-        layered = [f for f in faces if group_of.get(f, "wall") in LAYER_GROUPS] if spec.n else []
-        _size_fields(dom, layered or [f for f in faces if group_of.get(f, "wall") == "wall"],
-                     h_wall, h_far, h_wake)
+        layered = [f for f in faces if group_of.get(f, "wall") in groups] if spec.n else []
+        _size_fields(dom, [f for f in faces if group_of.get(f, "wall") == "wall"], h_wall, h_far, h_wake)
         gmsh.model.mesh.generate(2)
 
         tags, xyz, _ = gmsh.model.mesh.getNodes()

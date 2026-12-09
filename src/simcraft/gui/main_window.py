@@ -57,6 +57,7 @@ class Worker(QThread):
     log = Signal(str)
     done = Signal(object)
     failed = Signal(str)
+    progress = Signal(object)            # Strömung: (Iteration, Werte) je SU2-Iteration
 
     def __init__(self, fn, *args):
         super().__init__()
@@ -216,6 +217,8 @@ class MainWindow(QMainWindow):
         self.results: dict[int, Result] = {}
         self.domains: dict[int, tuple] = {}    # id(Studie) -> (FlowDomain, Vorschau, Signatur)
         self.flow_meshes: dict[int, tuple] = {}  # id(Studie) -> (FlowMesh, Anzeigedaten, Signatur)
+        self.flow_results: dict[int, tuple] = {}  # id(Studie) -> (FlowResult, Signatur des Netzes)
+        self._stop_flow = False
         self.cur = 0
         self.selection: set[int] = set()
         self.worker: Worker | None = None
@@ -439,9 +442,13 @@ class MainWindow(QMainWindow):
         self.btn_domain = ribbon_button("Gebiet", "domain", "Strömungsgebiet erzeugen und anzeigen "
                                         "(Windkanal bzw. Innenraum)")
         self.btn_domain.clicked.connect(lambda: self.build_domain())
+        self.btn_stop = ribbon_button("Stopp", "stop", "Strömungsrechnung abbrechen (Zwischenstand bleibt)")
+        self.btn_stop.clicked.connect(lambda: self.stop_flow())
+        self.btn_stop.setEnabled(False)
         return self._ribbon_page(ribbon_group("Datei", self.btn_open, bp, bs), vsep(),
                                  ribbon_group("Neue Studie", *news, bd), vsep(),
-                                 ribbon_group("Berechnen", self.btn_domain, self.btn_mesh, self.btn_solve))
+                                 ribbon_group("Berechnen", self.btn_domain, self.btn_mesh, self.btn_solve,
+                                              self.btn_stop))
 
     _BC_SHORT = {"fixed": ("Einspannung", "fixed"), "displacement": ("Lager", "displacement"),
                  "force": ("Kraft", "force"), "pressure": ("Druck", "pressure"),
@@ -811,6 +818,11 @@ class MainWindow(QMainWindow):
         self.txt_log = QPlainTextEdit()
         self.txt_log.setReadOnly(True)
         tabs.addTab(self.txt_log, "Protokoll")
+        from .convergence import ConvergencePlot
+        self.conv_plot = ConvergencePlot()
+        tabs.addTab(self.conv_plot, "Verlauf")
+        self._conv_tab = tabs.indexOf(self.conv_plot)
+        tabs.setTabVisible(self._conv_tab, False)
         il.addWidget(tabs)
         pl.addWidget(inner, 1)
         self._show_assessment(None)
@@ -924,9 +936,10 @@ class MainWindow(QMainWindow):
             cl.addWidget(tx)
             rl.addWidget(col_w, 1)
             lay.addWidget(row)
-        pdf = button("PDF-Bericht erstellen", "pdf")
-        pdf.clicked.connect(lambda: self.export_pdf())
-        lay.addWidget(pdf, 0, Qt.AlignLeft)
+        if getattr(a, "pdf", True):
+            pdf = button("PDF-Bericht erstellen", "pdf")
+            pdf.clicked.connect(lambda: self.export_pdf())
+            lay.addWidget(pdf, 0, Qt.AlignLeft)
         lay.addStretch(1)
 
     def _bc_nodes(self, r) -> dict:
@@ -1027,6 +1040,7 @@ class MainWindow(QMainWindow):
         self._t0 = time.perf_counter()
         self.worker = Worker(fn, *args)
         self.worker.log.connect(self.log)
+        self.worker.progress.connect(self._on_flow_progress)
         self.worker.done.connect(on_done)
         self.worker.failed.connect(lambda m: self._error("Fehler", m))
         self.worker.finished.connect(self._worker_finished)
@@ -1035,6 +1049,7 @@ class MainWindow(QMainWindow):
     def _worker_finished(self):
         for b in (self.btn_open, self.btn_mesh, self.btn_solve):
             b.setEnabled(True)
+        self.btn_stop.setEnabled(False)
         self.progress.hide()
 
     # =========================================================== Datei
@@ -1060,6 +1075,7 @@ class MainWindow(QMainWindow):
             self.results.clear()
             self.domains.clear()
             self.flow_meshes.clear()
+            self.flow_results.clear()
             self.preview = (pts, ftris)
             if not keep_studies:
                 self.studies = [Study(STATIC, name="Statik 1")]
@@ -1218,6 +1234,8 @@ class MainWindow(QMainWindow):
         self.card_flow.setVisible(st.is_flow)
         self.card_mat.setVisible(not st.is_flow)
         self.btn_domain.setVisible(st.is_flow)
+        self.btn_stop.setVisible(st.is_flow)
+        self.right_tabs.setTabVisible(self._conv_tab, st.is_flow)
         self.btn_mesh.setToolTip("Strömungsnetz erzeugen (Tetraeder + Wandschichten)" if st.is_flow
                                  else "Netz erzeugen")
         if st.is_flow:
@@ -1257,6 +1275,10 @@ class MainWindow(QMainWindow):
             self._show_assessment(None)
             if self.viewer.mode == "result":
                 self._show_geometry(reset_camera=False)
+            fr = self.flow_results.get(id(st)) if st.is_flow else None
+            if fr is not None:
+                self.conv_plot.clear()
+                self._show_flow_result(fr[0])
 
     # ========================================================= Strömung
     def _build_flow_card(self):
@@ -2476,14 +2498,10 @@ class MainWindow(QMainWindow):
         if self.study.is_flow:
             st = self.study
             ent = self.flow_meshes.get(id(st))
-            info = lambda: QMessageBox.information(  # noqa: E731
-                self, "Strömung", "Strömungsgebiet und Netz sind erzeugt (siehe 3D-Fenster und Protokoll).\n\n"
-                "Das Rechnen der Strömung aus der Oberfläche folgt in der nächsten Ausbaustufe (Phase 4, "
-                "siehe docs/ROADMAP-CFD.md).")
             if ent is not None and ent[2] == self._mesh_signature(st):
-                info()
+                self.run_flow()
             else:
-                self.build_flow_mesh(then=info)
+                self.build_flow_mesh(then=self.run_flow)
             return
         if self.fe is None:
             self.run_mesh(then=self.run_solve)
@@ -2511,6 +2529,68 @@ class MainWindow(QMainWindow):
             if self.study is st:
                 self._fill_result_ui(r, fresh=True)
         self._start(job, (self.fe, st, thermal), done, "Rechne …")
+
+    # ================================================== Strömung rechnen
+    def run_flow(self):
+        """Phase 4: SU2 im Hintergrund auf dem aktuellen Strömungsnetz; Fortschritt im Reiter „Verlauf“."""
+        if self._busy():
+            return
+        st = self.study
+        ent, dent = self.flow_meshes.get(id(st)), self.domains.get(id(st))
+        if ent is None or dent is None:
+            return
+        from ..cfd import run as cfd_run
+        fmesh, dom, sig = ent[0], dent[0], ent[2]
+        self._stop_flow = False
+        self.conv_plot.clear()
+        self._conv_last, self._conv_off = -1, 0
+        self.right_tabs.setTabVisible(self._conv_tab, True)
+        self.right_tabs.setCurrentIndex(self._conv_tab)
+        def job(log):
+            w = self.worker
+            return cfd_run.solve(st, dom, fmesh, log=log, stop=lambda: self._stop_flow,
+                                 progress=lambda it, res, cd: w.progress.emit((it, res, cd)))
+
+        def done(r):
+            self.flow_results[id(st)] = (r, sig)
+            self.log(f"Strömung fertig: {r.iterations} Iterationen, {r.seconds:.0f} s"
+                     + (" (abgebrochen)" if r.stopped else ""))
+            self._set_status(f"Strömung gerechnet in {time.perf_counter() - self._t0:.0f} s")
+            if self.study is st:
+                self._show_flow_result(r)
+        self._start(job, (), done, "Rechne Strömung …")
+        self.btn_stop.setEnabled(True)
+
+    def stop_flow(self):
+        if self.worker and self.worker.isRunning():
+            self._stop_flow = True
+            self._set_status("Breche ab …", busy=True)
+            self.log("Abbruch angefordert – SU2 wird beendet, der Zwischenstand ausgewertet.")
+
+    def _on_flow_progress(self, d):
+        it, res, cd = d
+        if it <= self._conv_last:                    # neue Regelrunde (Restart): Zählung fortsetzen
+            self._conv_off += self._conv_last + 1
+        self._conv_last = it
+        self.conv_plot.add(it + self._conv_off, res, cd)
+        self._set_status(f"Rechne Strömung … Iteration {it + self._conv_off}", busy=True)
+
+    def _show_flow_result(self, r):
+        from ..cfd import run as cfd_run
+        rows = r.summary_rows()
+        self.tbl_summary.setRowCount(len(rows))
+        for i, (k, v) in enumerate(rows):
+            a, b = QTableWidgetItem(k), QTableWidgetItem(v)
+            a.setForeground(QColor(255, 255, 255, 200))
+            self.tbl_summary.setItem(i, 0, a)
+            self.tbl_summary.setItem(i, 1, b)
+        self.tbl_summary.resizeRowsToContents()
+        h = r.history
+        if not self.conv_plot.it and h.get("iter"):
+            self.conv_plot.set_history(range(len(h["iter"])), h["rms_p"], h.get("cd"))
+        self.assessment = None
+        self._show_assessment(cfd_run.assess(r))
+        self.right_tabs.setCurrentIndex(0)
 
     # ========================================================= Ergebnisse
     def _fill_result_ui(self, r: Result, fresh=False):

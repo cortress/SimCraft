@@ -108,10 +108,12 @@ Rechenzeit der Vernetzung: 1–10 s bis 340 000 Knoten.
   Auslauf ist das Netz dort etwas gröber, und alles andere behält die Schichten.
 - **Der Boden bekommt keine Schichten** (nur „wall“ = Bauteil). Beim festen Boden ist die Grenzschicht am Boden für
   c_W meist zweitrangig. Für den mitlaufenden Boden ist sie unnötig.
+  *Korrigiert in Phase 4:* Mit SST ist das falsch. Ohne Schichten verstopft die Bodengrenzschicht den Kanal.
+  Ein fester Boden bekommt deshalb jetzt Schichten ([PHASE4.md](PHASE4.md)).
 
 ## Offen
 
-- Bodenschichten für „fester Boden“ (optional), Schichten an reibungsfreien Wänden sind nicht nötig.
+- ~~Bodenschichten für „fester Boden“~~ (Phase 4). Schichten an reibungsfreien Wänden sind nicht nötig.
 - Phase 2 legt den Boden genau an die Körperunterseite. Dadurch entsteht ein Spitzwinkel; mit einem kleinen Abstand
   (z. B. 1 % L) könnten die Schichten dort durchlaufen.
 - Netzgröße bei großen Aero-Modellen: Zellzahl und Rechenzeit vor dem Start anzeigen (Phase 4).

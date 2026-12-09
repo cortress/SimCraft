@@ -42,6 +42,9 @@ class FlowDomain:
     flow_sign: int = 1
     warnings: list[str] = field(default_factory=list)
     areas: dict[str, float] = field(default_factory=dict)       # Marker -> Fläche [mm²]
+    # FLUID: Auslass-Verlängerung je Marker: [(Mitte der Bauteil-Öffnung [mm], Normale nach außen, Radius [mm],
+    # Länge [mm])]. Ausgewertet wird an der Bauteil-Öffnung, nicht am Ende der Verlängerung.
+    outlet_planes: dict = field(default_factory=dict)
 
     def save(self, path):
         with open(path, "w", encoding="utf-8") as f:
@@ -267,10 +270,11 @@ def build_fluid(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
         bb = np.array(gmsh.model.getBoundingBox(-1, -1))
         diag = float(np.linalg.norm(bb[3:] - bb[:3]))
         if fs.domain == "solid":
-            gmsh.write(brep)
             lids = {}
             for name, f in openings:
                 lids.setdefault(name, []).append(_face_sig(f))
+            planes = _extend_outlets(lids, diag)
+            gmsh.write(brep)
         else:
             lids, lid_tags = {}, []
             for name, f in openings:
@@ -305,6 +309,7 @@ def build_fluid(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
                 if not gmsh.model.getAdjacencies(2, t)[0].size:
                     gmsh.model.occ.remove([(2, t)], recursive=True)
             gmsh.model.occ.synchronize()
+            planes = _extend_outlets(lids, diag)
             gmsh.write(brep)
     tol = 1e-4 * diag + 1e-6
 
@@ -318,10 +323,60 @@ def build_fluid(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
     dom = _finish(brep, FLUID, classify, cad_sigs, diag, _bc_face_groups(study))
     dom.body_bbox, dom.ref_length = tuple(bb), float((bb[3:] - bb[:3]).max())
     dom.warnings = warnings
+    dom.outlet_planes = planes
     for name in lids:
         if name not in dom.groups:
             dom.warnings.append(f"Öffnung {name} wurde im Gebiet nicht gefunden.")
     return dom
+
+
+OUTLET_EXT = 5.0          # Auslass-Verlängerung in hydraulischen Durchmessern
+
+
+def _extend_outlets(lids: dict, diag: float) -> dict:
+    """Verlängert jeden Auslass um OUTLET_EXT · D_h als gerades Rohrstück (haftende Wand).
+
+    Grund (Phase 4): Liegt der Auslass dicht hinter einem Bogen oder einer Querschnittsänderung, strömt am
+    Druckauslass Fluid zurück; SU2 wird dort instabil (Rohrbogen 10 l/min: Spitzen 25–40 m/s, Feld unbrauchbar,
+    laminar wie turbulent). Die Verlängerung lässt Wirbel vor dem Rand abklingen. Aktualisiert die Signaturen in
+    `lids` auf das neue Ende; Rückgabe: Marker -> [(Mitte, Normale außen, Radius, Länge)] der Bauteil-Öffnung."""
+    occ, mdl = gmsh.model.occ, gmsh.model
+    vols = [(3, t) for _, t in mdl.getEntities(3)]
+    planes, ext = {}, []
+    for name, sigs in lids.items():
+        if not name.startswith("outlet"):
+            continue
+        new = []
+        for c0, a0 in sigs:
+            face = None
+            for _, t in mdl.getEntities(2):
+                c, a = _face_sig(t)
+                if np.linalg.norm(c - c0) < 1e-4 * diag + 1e-6 and abs(a - a0) <= 1e-3 * max(a, a0):
+                    face = t
+                    break
+            if face is None:
+                new.append((c0, a0))
+                continue
+            uv = mdl.getParametrization(2, face, list(c0))
+            n = np.array(mdl.getNormal(face, uv))[:3]
+            n /= np.linalg.norm(n)
+            perim = sum(occ.getMass(1, abs(c)) for _, c in mdl.getBoundary([(2, face)], oriented=False))
+            dh = 4 * a0 / perim if perim > 0 else 2 * np.sqrt(a0 / np.pi)
+            bf = np.array(mdl.getBoundingBox(2, face))
+            R = 0.5 * float(np.linalg.norm(bf[3:] - bf[:3]))
+            eps = 1e-3 * R
+            if any(mdl.isInside(3, v, list(c0 + eps * n)) for _, v in vols):
+                n = -n                                     # Normale zeigte ins Fluid
+            L = min(OUTLET_EXT * dh, 2 * diag)
+            out = occ.extrude([(2, face)], *(n * L))
+            ext += [e for e in out if e[0] == 3]
+            planes.setdefault(name, []).append((c0.tolist(), n.tolist(), R, L))
+            new.append((c0 + n * L, a0))
+        lids[name] = new
+    if ext:
+        occ.fuse(vols, ext)
+        occ.synchronize()
+    return planes
 
 
 def _lid_from_face(face: int) -> int | None:
