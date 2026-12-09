@@ -27,7 +27,7 @@ from .. import geometry as geom
 from ..cad_import import open_cad, FILE_FILTER, ImportError_, find_solidcraft_cli
 from ..materials import LIBRARY, Material
 from ..model import Study, BC, BC_TYPES, FACE_TYPES, FORCE_DIR_MODES, STATIC, MODAL, THERMAL, STUDY_NAMES
-from ..model import AERO, FLUID, INLET_SPECS, FLOW_DIRS, GROUND_MODES, FLUID_DOMAINS, TURB_MODELS
+from ..model import AERO, FLUID, INLET_SPECS, FLOW_DIRS, GROUND_MODES, FLUID_DOMAINS, TURB_MODELS, FLOW_MESH_LEVELS
 from ..fluids import FLUIDS, FLUID_LIB
 from .. import connectors as cn
 from ..solver import FEModel, solve, SolverError, Result
@@ -215,6 +215,7 @@ class MainWindow(QMainWindow):
         self.studies: list[Study] = [Study(STATIC, name="Statik 1")]
         self.results: dict[int, Result] = {}
         self.domains: dict[int, tuple] = {}    # id(Studie) -> (FlowDomain, Vorschau, Signatur)
+        self.flow_meshes: dict[int, tuple] = {}  # id(Studie) -> (FlowMesh, Anzeigedaten, Signatur)
         self.cur = 0
         self.selection: set[int] = set()
         self.worker: Worker | None = None
@@ -1058,6 +1059,7 @@ class MainWindow(QMainWindow):
             self.mesh = self.fe = None
             self.results.clear()
             self.domains.clear()
+            self.flow_meshes.clear()
             self.preview = (pts, ftris)
             if not keep_studies:
                 self.studies = [Study(STATIC, name="Statik 1")]
@@ -1216,7 +1218,8 @@ class MainWindow(QMainWindow):
         self.card_flow.setVisible(st.is_flow)
         self.card_mat.setVisible(not st.is_flow)
         self.btn_domain.setVisible(st.is_flow)
-        self.btn_mesh.setVisible(not st.is_flow)
+        self.btn_mesh.setToolTip("Strömungsnetz erzeugen (Tetraeder + Wandschichten)" if st.is_flow
+                                 else "Netz erzeugen")
         if st.is_flow:
             self._fill_flow_card()
         self.sp_modes.setValue(st.n_modes)
@@ -1291,10 +1294,14 @@ class MainWindow(QMainWindow):
             "side": sp(0.5, 50, 1, "× L", "side", 0.5),
             "domain": cb(list(FLUID_DOMAINS.items()), "domain"),
             "turbulence": cb(list(TURB_MODELS.items()), "turbulence"),
+            "mesh_level": cb(list(FLOW_MESH_LEVELS.items()), "mesh_level"),
         }
         labels = {"velocity": "Anströmung", "direction": "Richtung", "ground": "Boden", "upstream": "Vorlauf",
                   "downstream": "Nachlauf", "side": "Seitlich/oben", "domain": "Fluidraum",
-                  "turbulence": "Strömungsart"}
+                  "turbulence": "Strömungsart", "mesh_level": "Netz"}
+        self.flow_w["mesh_level"].setToolTip(
+            "Feinheit des Strömungsnetzes. Grob zum Ausprobieren, Mittel als Standard, Fein für das Endergebnis.\n"
+            "Alle Größen skalieren gemeinsam (Wand, Nachlauf, außen).")
         self.flow_w["domain"].setToolTip(
             "Hohlraum im Bauteil: Das Fluid fließt im Inneren (Rohr, Kanal). Für Einlass und Auslass die ebene "
             "Stirnfläche um die Öffnung anklicken – SimCraft setzt die Deckel selbst.\n"
@@ -1317,6 +1324,19 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.chk_domain)
         self.lbl_domain = hint("Noch kein Gebiet – „Gebiet“ im Menüband erzeugt es.")
         cl.addWidget(self.lbl_domain)
+        self.chk_layers = QCheckBox("Wandschichten (Prismen)")
+        self.chk_layers.setToolTip(
+            "Dünne Zellschichten an den haftenden Wänden. Nötig für genaue Wandreibung, Druckverlust und "
+            "Widerstand.\nTurbulent: erste Zellhöhe für y⁺ ≈ 1 aus Geschwindigkeit, Fluid und Bauteilgröße. "
+            "Wo kein Platz ist (Spalte, Berührstellen), laufen die Schichten aus.")
+        self.chk_layers.toggled.connect(lambda v: self._on_flow("layers", bool(v)))
+        cl.addWidget(self.chk_layers)
+        self.chk_flow_mesh = QCheckBox("Netz anzeigen (Schnitt)")
+        self.chk_flow_mesh.setChecked(True)
+        self.chk_flow_mesh.toggled.connect(lambda _: self._draw_overlays())
+        cl.addWidget(self.chk_flow_mesh)
+        self.lbl_flow_mesh = hint("Noch kein Netz – „Vernetzen“ im Menüband erzeugt es.")
+        cl.addWidget(self.lbl_flow_mesh)
         return self.card_flow
 
     def _fill_flow_card(self):
@@ -1338,6 +1358,7 @@ class MainWindow(QMainWindow):
         for k in self._flow_aero_rows:
             self.flow_form.setRowVisible(self.flow_w[k], aero)
         self.flow_form.setRowVisible(self.flow_w["domain"], not aero)
+        self.chk_layers.setChecked(fs.layers)
         self._updating = False
         self._update_flow_info()
         self._update_domain_label()
@@ -1348,7 +1369,7 @@ class MainWindow(QMainWindow):
         setattr(self.study.flow, attr, value)
         self._update_flow_info()
         self._update_domain_label()
-        if attr == "velocity" and id(self.study) in self.domains:
+        if (attr == "velocity" and id(self.study) in self.domains) or id(self.study) in self.flow_meshes:
             self._draw_overlays()
 
     def _flow_numbers(self):
@@ -1411,15 +1432,42 @@ class MainWindow(QMainWindow):
                 b.pop("value", None)
                 b.pop("flow_spec", None)
         if d.get("flow"):
-            for k in ("velocity", "turbulence", "iterations"):
+            for k in ("velocity", "turbulence", "iterations", "mesh_level", "layers"):
                 d["flow"].pop(k, None)
             d["flow"]["fluid"] = None
         return json.dumps(d, sort_keys=True)
+
+    def _mesh_signature(self, st) -> str:
+        """Alles, was das Strömungsnetz bestimmt: Gebiet, Netzstufe, Schichten und (über y⁺) Geschwindigkeit,
+        Fluid, Strömungsart und Einlasswerte."""
+        fs = st.flow
+        inl = [(b.value, b.flow_spec) for b in st.bcs if b.enabled and b.kind == "inlet"]
+        return self._domain_signature(st) + json.dumps(
+            [fs.mesh_level, fs.layers, fs.velocity, fs.fluid.to_dict(), fs.turbulence, inl], sort_keys=True)
+
+    def _update_mesh_label(self):
+        st = self.study
+        if not st.is_flow:
+            return
+        ent = self.flow_meshes.get(id(st))
+        if ent is None:
+            self.lbl_flow_mesh.setText("Noch kein Netz – „Vernetzen“ im Menüband erzeugt es.")
+            return
+        m = ent[0]
+        txt = m.summary() + f" ({m.seconds:.0f} s)"
+        if m.n_pyramids:
+            txt += f"\nSchichten an {100 * m.layer_collapsed:.1f} % der Wand ausgelaufen (kein Platz)"
+        if m.warnings:
+            txt += "\n⚠ " + "\n⚠ ".join(m.warnings)
+        if ent[2] != self._mesh_signature(st):
+            txt = "⚠ Einstellungen geändert – neu vernetzen.\n" + txt
+        self.lbl_flow_mesh.setText(txt)
 
     def _update_domain_label(self):
         st = self.study
         if not st.is_flow:
             return
+        self._update_mesh_label()
         ent = self.domains.get(id(st))
         if ent is None:
             self.lbl_domain.setText("Noch kein Gebiet – „Gebiet“ im Menüband erzeugt es.")
@@ -1472,6 +1520,91 @@ class MainWindow(QMainWindow):
                 then()
         self._start(job, (), done, "Erzeuge Strömungsgebiet …")
 
+    def build_flow_mesh(self, then=None):
+        """Phase 3: Strömungsnetz (Tetraeder + Prismenschichten) im Hintergrund; erzeugt vorher das Gebiet,
+        falls es fehlt oder veraltet ist."""
+        if self._busy():
+            return
+        st = self.study
+        if not st.is_flow or not self.geo:
+            return
+        ent = self.domains.get(id(st))
+        if ent is None or ent[2] != self._domain_signature(st):
+            self.build_domain(then=lambda: self.build_flow_mesh(then))
+            return
+        from ..cfd import mesh as cfd_mesh
+        dom = ent[0]
+        out = os.path.dirname(dom.brep)
+        sig = self._mesh_signature(st)
+        level, layers = st.flow.mesh_level, st.flow.layers
+
+        def job(log):
+            m = cfd_mesh.build(dom, st, out, level, layers=layers, log=log)
+            log(m.summary() + f" ({m.seconds:.1f} s)")
+            for w in m.warnings:
+                log("WARNUNG: " + w)
+            return m, self._flow_mesh_view(m, dom)
+
+        def done(r):
+            m, view = r
+            self.flow_meshes[id(st)] = (m, view, sig)
+            self._set_status(f"Strömungsnetz fertig ({time.perf_counter() - self._t0:.1f} s)")
+            self._update_mesh_label()
+            self.chk_flow_mesh.setChecked(True)
+            self._draw_overlays()
+            if callable(then):
+                then()
+        self._start(job, (), done, "Vernetze Strömungsgebiet …")
+
+    @staticmethod
+    def _flow_mesh_view(m, dom) -> dict:
+        """Anzeigedaten: Zellen, die eine Schnittebene durch die Bauteilmitte schneiden (je Zelltyp), und die
+        Wandoberfläche. Schnittebene: Aero quer zur Strömung seitlich (Seitenansicht), Fluid senkrecht zur
+        kleinsten Ausdehnung des Gebiets."""
+        z = np.load(os.path.join(os.path.dirname(m.su2), "mesh_view.npz"))
+        X = z["X"].astype(float) * 1000.0                      # m -> mm
+        bb = np.array(dom.body_bbox if dom.kind == AERO else dom.bbox)
+        c = (bb[:3] + bb[3:]) / 2
+        if dom.kind == AERO:
+            ax = 0 if dom.flow_axis == 1 else 1
+        else:
+            ax = int(np.argmin(bb[3:] - bb[:3]))
+        s = X[:, ax] - c[ax]
+        cut = {}
+        for key, vtk in (("tets", 10), ("prisms", 13), ("pyramids", 14)):
+            el = z[key] if key in z else np.zeros((0, 4), np.int32)
+            if not len(el):
+                continue
+            v = s[el]
+            hit = (v.min(axis=1) <= 0) & (v.max(axis=1) >= 0)
+            cut[key] = (vtk, el[hit])
+        wall = z["tri_wall"] if "tri_wall" in z else np.zeros((0, 3), np.int32)
+        return {"X": X, "cut": cut, "wall": wall, "axis": ax, "center": c}
+
+    def _draw_flow_mesh(self, pl, ent) -> list:
+        """Schnitt durch das Strömungsnetz: Prismen grün, Pyramiden orange, Tetraeder grau. Legendeneinträge."""
+        import pyvista as pv
+        m, view, _ = ent
+        X = view["X"]
+        legend = []
+        colors = {"prisms": (89, 178, 51), "pyramids": (229, 160, 61), "tets": (120, 132, 148)}
+        names = {"prisms": f"Wandschichten ({m.layers.get('n', 0)})", "pyramids": "Auslauf der Schichten",
+                 "tets": "Tetraeder (Kern)"}
+        for key, (vtk, el) in view["cut"].items():
+            if not len(el):
+                continue
+            cells = np.hstack([np.full((len(el), 1), el.shape[1]), el]).ravel()
+            grid = pv.UnstructuredGrid(cells, np.full(len(el), vtk, np.uint8), X)
+            col = [c / 255 for c in colors[key]]
+            pl.add_mesh(grid, color=col, show_edges=True, edge_color="#1b1d21", line_width=0.5,
+                        opacity=1.0, pickable=False, name=f"dom_mesh_{key}", lighting=True)
+            legend.append((names[key], colors[key]))
+        if len(view["wall"]):
+            poly = pv.PolyData(X, np.hstack([np.full((len(view["wall"]), 1), 3), view["wall"]]).ravel())
+            pl.add_mesh(poly, color="#d9dde3", opacity=0.18, show_edges=True, edge_color="#6b7280",
+                        line_width=0.3, pickable=False, name="dom_mesh_wall")
+        return legend
+
     def _draw_domain(self) -> list:
         """Zeichnet das Strömungsgebiet der aktuellen Studie (falls vorhanden). Rückgabe: Legendeneinträge."""
         pl = self.viewer.plotter
@@ -1480,6 +1613,11 @@ class MainWindow(QMainWindow):
                 pl.remove_actor(name, render=False)
         actor = getattr(self.viewer, "_face_actor", None)
         st = self.study
+        ment = self.flow_meshes.get(id(st)) if st.is_flow else None
+        if ment is not None and self.chk_flow_mesh.isChecked() and self.viewer.mode == "geometry":
+            if actor is not None:
+                actor.GetProperty().SetOpacity(0.25)
+            return self._draw_flow_mesh(pl, ment)
         ent = self.domains.get(id(st)) if st.is_flow else None
         show = ent is not None and self.chk_domain.isChecked() and self.viewer.mode == "geometry"
         if actor is not None:
@@ -2255,6 +2393,13 @@ class MainWindow(QMainWindow):
         if not self.geo:
             self._error("Kein Modell", "Bitte zuerst eine CAD-Datei öffnen.")
             return
+        if self.study.is_flow:
+            msg = self._check_study()
+            if msg:
+                QMessageBox.warning(self, "Studie unvollständig", msg)
+                return
+            self.build_flow_mesh(then)
+            return
         size = self._mesh_size()
         curv = self.sp_curv.value()
 
@@ -2329,10 +2474,16 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Studie unvollständig", msg)
             return
         if self.study.is_flow:
-            self.build_domain(then=lambda: QMessageBox.information(
-                self, "Strömung", "Das Strömungsgebiet ist erzeugt (siehe 3D-Fenster und Protokoll).\n\n"
-                "Vernetzen und Rechnen der Strömung folgen in den nächsten Ausbaustufen (Phase 3 und 4, "
-                "siehe docs/ROADMAP-CFD.md)."))
+            st = self.study
+            ent = self.flow_meshes.get(id(st))
+            info = lambda: QMessageBox.information(  # noqa: E731
+                self, "Strömung", "Strömungsgebiet und Netz sind erzeugt (siehe 3D-Fenster und Protokoll).\n\n"
+                "Das Rechnen der Strömung aus der Oberfläche folgt in der nächsten Ausbaustufe (Phase 4, "
+                "siehe docs/ROADMAP-CFD.md).")
+            if ent is not None and ent[2] == self._mesh_signature(st):
+                info()
+            else:
+                self.build_flow_mesh(then=info)
             return
         if self.fe is None:
             self.run_mesh(then=self.run_solve)

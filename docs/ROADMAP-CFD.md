@@ -1,6 +1,6 @@
 # Roadmap: Strömungssimulation (Aero und Fluid)
 
-Stand: 2026-12-09 · Status: **Phase 0–2 abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md)) · Nächster Schritt: Phase 3 (Vernetzung)
+Stand: 2026-12-09 · Status: **Phase 0–3 abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md)) · Nächster Schritt: Phase 4 (Rechnen aus der Oberfläche)
 
 | Phase | Status |
 |---|---|
@@ -8,8 +8,9 @@ Stand: 2026-12-09 · Status: **Phase 0–2 abgeschlossen** ([Phase 0](cfd/PHASE0
 | Rechenzeit | ✓ untersucht 2026-12-09 ([Bericht](cfd/PHASE1_2.md#1-rechenzeit-su2)) |
 | 1 Datenmodell | ✓ 2026-12-09: Studien AERO/FLUID, Fluid-Bibliothek, Strömungs-Randbedingungen, Einstellungen, Re/Ma, Volumenstrom-Regelung ([Bericht](cfd/PHASE1_2.md)) |
 | 2 Strömungsgebiet | ✓ 2026-12-09: Windkanal, Hohlraum mit automatischen Deckeln, Bauteil als Fluid, Vorschau ([Bericht](cfd/PHASE1_2.md)) |
-| 3 Vernetzung | **nächster Schritt** |
-| 4–10 | offen |
+| 3 Vernetzung | ✓ 2026-12-09: Tetraeder + eigene Prismenschichten (y⁺ ≈ 1, Auslauf in Spalten), Stufen grob/mittel/fein, Schnittanzeige; Rohr < 1,3 %, Kugel mittel 1,44 % / fein 0,41 % über die ganze Kette ([Bericht](cfd/PHASE3.md)) |
+| 4 Rechnen | **nächster Schritt** |
+| 5–10 | offen |
 
 ## Ziel
 
@@ -79,7 +80,8 @@ Ahmed-Körper 25° (c_W ≈ 0,29).
 
 ## Risiken
 
-1. Wandnahe Netzschichten in 3D mit gmsh (bestimmen Widerstand und Ablösung) – Ausweg snappyHexMesh.
+1. ~~Wandnahe Netzschichten in 3D mit gmsh~~ – gelöst in Phase 3 mit eigener Prismenerzeugung (siehe
+   [PHASE3.md](cfd/PHASE3.md)); snappyHexMesh nicht nötig.
 2. ~~SU2-Mehrkern unter Windows ohne Installation~~ – erledigt: OpenMP-Build (`-t <Threads>`), kein MPI nötig.
 3. Rechenzeit/Speicher: gemessen ~7 µs je Knoten und Iteration (8 Threads) → 3 Mio. Knoten ≈ 35–100 min. Vor Phase 3
    MPI-Build und Mehrgitter (`MGLEVEL`) prüfen. Fortschritt und Abbruch nötig.

@@ -26,6 +26,23 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - Beispielteile `samples/rohrbogen.step`, `samples/koerper.step`; Tests `cfd_domain_test.py`, `gui_flow_smoke.py`.
 - Vernetzen und Rechnen der Strömung in der Oberfläche folgen (Phase 3/4).
 
+**Strömung: Phase 3 (Vernetzung)** ([Bericht](docs/cfd/PHASE3.md))
+- `src/simcraft/cfd/mesh.py`: Strömungsnetz aus dem Gebiet.
+  - Tetraeder im Kern, verfeinert an der Wand und im Nachlauf.
+  - Eigene Prismenschichten an haftenden Wänden: erste Zellhöhe aus y⁺ ≈ 1 bei turbulent, 6 Schichten bei
+    laminar. In Spalten und an Berührstellen laufen die Schichten aus (Pyramiden/Tetraeder).
+  - Netzstufen grob/mittel/fein; Ausgabe `.su2` mit SU2-gerechten Randmarkern.
+- y⁺-Rechner (Platte/Rohr) für die erste Zellhöhe.
+- Oberfläche:
+  - *Vernetzen* erzeugt in Strömungsstudien das Strömungsnetz; *Rechnen* erzeugt Gebiet und Netz.
+  - Karte *Strömung*: Netzstufe, Wandschichten an/aus, Netzzusammenfassung; „neu vernetzen“ erscheint bei
+    geänderten Einstellungen.
+  - Schnittansicht des Netzes im 3D-Fenster.
+- Validierung über die ganze Kette (STEP → Gebiet → Netz → SU2):
+  - Rohr: Δp 0,5–1,3 % auf allen Stufen.
+  - Kugel Re 100: c_W 1,44 % (mittel), 0,41 % (fein).
+- Neue Tests: `cfd_mesh_test.py`; `cfd_validate.py rohr_netz / kugel_netz`.
+
 ## 0.3.0 – 2026-12-09 · „SimCraft“
 
 **Umbenennung FEMSim → SimCraft**

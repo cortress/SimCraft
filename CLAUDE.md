@@ -21,7 +21,8 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
   `build\release.ps1 -Notes docs\release-notes\vX.Y.Z.md`.
 - Strömung (in Arbeit): Stand und nächste Phase in `docs/ROADMAP-CFD.md`, Phasenberichte in `docs/cfd/`.
   SU2 liegt in `_tools\su2` (setup.ps1). Tests: `src\tests\cfd_validate.py`, < 2 % gegen exakte Lösungen/Benchmarks,
-  dazu `cfd_domain_test.py` und `gui_flow_smoke.py` (Strömungsoberfläche). Stand: Phase 0–2 fertig, nächste Phase 3.
+  dazu `cfd_domain_test.py`, `cfd_mesh_test.py` (Netz) und `gui_flow_smoke.py` (Strömungsoberfläche).
+  Stand: Phase 0–3 fertig, nächste Phase 4 (Rechnen aus der Oberfläche).
 - Nach jeder Phase einen Bericht in `docs/cfd/` und den Status in der Roadmap pflegen.
 - Nach jeder Version `CHANGELOG.md`, `docs/ENTWICKLUNG.md` (Entscheidungen, offene Punkte) und README pflegen,
   damit auf jedem Rechner der volle Zusammenhang im Repo steht.

@@ -1,6 +1,8 @@
 """Validierung der Strömungsanbindung (SU2) gegen exakte Lösungen und Benchmarks. Ziel: < 2 % je Prüfung.
 
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_validate.py [fall ...]     (Fälle: rohr, zylinder)
+Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_validate.py [fall ...]
+Fälle: rohr, zylinder, kugel (Phase 0, Netze direkt), rohr_netz, kugel_netz (Phase 3: CAD -> Gebiet -> Netz mit
+Prismenschichten -> SU2; Parameter Netzstufe coarse/medium/fine, z. B. kugel_netz=fine)
 Arbeitsordner: <repo>\\cache\\cfd_validate\\<fall>
 """
 from __future__ import annotations
@@ -317,6 +319,116 @@ def kugel(hs=0.0125, hw=0.04, hf=0.75):
     check("Widerstandsbeiwert c_W Kugel Re 100 (Johnson & Patel)", h["CD"], 1.087)
 
 
+# ------------------------------------------------ Phase 3: Produktkette CAD -> Gebiet -> Netz (Prismen) -> SU2
+def _study_netz(kind, step, fluid, level, bcs=(), layers=True, **flow):
+    """CAD laden, Studie anlegen, Gebiet und Netz wie in der Oberfläche erzeugen. Rückgabe (Fallordner, Netz, Gebiet)."""
+    from simcraft import geometry as geom
+    from simcraft.model import Study
+    from simcraft.cfd import domain, mesh
+    geo = geom.load_cad(step)
+    st = Study(kind)
+    st.flow.fluid = fluid
+    for k, v in flow.items():
+        setattr(st.flow, k, v)
+    st.bcs = list(bcs(geo)) if callable(bcs) else list(bcs)
+    d = case_dir(f"{os.path.splitext(os.path.basename(step))[0]}_{level}" + ("" if layers else "_tet"))
+    dom = domain.build(step, st, d)
+    t = time.time()
+    m = mesh.build(dom, st, d, level, layers=layers, log=None)
+    print(f"     {m.summary()} ({time.time() - t:.1f} s)")
+    for w in m.warnings:
+        print("     WARNUNG:", w)
+    return d, m, dom
+
+
+def _write_step(name, make):
+    import gmsh
+    p = os.path.join(case_dir("cad"), name)
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.model.add(name)
+    make(gmsh.model.occ)
+    gmsh.model.occ.synchronize()
+    gmsh.write(p)
+    gmsh.finalize()
+    return p
+
+
+def rohr_netz(level="medium", layers="1"):
+    """Hagen-Poiseuille über die Produktkette: Rohr 12/10 mm × 100 mm als CAD, Hohlraum mit Deckeln, Netz mit
+    Prismenschichten (Phase 3), Volumenstrom-Regelung. Re = 50, ausgewertet bei x = 40 … 90 mm."""
+    import gmsh
+    from simcraft.fluids import Fluid
+    D, L, rho, mu, Re = 10.0, 100.0, 1000.0, 1e-3, 50.0
+    um = Re * mu / (rho * D * 1e-3)
+    print(f"\nRohr über Produktkette (Netz {level}, Prismenschichten), Re = {Re:g}")
+    step = _write_step("rohr_12_10.step", lambda occ: occ.cut([(3, occ.addCylinder(0, 0, 0, L, 0, 0, 6))],
+                                                               [(3, occ.addCylinder(0, 0, 0, L, 0, 0, 5))]))
+
+    def bcs(geo):
+        from simcraft.model import BC
+        ends = sorted((f for f in geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0] - L / 2) > L / 2 - 1e-6),
+                      key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
+        return [BC("inlet", faces=[ends[0]], value=um), BC("outlet", faces=[ends[-1]])]
+    d, m, dom = _study_netz("fluid", step, Fluid("Test", rho, mu, 4000, 0.6), level, bcs, layers=bool(int(layers)))
+    q_soll = um * math.pi * (D / 2 * 1e-3) ** 2
+    cfg = su2.inc_base(rho=rho, mu=mu, vel=(um, 0, 0), iters=3000)
+    # Abbruch nach relativem Residuenabfall: rms[P] startet hier schon bei −8,6 (Δp ≈ 0,08 Pa), das absolute
+    # Kriterium −11 hielt das feine Netz nach 24 Iterationen an (nicht auskonvergiert).
+    cfg.update({"CONV_FIELD": "REL_RMS_PRESSURE", "CONV_RESIDUAL_MINVAL": -6,
+                "HISTORY_OUTPUT": ("ITER", "RMS_RES", "REL_RMS_RES")})
+    cfg.update({"INC_INLET_TYPE": "VELOCITY_INLET", "MARKER_INLET": ("inlet_0", 0.0, um, 1.0, 0.0, 0.0),
+                "INC_OUTLET_TYPE": "PRESSURE_OUTLET", "MARKER_OUTLET": ("outlet_1", 0.0),
+                "MARKER_HEATFLUX": ("wall", 0.0)})
+    t0 = time.time()
+    res = su2.regulate_inflow(d, cfg, {"inlet_0": q_soll}, log=None)
+    print(f"     SU2 mit Regelung: {time.time() - t0:.1f} s, Einlass {res['inlet_0'][1] / um:.4f} × u_m")
+    r = su2.read_csv(os.path.join(d, "restart.csv"))
+    x, y, z, p, u = r["x"], r["y"], r["z"], r["Pressure"], r["Velocity_x"]
+    R = D / 2e3
+    h = m.h_wall * 1e-3
+
+    def p_at(x0):
+        s = (np.abs(x - x0) < 0.6 * h) & (np.hypot(y, z) < 0.8 * R)   # Kern: Knoten im Schnitt
+        return p[s].mean()
+
+    # Durchfluss exakt über die Auslass-Randelemente (lineare Knotenwerte, inkl. Prismen-Seitenflächen). Die
+    # Interpolation über die Punktwolke im Rohr (Fall „rohr“) ist auf diesem gröberen Kernnetz selbst ~2 % ungenau.
+    mk = su2.read_markers(os.path.join(d, "mesh.su2"))
+    Q = su2.flow_rate(r, mk["outlet_1"])
+    dp = p_at(0.040) - p_at(0.090)
+    s = np.abs(x - 0.070) < 0.6 * h
+    rr = np.hypot(y[s], z[s])
+    umax = np.linalg.lstsq(np.c_[1 - (rr / R) ** 2], u[s], rcond=None)[0][0]
+    check("Netz-Kette: Volumenstrom am Auslass = Sollwert (Regelung) [m³/s]", Q, q_soll)
+    check("Netz-Kette: Δp = 128 μ L Q / (π D⁴) [Pa]", dp, 128 * mu * 0.050 * Q / (math.pi * (D * 1e-3) ** 4))
+    check("Netz-Kette: u_max = 2 Q / (π R²) [m/s]", umax, 2 * Q / (math.pi * R ** 2))
+    check("Netz-Kette: Δp = 4 μ L u_max / R² (ohne Durchfluss) [Pa]", dp, 4 * mu * 0.050 * umax / R ** 2)
+    print(f"     Netz: {m.n_nodes} Knoten (Phase 0 ohne Schichten für < 2 %: 131 801)")
+
+
+def kugel_netz(level="medium"):
+    """Kugel Re = 100 über die Produktkette: Kugel D = 100 mm als CAD, Windkanal (Vorlauf 10 D, Nachlauf 20 D,
+    seitlich 10 D, Kanalwände reibungsfrei), Netz mit Prismenschichten. Vollmodell. Referenz c_W = 1,087."""
+    from simcraft.fluids import Fluid
+    D = 100.0
+    print(f"\nKugel Re 100 über Produktkette (Netz {level}, Prismenschichten, Vollmodell)")
+    step = _write_step("kugel_100.step", lambda occ: occ.addSphere(0, 0, 0, D / 2))
+    d, m, dom = _study_netz("aero", step, Fluid("Test", 1.0, 1e-3, 1000, 0.03), level, (),
+                            velocity=1.0, upstream=10.0, downstream=20.0, side=10.0)
+    check("Stirnfläche aus Gebiet [mm²] = π D²/4", dom.ref_area, math.pi * D ** 2 / 4, 0.005)
+    cfg = su2.inc_base(rho=1.0, mu=1e-3, vel=(1.0, 0.0, 0.0), iters=3000, conv_min=-10)
+    cfg.update({"INC_INLET_TYPE": "VELOCITY_INLET", "MARKER_INLET": ("inlet", 0.0, 1.0, 1.0, 0.0, 0.0),
+                "INC_OUTLET_TYPE": "PRESSURE_OUTLET", "MARKER_OUTLET": ("outlet", 0.0),
+                "MARKER_SYM": ("far",), "MARKER_HEATFLUX": ("wall", 0.0),
+                "MARKER_PLOTTING": ("wall",), "MARKER_MONITORING": ("wall",),
+                "REF_AREA": math.pi * (D * 1e-3) ** 2 / 4,
+                "HISTORY_OUTPUT": ("ITER", "RMS_RES", "AERO_COEFF"),
+                "SCREEN_OUTPUT": ("INNER_ITER", "RMS_PRESSURE", "RMS_VELOCITY-X", "DRAG")})
+    h = solve(d, cfg)
+    check("Netz-Kette: c_W Kugel Re 100 (Johnson & Patel)", h["CD"], 1.087)
+
+
 def _inlet_profile(d, cfg, vel_of_y):
     """Erzeugt inlet.dat: SU2 schreibt bei fehlender Datei eine Vorlage (example_inlet.dat),
     deren Geschwindigkeitsspalte hier je Knoten aus vel_of_y(y) gesetzt wird."""
@@ -347,7 +459,7 @@ def _isnum(s):
         return False
 
 
-CASES = {"rohr": rohr, "zylinder": zylinder, "kugel": kugel}
+CASES = {"rohr": rohr, "zylinder": zylinder, "kugel": kugel, "rohr_netz": rohr_netz, "kugel_netz": kugel_netz}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CASES)

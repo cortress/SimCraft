@@ -39,6 +39,7 @@ src/simcraft/
   fluids.py                  Fluid-Bibliothek (Luft, Wasser, Glykol, Hydrauliköl; SI-Einheiten)
   cfd/su2.py                 Strömung: SU2 starten, Konfiguration, CSV/Netz-Marker lesen, Volumenstrom, Regelung
   cfd/domain.py              Strömungsgebiet: Windkanal (AERO), Hohlraum mit Deckeln / Bauteil als Fluid (FLUID)
+  cfd/mesh.py                Strömungsnetz: Tetraeder + eigene Prismenschichten (y⁺-Rechner), Stufen, .su2
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
   gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
   gui/viewer.py              3D-Ansicht (pyvistaqt): Flächenauswahl, Ergebnisse, Animation, Ansichtswürfel, Projektion
@@ -49,7 +50,8 @@ src/tests/gui_smoke.py       Oberflächentest (lädt CAD, rechnet, prüft Anzeig
 src/tests/cfd_validate.py    Strömung gegen exakte Lösungen/Benchmarks (Rohr, Zylinder, Kugel), < 2 %
 src/tests/cfd_bench.py       Rechenzeit-Messung SU2 (Threads, Vorkonditionierer, Mehrgitter, Konvergenz)
 src/tests/cfd_domain_test.py Strömungsgebiet (Volumen, Stirnflächen, Randgruppen)
-src/tests/gui_flow_smoke.py  Oberflächentest Strömung (Studien, Randbedingungen, Gebiet, Speichern)
+src/tests/cfd_mesh_test.py   Strömungsnetz (y⁺-Rechner, Volumen, Zellen positiv, Schichten, Marker, SU2 liest)
+src/tests/gui_flow_smoke.py  Oberflächentest Strömung (Studien, Randbedingungen, Gebiet, Netz, Speichern)
 build/make_flow_samples.py   samples/rohrbogen.step, samples/koerper.step
 build/setup.ps1              Entwicklungsumgebung einrichten
 build/build.ps1              validate → PyInstaller → dist\SimCraft → EXE-Selbsttest
@@ -83,7 +85,9 @@ cd src
   Analysearten wie Strömung). Aktuell größte Abweichung 1,02 % (Kragbalken-Durchbiegung, Einspannung verhindert Querdehnung).
 - Strömung: `..\_tools\python\python.exe tests\cfd_validate.py` (alle Fälle, ca. 10 min) oder einzeln mit Netzparametern,
   z. B. `rohr=0.35` oder `zylinder=0.0005,0.005`. Ergebnisse und Erkenntnisse: [cfd/PHASE0.md](cfd/PHASE0.md).
-- Strömungsgebiet und Oberfläche: `tests\cfd_domain_test.py`, `tests\gui_flow_smoke.py [Bildordner]`.
+- Strömungsgebiet, Netz und Oberfläche: `tests\cfd_domain_test.py`, `tests\cfd_mesh_test.py [grob|mittel|fein] [--su2]`,
+  `tests\gui_flow_smoke.py [Bildordner]`. Ganze Kette STEP → Netz → SU2: `cfd_validate.py rohr_netz=coarse kugel_netz=medium`
+  (Stufen coarse/medium/fine; Ergebnisse in [cfd/PHASE3.md](cfd/PHASE3.md)).
 - `gui_smoke.py` **mit `platte_bohrungen.step`** ausführen: `winkel_verschraubt.step` besteht aus getrennten Körpern
   (Spalt), ohne Schrauben ist er statisch unbestimmt und die Rechnung bricht ab – das ist richtig so.
 - Für Oberflächenänderungen zusätzlich Bildschirmfotos prüfen (Fenster per Skript laden, `w.grab().save(...)`).
@@ -136,6 +140,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Hohlraum-Öffnungen: Nutzer klickt die ebene Stirnfläche, Deckel = größte innere Kontur | im CAD gibt es an einer Öffnung keine Fläche zum Anklicken |
 | 2026-12-09 | Strömungsgebiet in eigenem gmsh-Modell, Flächen nach BREP-Wiedereinlesen geometrisch zugeordnet | Bauteilmodell bleibt unberührt; Tags nach Booleschen Operationen nicht stabil |
 | 2026-12-09 | Strömungsrichtung zunächst nur entlang ±X/±Y/±Z | einfacher Kanal; Anstellwinkel später |
+| 2026-12-09 | Prismenschichten selbst erzeugen (Normalen, Strahltest, Glättung), gmsh HXT füllt den Kern | `extrudeBoundaryLayer` scheitert an Nähten; kein snappyHexMesh nötig ([PHASE3](cfd/PHASE3.md)) |
+| 2026-12-09 | Schichten laufen in Spalten/Berührstellen aus (Pyramiden/Tetraeder) statt Abbruch | echte Teile haben ständig Spalte; Rest behält die Schichten |
+| 2026-12-09 | Netz-Nachweis < 2 % ab Stufe „mittel“; „grob“ ist zum Ausprobieren | Kugel grob 2,37 %, mittel 1,44 % |
 
 ## 7. Offene Punkte
 
@@ -143,19 +150,21 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
-- Strömung: Phase 0–2 abgeschlossen. Nächster Schritt **Phase 3 (Vernetzung des Gebiets, Wandschichten)** –
-  [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE1_2.md](cfd/PHASE1_2.md). *Rechnen* erzeugt bei
-  Strömungsstudien vorerst nur das Gebiet.
+- Strömung: Phase 0–3 abgeschlossen. Nächster Schritt **Phase 4 (Rechnen aus der Oberfläche)** –
+  [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE3.md](cfd/PHASE3.md). *Rechnen* erzeugt bei
+  Strömungsstudien vorerst Gebiet und Netz.
+- Netz: Der Boden bekommt keine Wandschichten. Körper liegen genau auf dem Boden (Spitzwinkel, Schichten laufen
+  dort aus) – evtl. kleiner Abstand in Phase 2.
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
 - Rechenzeit: Mehrgitter, CFL 10⁴ und Abbruch nach Cauchy-Kriterium auf c_W noch nicht gemessen
   ([cfd/PHASE1_2.md](cfd/PHASE1_2.md#1-rechenzeit-su2)) – vor Phase 4 nachholen.
 - Volumenstrom-Regelung trifft den Sollwert im Rohr auf 0,8 % (Messung am Einlassrand); in Phase 4 verfeinern.
 
-## 8. Übergabe / Weitermachen (Stand 2026-12-09, Abend)
+## 8. Übergabe / Weitermachen (Stand 2026-12-09, Phase 3 fertig)
 
-Letzter Stand: Phase 0–2 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_validate.py rohr
-kugel`, `cfd_domain_test.py`, `gui_flow_smoke.py`). Auf dem anderen Rechner:
+Letzter Stand: Phase 0–3 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_domain_test.py`,
+`cfd_mesh_test.py grob --su2`, `gui_flow_smoke.py`, `cfd_validate.py rohr_netz=… kugel_netz=medium`). Auf dem anderen Rechner:
 
 ```powershell
 git pull
@@ -166,10 +175,14 @@ cd src
 ```
 
 Nächste Arbeit, in dieser Reihenfolge:
-1. Optional die restlichen Rechenzeit-Varianten messen (Befehl im Bericht).
-2. **Phase 3 – Vernetzung:** `domain.brep` + Randgruppen → gmsh-Volumennetz mit Wandschichten (Prismen) → `.su2`
-   mit Markern = Gruppennamen. Netzgröße automatisch aus Bauteillänge/Re, Feinheitsstufen wie bei FEM.
-3. Phase 4 – Rechnen aus der Oberfläche (SU2 im Worker, Fortschritt, Abbruch, Regelung für Volumen-/Massenstrom).
+1. Rechenzeit-Varianten messen, vor allem den Cauchy-Abbruch auf c_W (Befehl in [cfd/PHASE1_2.md](cfd/PHASE1_2.md)).
+   Das ist wichtig, weil das mittlere Kugelnetz 102 s braucht.
+2. **Phase 4 – Rechnen aus der Oberfläche:** SU2 im Worker auf `FlowMesh.su2` mit Markern = Gruppennamen,
+   Fortschritt (Live-Residuen/Kräfte), Abbruch, Regelung für Volumen-/Massenstrom, SST bei turbulent.
 
-Wichtige Einstiegspunkte: `simcraft/cfd/domain.py` (`build`, `FlowDomain.groups`), `simcraft/cfd/su2.py`
-(`inc_base`, `run`, `regulate_inflow`), `gui/main_window.py` (`build_domain`, `_draw_domain`, Karte `_build_flow_card`).
+Wichtige Einstiegspunkte:
+- `simcraft/cfd/domain.py` (`build`, `FlowDomain.groups`)
+- `simcraft/cfd/mesh.py` (`build`, `FlowMesh`, `layer_spec`, `mesh_sizes`)
+- `simcraft/cfd/su2.py` (`inc_base`, `run`, `regulate_inflow`, `flow_rate`)
+- `gui/main_window.py` (`build_domain`, `build_flow_mesh`, `_draw_flow_mesh`, `run_solve`, Karte `_build_flow_card`)
+- Vorlage für die SU2-Konfiguration auf dem Netz: `tests/cfd_validate.py` (`rohr_netz`, `kugel_netz`)

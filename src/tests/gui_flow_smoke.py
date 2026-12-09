@@ -94,6 +94,28 @@ assert any(n.startswith("dom_") for n in w.viewer.plotter.actors)
 w.viewer.view("iso")
 shot("fluid_rohrbogen.png")
 
+# Phase 3: Vernetzen (Prismenschichten), Schnittanzeige
+w.flow_w["mesh_level"].setCurrentIndex(0)                # grob: schneller Test
+w.run_mesh()
+wait()
+assert not errors, errors
+fm = w.flow_meshes[id(w.study)][0]
+print("Netz Fluid:", fm.summary())
+assert fm.n_prisms > 0 and fm.level == "coarse", fm
+assert {"inlet_0", "outlet_1", "wall"} == set(fm.markers), fm.markers
+assert any(n.startswith("dom_mesh_prisms") for n in w.viewer.plotter.actors)
+assert "Wandschichten" in w.lbl_flow_mesh.text(), w.lbl_flow_mesh.text()
+w.viewer.view("top")
+w.viewer.plotter.reset_camera()
+shot("fluid_rohrbogen_netz.png")
+w.flow_w["mesh_level"].setCurrentIndex(1)
+assert "neu vernetzen" in w.lbl_flow_mesh.text()
+w.flow_w["mesh_level"].setCurrentIndex(0)
+assert "neu vernetzen" not in w.lbl_flow_mesh.text()
+w.chk_flow_mesh.setChecked(False)
+assert not any(n.startswith("dom_mesh") for n in w.viewer.plotter.actors)
+w.chk_flow_mesh.setChecked(True)
+
 # Änderung -> Gebiet als veraltet markiert
 w.flow_w["domain"].setCurrentIndex(1)
 assert "neu erzeugen" in w.lbl_domain.text()
@@ -109,6 +131,7 @@ w.open_project(p)
 wait()
 st = [s for s in w.studies if s.kind == FLUID][0]
 assert len(w.studies) == n_st and st.flow.fluid.name.startswith("Wasser") and st.bcs[0].flow_spec == "volume"
+assert st.flow.mesh_level == "coarse" and st.flow.layers, (st.flow.mesh_level, st.flow.layers)
 print("Projekt mit Strömungsstudie gespeichert und geladen")
 
 # ---------------------------------------------------------------- Umströmung Körper
@@ -118,7 +141,9 @@ w.new_study(AERO)
 assert w.flow_w["velocity"].isVisibleTo(w) and not w.flow_w["domain"].isVisibleTo(w)
 w.flow_w["velocity"].setValue(30.0)
 w.flow_w["ground"].setCurrentIndex(1)
-w.run_solve()                                    # erzeugt das Gebiet
+w.flow_w["mesh_level"].setCurrentIndex(0)
+w.chk_flow_mesh.setChecked(False)
+w.build_domain()
 wait()
 assert not errors, errors
 dom = w.domains[id(w.study)][0]
@@ -128,6 +153,30 @@ assert "Ma = 0.087" in w.lbl_flow_info.text() or "Ma = 0,087" in w.lbl_flow_info
 w.viewer.view("iso")
 w.viewer.plotter.reset_camera()
 shot("aero_koerper.png")
+w.run_solve()                                    # erzeugt Gebiet (aktuell) und Netz
+wait()
+wait()
+assert not errors, errors
+fm = w.flow_meshes[id(w.study)][0]
+print("Netz Aero:", fm.summary(), "| Pyramiden:", fm.n_pyramids)
+assert fm.n_prisms > 0 and {"inlet", "outlet", "far", "ground", "wall"} == set(fm.markers), fm.markers
+assert any(n.startswith("dom_mesh_prisms") for n in w.viewer.plotter.actors)
+x0, y0, z0, x1, y1, z1 = w.geo.bbox                  # Ausschnitt: Körper und Boden (Seitenansicht)
+c = ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+cam = w.viewer.plotter.camera
+
+
+def look(focal, zoom):
+    w.viewer.view("front")
+    w.viewer.plotter.reset_camera()
+    cam.focal_point = focal
+    cam.position = (focal[0], cam.position[1], focal[2])
+    cam.zoom(zoom)
+    w.viewer.plotter.renderer.ResetCameraClippingRange()
+
+
+look(c, 8)
+shot("aero_koerper_netz.png")
 w._set_ribbon(1)
 shot("aero_ribbon_lasten.png")
 w.new_study(1 and "static")

@@ -1,0 +1,797 @@
+"""Strömungsnetz (Phase 3): Tetraeder im Kern, Prismenschichten an den haftenden Wänden, Ausgabe als .su2.
+
+Ablauf
+1. Gebiets-BREP (Phase 2) in gmsh/OpenCASCADE einlesen, Größenfelder setzen (fein an Wänden, Nachlauf-Box bei
+   AERO), Oberfläche vernetzen. Dreiecke je Fläche nach außen (aus dem Fluid heraus) ausrichten.
+2. Prismenschichten selbst erzeugen (gmsh kann Wandschichten in 3D nur über die geo-Extrusion, die an den Nähten
+   von OCC-Flächen scheitert): Knotennormalen (winkelgewichtet), an Kanten zu Öffnungen/Boden in deren Ebene
+   gedreht, Schichtdicke je Knoten begrenzt durch den Abstand zur Gegenwand (Spalt) und geglättet, jedes Prisma
+   auf positives Volumen geprüft.
+3. Flächen, die an Schichtwände grenzen (Einlass, Auslass, Boden, Symmetrie), werden in ihrer Ebene mitgezogen:
+   Randknoten auf die oberste Schicht, ein Band dahinter gleitend gestaucht – so bleibt ihr Netz gültig.
+4. Der Kern (begrenzt von oberster Schicht + Öffnungen + übrigen Rändern) wird von gmsh mit Tetraedern gefüllt
+   (geo-Volumen aus diskreten Flächen, gleiche Größenfelder).
+5. Prismen + Tetraeder + Randmarker (= Gruppennamen des Gebiets) als .su2 in Metern schreiben.
+
+Erste Zellhöhe: bei turbulenter Strömung aus y⁺ ≈ 1 (Wandschubspannung aus Reibungsbeiwert-Korrelation),
+laminar aus der Netzgröße. Netzstufen grob / mittel / fein skalieren alle Größen.
+Einheiten intern mm (wie das Gebiet), Ausgabe für SU2 in m.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from dataclasses import dataclass, field, asdict
+
+import numpy as np
+
+import gmsh
+
+from ..model import Study, AERO
+from .domain import FlowDomain, _Model
+
+LEVELS = {"coarse": ("Grob", 1.6), "medium": ("Mittel", 1.0), "fine": ("Fein", 0.65)}
+LAYER_GROUPS = ("wall",)                 # haftende Wände bekommen Prismenschichten
+
+
+# ================================================================== Kennzahlen, y⁺
+def flow_reference(study: Study, dom: FlowDomain | None) -> tuple[float, float] | None:
+    """(Geschwindigkeit U [m/s], Bezugslänge L [m]) – Aero: Anströmung und Bauteillänge; Fluid: mittlere
+    Einlassgeschwindigkeit und Kreis-Ø der (ersten) Einlassfläche. None, wenn nicht bestimmbar."""
+    fs, fl = study.flow, study.flow.fluid
+    if study.kind == AERO:
+        if dom is not None and dom.ref_length:
+            return fs.velocity, dom.ref_length / 1000
+        return None
+    if dom is None:
+        return None
+    for i, b in enumerate(study.bcs):
+        if b.enabled and b.kind == "inlet":
+            A = dom.areas.get(f"inlet_{i}", 0.0) * 1e-6
+            if A <= 0:
+                return None
+            U = {"velocity": b.value, "volume": b.value / 60000 / A, "mass": b.value / fl.rho / A}[b.flow_spec]
+            return U, (4 * A / math.pi) ** 0.5
+    return None
+
+
+def is_turbulent(study: Study, Re: float) -> bool:
+    t = study.flow.turbulence
+    if t != "auto":
+        return t == "sst"
+    return Re >= (1000 if study.kind == AERO else 2300)
+
+
+def skin_friction(Re: float, internal: bool) -> float:
+    """Reibungsbeiwert c_f = τ_w / (½ ρ U²) turbulent: Rohr nach Blasius (Fanning), Platte 0,026 Re^(−1/7)."""
+    Re = max(Re, 1e3)
+    return 0.079 * Re ** -0.25 if internal else 0.026 * Re ** (-1 / 7)
+
+
+def first_cell_height(U: float, L: float, nu: float, y_plus: float = 1.0, internal: bool = False) -> float:
+    """Erste Zellhöhe [m] für den Ziel-y⁺: y = y⁺ ν / u_τ, u_τ = U √(c_f/2)."""
+    cf = skin_friction(U * L / nu, internal)
+    u_tau = U * math.sqrt(cf / 2)
+    return y_plus * nu / max(u_tau, 1e-12)
+
+
+def y_plus_of(y1_m: float, U: float, L: float, nu: float, internal: bool = False) -> float:
+    cf = skin_friction(U * L / nu, internal)
+    return y1_m * U * math.sqrt(cf / 2) / nu
+
+
+@dataclass
+class LayerSpec:
+    n: int = 0                  # Anzahl Schichten (0 = keine)
+    first: float = 0.0          # erste Zellhöhe [mm]
+    ratio: float = 1.2          # Wachstum
+    turbulent: bool = False
+    y_plus: float = 0.0         # Ziel/Schätzung y⁺ der ersten Zelle
+
+    @property
+    def total(self) -> float:
+        r = self.ratio
+        return self.first * self.n if abs(r - 1) < 1e-9 else self.first * (r ** self.n - 1) / (r - 1)
+
+    def fractions(self) -> np.ndarray:
+        """Kumulierte Höhen der Schichtgrenzen 0 … 1 (Länge n+1)."""
+        s = np.cumsum([0.0] + [self.first * self.ratio ** k for k in range(self.n)])
+        return s / s[-1]
+
+
+def layer_spec(h_wall: float, turbulent: bool, U: float, L: float, nu: float, internal: bool,
+               y_plus: float = 1.0, max_layers: int = 30) -> LayerSpec:
+    """Schichtaufbau zur Oberflächen-Netzgröße h_wall [mm]: oberste Schicht ≈ 0,4 h_wall (glatter Übergang zu den
+    Tetraedern). Turbulent: erste Zelle aus y⁺, Anzahl daraus. Laminar: 6 Schichten, Wachstum 1,25."""
+    top = 0.4 * h_wall
+    if not turbulent:
+        r, n = 1.25, 6
+        return LayerSpec(n, top / r ** (n - 1), r, False, 0.0)
+    y1 = 1000 * first_cell_height(U, L, nu, y_plus, internal)
+    r = 1.2
+    if y1 >= top:
+        return LayerSpec(3, top / r ** 2, r, True, y_plus * top / r ** 2 / y1)
+    n = int(math.ceil(math.log(top / y1) / math.log(r))) + 1
+    if n > max_layers:
+        n = max_layers
+        r = min(1.35, (top / y1) ** (1 / (n - 1)))
+    return LayerSpec(n, y1, r, True, y_plus)
+
+
+# ================================================================== Ergebnis
+@dataclass
+class FlowMesh:
+    su2: str                                    # Pfad der .su2-Datei (m)
+    level: str = "medium"
+    n_nodes: int = 0
+    n_tets: int = 0
+    n_prisms: int = 0
+    n_pyramids: int = 0                         # Auslauf der Schichten (Spalte, Berührstellen)
+    h_wall: float = 0.0                         # mm
+    h_far: float = 0.0                          # mm
+    layers: dict = field(default_factory=dict)  # LayerSpec als dict
+    layer_scale_min: float = 1.0                # kleinste Schichtdicke relativ zur Vorgabe (Spalte, Ecken)
+    layer_collapsed: float = 0.0                # Anteil der Wandknoten ohne Schicht (ausgelaufen)
+    volume: float = 0.0                         # Summe Elementvolumen [mm³]
+    min_volume: float = 0.0                     # kleinstes Elementvolumen [mm³]
+    max_aspect: float = 0.0                     # größtes Seitenverhältnis Prisma (Kante / Höhe)
+    markers: dict[str, int] = field(default_factory=dict)   # Marker -> Randelemente
+    U: float = 0.0
+    L: float = 0.0
+    Re: float = 0.0
+    seconds: float = 0.0
+    warnings: list[str] = field(default_factory=list)
+
+    def save(self, path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(asdict(self), f, indent=1)
+
+    @staticmethod
+    def load(path) -> "FlowMesh":
+        with open(path, encoding="utf-8") as f:
+            return FlowMesh(**json.load(f))
+
+    @property
+    def n_cells(self) -> int:
+        return self.n_tets + self.n_prisms + self.n_pyramids
+
+    def summary(self) -> str:
+        n = f"{self.n_nodes:,}".replace(",", ".")
+        c = f"{self.n_cells:,}".replace(",", ".")
+        s = f"Netz {LEVELS[self.level][0].lower()}: {n} Knoten, {c} Zellen"
+        ly = self.layers
+        if ly.get("n"):
+            s += (f" · {ly['n']} Wandschichten, erste {ly['first'] * 1000:.3g} µm"
+                  + (f" (y⁺ ≈ {ly['y_plus']:.2g})" if ly.get("turbulent") else "") + f", Wachstum {ly['ratio']:.3g}")
+        return s
+
+
+# ================================================================== Hilfen Geometrie
+def _tri_normals(P, T):
+    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    return np.cross(b - a, c - a)                      # Länge = 2 × Fläche
+
+
+def _vertex_normals(P, T, n_nodes):
+    """Winkelgewichtete Knotennormalen (Einheitsvektoren) aus Dreiecken T."""
+    N = _tri_normals(P, T)
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-300
+    acc = np.zeros((n_nodes, 3))
+    for k in range(3):
+        a, b, c = P[T[:, k]], P[T[:, (k + 1) % 3]], P[T[:, (k + 2) % 3]]
+        u, v = b - a, c - a
+        cosang = np.einsum("ij,ij->i", u, v) / (np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1) + 1e-300)
+        ang = np.arccos(np.clip(cosang, -1, 1))
+        np.add.at(acc, T[:, k], N * ang[:, None])
+    return acc
+
+
+def _tet_vol(a, b, c, d):
+    return np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a) / 6.0
+
+
+def _prism_vols(B, U):
+    """Signierte Teilvolumen eines Prismas (Boden B, Deckel U je (n,3,3)), Boden nach außen orientiert:
+    gültig, wenn alle drei Teiltetraeder negativ sind (Bodennormale zeigt vom Deckel weg)."""
+    a0, b0, c0 = B[:, 0], B[:, 1], B[:, 2]
+    a1, b1, c1 = U[:, 0], U[:, 1], U[:, 2]
+    return np.c_[_tet_vol(a0, b0, c0, a1), _tet_vol(b0, c0, a1, b1), _tet_vol(c0, a1, b1, c1)]
+
+
+# ================================================================== Netzgrößen
+def hydraulic_diameter(dom: FlowDomain) -> float:
+    """Kleinster Kreis-Ø der Öffnungen [mm] (FLUID), sonst L/10."""
+    ins = [a for g, a in dom.areas.items() if g.startswith(("inlet", "outlet"))]
+    return min((4 * a / math.pi) ** 0.5 for a in ins) if ins else dom.ref_length / 10
+
+
+def mesh_sizes(dom: FlowDomain, level: str) -> tuple[float, float, float]:
+    """(h_wall, h_far, h_wake) [mm] je Netzstufe. AERO: Wand L/50, außen L/3, Nachlauf L/15.
+    FLUID: h = D_h/12 im ganzen Kanal, erst in großen Räumen (> D_h/2 von jeder Wand) bis 3 h."""
+    f = LEVELS[level][1]
+    L = dom.ref_length
+    if dom.kind == AERO:
+        return L / 50 * f, L / 3 * f, L / 15 * f
+    h = min(hydraulic_diameter(dom) / 12, L / 30) * f
+    return h, 3 * h, h
+
+
+def _size_fields(dom: FlowDomain, wall_faces, h_wall, h_far, h_wake):
+    fld = gmsh.model.mesh.field
+    fl = []
+    if wall_faces:
+        fd = fld.add("Distance")
+        fld.setNumbers(fd, "SurfacesList", wall_faces)
+        fld.setNumber(fd, "Sampling", 40)
+        ft = fld.add("Threshold")
+        fld.setNumber(ft, "InField", fd)
+        if dom.kind == AERO:
+            d0, d1 = 2 * h_wall, 1.5 * dom.ref_length
+        else:                                              # Kanal bis zur Mitte gleich fein
+            dh = hydraulic_diameter(dom)
+            d0, d1 = 0.5 * dh, 2 * dh
+        for k, v in (("SizeMin", h_wall), ("SizeMax", h_far), ("DistMin", d0), ("DistMax", d1)):
+            fld.setNumber(ft, k, v)
+        fl.append(ft)
+    if dom.kind == AERO:                                   # Nachlauf hinter dem Bauteil (2 L)
+        lo, hi = np.array(dom.body_bbox[:3]), np.array(dom.body_bbox[3:])
+        L, ax, sg = dom.ref_length, dom.flow_axis, dom.flow_sign
+        blo, bhi = lo - 0.25 * L, hi + 0.25 * L
+        if sg > 0:
+            bhi[ax] = hi[ax] + 2 * L
+        else:
+            blo[ax] = lo[ax] - 2 * L
+        fb = fld.add("Box")
+        for k, v in (("VIn", h_wake), ("VOut", h_far), ("XMin", blo[0]), ("XMax", bhi[0]), ("YMin", blo[1]),
+                     ("YMax", bhi[1]), ("ZMin", blo[2]), ("ZMax", bhi[2]), ("Thickness", 0.5 * L)):
+            fld.setNumber(fb, k, v)
+        fl.append(fb)
+    if fl:
+        fm = fld.add("Min")
+        fld.setNumbers(fm, "FieldsList", fl)
+        fld.setAsBackgroundMesh(fm)
+    for k in ("MeshSizeFromPoints", "MeshSizeExtendFromBoundary"):
+        gmsh.option.setNumber("Mesh." + k, 0)
+    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 20)
+    gmsh.option.setNumber("Mesh.MeshSizeMin", 0.25 * h_wall)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", h_far)
+
+
+# ================================================================== Hauptfunktion
+def build(dom: FlowDomain, study: Study, out_dir: str, level: str = "medium", layers: bool = True,
+          log=print) -> FlowMesh:
+    """Vernetzt das Strömungsgebiet und schreibt out_dir/mesh.su2 (+ mesh.json, mesh_view.npz für die Anzeige)."""
+    t0 = time.perf_counter()
+    os.makedirs(out_dir, exist_ok=True)
+    fl = study.flow.fluid
+    h_wall, h_far, h_wake = mesh_sizes(dom, level)
+    ref = flow_reference(study, dom)
+    U, L = ref if ref else (1.0, dom.ref_length / 1000)
+    Re = U * L / fl.nu if fl.nu else 0.0
+    turb = is_turbulent(study, Re)
+    spec = layer_spec(h_wall, turb, U, L, fl.nu, internal=dom.kind != AERO) if layers else LayerSpec()
+    res = FlowMesh(os.path.join(out_dir, "mesh.su2"), level, h_wall=h_wall, h_far=h_far, U=U, L=L, Re=Re)
+    if log:
+        log(f"Netz {LEVELS[level][0]}: Wand {h_wall:.3g} mm, außen {h_far:.3g} mm"
+            + (f", {spec.n} Schichten ab {spec.first * 1000:.3g} µm" if spec.n else ", ohne Wandschichten"))
+    try:
+        _mesh(dom, spec, h_wall, h_far, h_wake, res, log)
+    except _LayerError as e:
+        if not spec.n:
+            raise
+        res.warnings.append(f"Wandschichten nicht möglich ({e}) – Netz nur aus Tetraedern, an den Wänden "
+                            "ungenauer.")
+        if log:
+            log("WARNUNG: " + res.warnings[-1])
+        spec = LayerSpec()
+        _mesh(dom, spec, h_wall, h_far, h_wake, res, log)
+    res.layers = asdict(spec) | {"total": spec.total}
+    if spec.n:                                             # Schätzung y⁺ der ersten Zelle (Vorgabedicke)
+        res.layers["y_plus"] = y_plus_of(spec.first / 1000, U, L, fl.nu, dom.kind != AERO)
+    res.seconds = time.perf_counter() - t0
+    res.save(os.path.join(out_dir, "mesh.json"))
+    return res
+
+
+class _LayerError(RuntimeError):
+    pass
+
+
+_runs = [0]
+
+
+def _mesh(dom, spec, h_wall, h_far, h_wake, res: FlowMesh, log):
+    _runs[0] += 1                                          # eigener Modellname je Versuch (nach HXT-Fehlern
+    with _Model(f"cfd_mesh_{_runs[0]}"):                   # blieb ein gleichnamiges Modell leer)
+        gmsh.option.setNumber("Mesh.ElementOrder", 1)
+        gmsh.option.setNumber("Mesh.Algorithm", 6)
+        gmsh.model.occ.importShapes(dom.brep)
+        gmsh.model.occ.synchronize()
+        vols = [t for _, t in gmsh.model.getEntities(3)]
+        group_of = {t: g for g, ts in dom.groups.items() for t in ts}
+        # Randflächen des Fluids mit Orientierung (innere Trennflächen zweier Fluidvolumen entfallen)
+        sign: dict[int, int] = {}
+        count: dict[int, int] = {}
+        for v in vols:
+            for _, t in gmsh.model.getBoundary([(3, v)], oriented=True, combined=False):
+                sign[abs(t)] = 1 if t > 0 else -1
+                count[abs(t)] = count.get(abs(t), 0) + 1
+        faces = [f for f in sign if count[f] == 1]
+        layered = [f for f in faces if group_of.get(f, "wall") in LAYER_GROUPS] if spec.n else []
+        _size_fields(dom, layered or [f for f in faces if group_of.get(f, "wall") == "wall"],
+                     h_wall, h_far, h_wake)
+        gmsh.model.mesh.generate(2)
+
+        tags, xyz, _ = gmsh.model.mesh.getNodes()
+        tags = tags.astype(np.int64)
+        P = np.zeros((int(tags.max()) + 1, 3))
+        P[tags] = xyz.reshape(-1, 3)
+        tri: dict[int, np.ndarray] = {}
+        for f in faces:
+            types, _, en = gmsh.model.mesh.getElements(2, f)
+            tri[f] = np.vstack([np.asarray(e, dtype=np.int64).reshape(-1, 3) for ty, e in zip(types, en) if ty == 2])
+        _orient(P, tri)
+        _check_closed(P, tri, dom, log)
+        next_tag = int(tags.max()) + 1
+
+        if spec.n and layered:
+            lay = _layers(P, tri, layered, spec, h_wall, log)
+        else:
+            lay = None
+        gmsh.model.removeEntities([(3, v) for v in vols])
+
+        # ---- Kern-Begrenzung: oberste Schicht, mitgezogene Nachbarflächen, übrige Flächen
+        loop = []
+        cap_tri: dict[int, np.ndarray] = {}
+        lat_quads: dict[int, np.ndarray] = {}
+        if lay is not None:
+            coll = lay["collapsed"]                       # ausgelaufene Schicht: oberster Knoten = Wandknoten
+            wn = lay["nodes"]
+            new_top = np.arange(next_tag, next_tag + int((~coll).sum()))
+            next_tag += len(new_top)
+            top_arr = wn.copy()
+            top_arr[~coll] = new_top
+            top_tag = {int(a): int(b) for a, b in zip(wn, top_arr)}
+            s_top = gmsh.model.addDiscreteEntity(2)
+            if len(new_top):
+                gmsh.model.mesh.addNodes(2, s_top, new_top.tolist(), lay["layer_pos"][-1][~coll].ravel())
+            wt = lay["tri"]
+            gmsh.model.mesh.addElementsByType(s_top, 2, [], np.vectorize(top_tag.get)(wt)[:, ::-1].ravel())
+            loop.append(s_top)
+            for f, (t_new, moved) in lay["neighbors"].items():
+                # bewegte innere Knoten bekommen neue Tags, Randknoten zur Wand -> oberste Schicht
+                remap = dict(top_tag)
+                if len(moved):
+                    ids, pos = moved
+                    new = np.arange(next_tag, next_tag + len(ids))
+                    next_tag += len(ids)
+                    remap.update({int(a): int(b) for a, b in zip(ids, new)})
+                s = gmsh.model.addDiscreteEntity(2)
+                if len(moved):
+                    gmsh.model.mesh.addNodes(2, s, new.tolist(), pos.ravel())
+                    P = _grow(P, next_tag)
+                    P[new] = pos
+                t2 = np.vectorize(lambda n: remap.get(int(n), int(n)))(t_new)
+                gmsh.model.mesh.addElementsByType(s, 2, [], t2.ravel())
+                cap_tri[f] = t2
+                lat_quads[f] = lay["lateral"].get(f, np.zeros((0, 4), np.int64))
+                loop.append(s)
+            P = _grow(P, next_tag)
+            P[new_top] = lay["layer_pos"][-1][~coll]
+        for f in faces:                                    # übrige Flächen als diskrete Kopie (gleiche Knoten)
+            if f in (layered if lay is not None else []) or f in cap_tri:
+                continue
+            s = gmsh.model.addDiscreteEntity(2)
+            gmsh.model.mesh.addElementsByType(s, 2, [], tri[f].ravel())
+            loop.append(s)
+            cap_tri[f] = tri[f]
+        gmsh.model.geo.addVolume([gmsh.model.geo.addSurfaceLoop(loop)])
+        gmsh.model.geo.synchronize()
+        gmsh.option.setNumber("Mesh.Algorithm3D", 10)
+        try:
+            gmsh.model.mesh.generate(3)
+        except Exception as e:
+            try:
+                gmsh.model.mesh.clear()
+            except Exception:
+                pass
+            if lay is not None:
+                raise _LayerError(f"Kern nicht vernetzbar: {e}") from e
+            raise
+        tets = []
+        for _, v in gmsh.model.getEntities(3):
+            types, _, en = gmsh.model.mesh.getElements(3, v)
+            for ty, e in zip(types, en):
+                if ty == 4:
+                    tets.append(np.asarray(e, dtype=np.int64).reshape(-1, 4))
+        if not tets:
+            if lay is not None:
+                raise _LayerError("Kern ohne Tetraeder")
+            raise RuntimeError("Vernetzung des Strömungsgebiets fehlgeschlagen (keine Tetraeder).")
+        tets = np.vstack(tets)
+        tags, xyz, _ = gmsh.model.mesh.getNodes()
+        P = _grow(P, int(tags.max()) + 1)
+        P[tags.astype(np.int64)] = xyz.reshape(-1, 3)
+
+    # ---- Zusammenbau: Schichtzellen (Prismen; wo die Schicht ausläuft Pyramiden und Tetraeder)
+    lay_cells = {5: [], 6: [], 4: []}
+    markers: dict[str, list] = {}
+    extra = np.zeros((0, 3))
+    if lay is not None:
+        wn, wt, pos, coll = lay["nodes"], lay["tri"], lay["layer_pos"], lay["collapsed"]
+        n_l = len(pos) - 1
+        base = len(P)
+        # Ebene k (0 = Wand, n_l = oberste): Tags; Zwischenebenen neu hinter P, ausgelaufene Knoten = Wandknoten
+        lvl = np.zeros((n_l + 1, len(wn)), np.int64)
+        lvl[0] = wn
+        lvl[n_l] = top_arr
+        mids = []
+        for k in range(1, n_l):
+            lvl[k] = base + (k - 1) * len(wn) + np.arange(len(wn))
+            lvl[k][coll] = wn[coll]
+            mids.append(pos[k])
+        extra = np.vstack(mids) if mids else extra
+        loc = np.full(int(wn.max()) + 1, -1, np.int64)
+        loc[wn] = np.arange(len(wn))
+        lt = _rotate_collapsed(loc[wt], coll)
+        cnt = coll[lt].sum(axis=1)
+        for k in range(n_l):
+            lo_, hi_ = lvl[k][lt], lvl[k + 1][lt]
+            lay_cells[6].append(np.c_[lo_, hi_][cnt == 0])
+            p = cnt == 1                                     # a ausgelaufen: Grundfläche b0 c0 c1 b1, Spitze a
+            lay_cells[5].append(np.c_[lo_[p, 1], lo_[p, 2], hi_[p, 2], hi_[p, 1], lo_[p, 0]])
+            t = cnt == 2                                     # a, b ausgelaufen: Tetraeder a b c0 c1
+            lay_cells[4].append(np.c_[lo_[t, 0], lo_[t, 1], lo_[t, 2], hi_[t, 2]])
+        for f in layered:
+            markers.setdefault(group_of.get(f, "wall"), []).append(tri[f])
+        for f, q in lat_quads.items():
+            if not len(q):
+                continue
+            ca, cb = coll[loc[q[:, 0]]], coll[loc[q[:, 1]]]
+            for k in range(n_l):
+                a0, b0 = lvl[k][loc[q[:, 0]]], lvl[k][loc[q[:, 1]]]
+                a1, b1 = lvl[k + 1][loc[q[:, 0]]], lvl[k + 1][loc[q[:, 1]]]
+                full = ~ca & ~cb
+                markers.setdefault(group_of.get(f, "wall"), []).extend([
+                    np.c_[a0, b0, b1, a1][full],
+                    np.c_[a0, b0, b1][ca & ~cb],                 # Seitenfläche läuft zum Dreieck aus
+                    np.c_[a0, b0, a1][cb & ~ca]])
+    P = np.vstack([P, extra]) if len(extra) else P
+    for f, t in cap_tri.items():
+        markers.setdefault(group_of.get(f, "wall"), []).append(t)
+    cells = {n: (np.vstack(v) if v else np.zeros((0, n), np.int64)) for n, v in lay_cells.items()}
+
+    # ---- nur benutzte Knoten, Prüfungen, Ausgabe
+    used = np.unique(np.concatenate([tets.ravel()] + [c.ravel() for c in cells.values()]))
+    idx = np.full(len(P), -1, np.int64)
+    idx[used] = np.arange(len(used))
+    X = P[used]
+    T4 = np.vstack([idx[tets], idx[cells[4]]])
+    T5, T6 = idx[cells[5]], idx[cells[6]]
+    vt = _tet_vol(X[T4[:, 0]], X[T4[:, 1]], X[T4[:, 2]], X[T4[:, 3]])
+    flip = vt < 0                                          # SU2 erwartet positiv orientierte Tetraeder
+    T4[flip] = T4[flip][:, [0, 2, 1, 3]]
+    vt = np.abs(vt)
+    vol, vmin = float(vt.sum()), float(vt.min())
+    if len(T5):
+        v1 = _tet_vol(X[T5[:, 0]], X[T5[:, 1]], X[T5[:, 2]], X[T5[:, 4]])
+        v2 = _tet_vol(X[T5[:, 0]], X[T5[:, 2]], X[T5[:, 3]], X[T5[:, 4]])
+        if np.any(np.sign(v1) != np.sign(v2)) or np.any(v1 == 0):
+            raise _LayerError("ungültige Pyramiden im Auslauf der Wandschichten")
+        vol += float(np.abs(v1 + v2).sum())
+        vmin = min(vmin, float(np.abs(v1 + v2).min()))
+    if len(T6):
+        pv = _prism_vols(X[T6[:, :3]], X[T6[:, 3:]])
+        if np.any(pv >= 0):
+            raise _LayerError(f"{int(np.any(pv >= 0, axis=1).sum())} ungültige Prismen")
+        vol += float(-pv.sum())
+        vmin = min(vmin, float(-pv.sum(axis=1).max()))
+        e = np.linalg.norm(X[T6[:, 1]] - X[T6[:, 0]], axis=1)
+        hgt = np.linalg.norm(X[T6[:, 3]] - X[T6[:, 0]], axis=1)
+        res.max_aspect = float((e / np.maximum(hgt, 1e-300)).max())
+    mk = {}
+    for g, parts in markers.items():
+        tris = [idx[p] for p in parts if p.shape[1] == 3 and len(p)]
+        quads = [idx[p] for p in parts if p.shape[1] == 4 and len(p)]
+        mk[g] = (np.vstack(tris) if tris else np.zeros((0, 3), np.int64),
+                 np.vstack(quads) if quads else np.zeros((0, 4), np.int64))
+        if (mk[g][0] < 0).any() or (mk[g][1] < 0).any():
+            raise RuntimeError(f"Randmarker {g} verweist auf Knoten außerhalb des Netzes.")
+        mk[g] = (mk[g][0][:, ::-1], mk[g][1][:, ::-1])       # SU2 erwartet Randnormalen ins Fluid (geprüft)
+    write_su2(res.su2, X * 1e-3, T4, T6, mk, T5)
+    res.n_nodes, res.n_tets, res.n_prisms, res.n_pyramids = len(X), len(T4), len(T6), len(T5)
+    res.volume, res.min_volume = vol, vmin
+    res.markers = {g: len(a) + len(b) for g, (a, b) in mk.items()}
+    if lay is not None:
+        res.layer_scale_min = float(lay["scale_min"])
+        res.layer_collapsed = float(lay["collapsed"].mean())
+    err = abs(vol - dom.volume) / dom.volume if dom.volume else 0.0
+    if err > 0.02:
+        res.warnings.append(f"Netzvolumen weicht {100 * err:.1f} % vom Gebiet ab.")
+    np.savez_compressed(os.path.join(os.path.dirname(res.su2), "mesh_view.npz"), X=X.astype(np.float32),
+                        tets=T4.astype(np.int32), prisms=T6.astype(np.int32), pyramids=T5.astype(np.int32),
+                        **{f"tri_{g}": a.astype(np.int32) for g, (a, _) in mk.items()},
+                        **{f"quad_{g}": b.astype(np.int32) for g, (_, b) in mk.items()})
+    if log:
+        log(f"Netz: {len(X)} Knoten, {len(T4)} Tetraeder, {len(T6)} Prismen, Volumen {vol / 1e6:.4g} l")
+
+
+def _grow(P, n):
+    if len(P) >= n:
+        return P
+    return np.vstack([P, np.zeros((n - len(P), 3))])
+
+
+def _orient(P, tri: dict[int, np.ndarray]):
+    """Richtet alle Flächen gleich aus (gemeinsame Kanten gegenläufig) und dann nach außen (Volumen > 0).
+    Die Orientierung aus getBoundary passt nicht immer zur Dreiecksreihenfolge der OCC-Flächen."""
+    owner: dict[tuple, tuple[int, bool]] = {}
+    links: dict[int, list] = {f: [] for f in tri}
+    for f, t in tri.items():
+        for a, b in np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]):
+            k = (a, b) if a < b else (b, a)
+            o = owner.get(k)
+            if o is None:
+                owner[k] = (f, a < b)
+            elif o[0] != f:
+                same = o[1] == (a < b)                     # gleiche Laufrichtung -> eine Fläche umdrehen
+                links[f].append((o[0], same))
+                links[o[0]].append((f, same))
+    flip: dict[int, bool] = {}
+    for start in tri:
+        if start in flip:
+            continue
+        flip[start] = False
+        stack = [start]
+        while stack:
+            f = stack.pop()
+            for g, same in links[f]:
+                if g not in flip:
+                    flip[g] = flip[f] ^ same
+                    stack.append(g)
+    for f in tri:
+        if flip[f]:
+            tri[f] = tri[f][:, ::-1]
+    T = np.vstack(list(tri.values()))
+    if np.einsum("ij,ij->i", P[T[:, 0]], np.cross(P[T[:, 1]], P[T[:, 2]])).sum() < 0:
+        for f in tri:
+            tri[f] = tri[f][:, ::-1]
+
+
+def _check_closed(P, tri, dom, log):
+    """Gaußscher Satz: Volumen aus den nach außen orientierten Randdreiecken = Gebietsvolumen."""
+    T = np.vstack(list(tri.values()))
+    v = float(np.einsum("ij,ij->i", P[T[:, 0]], np.cross(P[T[:, 1]], P[T[:, 2]])).sum() / 6)
+    if dom.volume and (v <= 0 or abs(v - dom.volume) / dom.volume > 0.05):
+        raise RuntimeError(f"Randnetz nicht geschlossen oder falsch orientiert (Volumen {v:.4g} statt "
+                           f"{dom.volume:.4g} mm³).")
+
+
+# ================================================================== Prismenschichten
+def _layers(P, tri, layered, spec: LayerSpec, h_wall, log) -> dict:
+    """Erzeugt die Schichtknoten. Rückgabe: nodes (Wandknoten-Tags), tri (Wanddreiecke), layer_pos
+    (n+1, m, 3), neighbors {Fläche: (Dreiecke, (bewegte Knoten, neue Lage))}, lateral {Fläche: (k, 2) Kanten}."""
+    from scipy.spatial import cKDTree
+    wt = np.vstack([tri[f] for f in layered])
+    wn = np.unique(wt)
+    nP = len(P)
+    loc = np.full(nP, -1, np.int64)
+    loc[wn] = np.arange(len(wn))
+    lt = loc[wt]
+    W = P[wn]
+    m = len(wn)
+    nrm = -_vertex_normals(W, lt, m)                          # nach innen (ins Fluid)
+    nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-300
+
+    # Nachbarflächen (teilen Knoten mit den Schichtwänden): Normale in deren Ebene drehen
+    others = [f for f in tri if f not in set(layered)]
+    on_wall = np.zeros(nP, bool)
+    on_wall[wn] = True
+    touching = {f: np.unique(tri[f][on_wall[tri[f]]]) for f in others}
+    touching = {f: v for f, v in touching.items() if len(v)}
+    planes: dict[int, list] = {}
+    for f, nodes in touching.items():
+        fn = _vertex_normals(P, tri[f], nP)[nodes]
+        fn /= np.linalg.norm(fn, axis=1, keepdims=True) + 1e-300
+        for n, v in zip(nodes, fn):
+            planes.setdefault(int(loc[n]), []).append(v)
+    for i, ms in planes.items():
+        n = nrm[i]
+        if len(ms) == 1:
+            n = n - np.dot(n, ms[0]) * ms[0]
+        else:
+            m1 = ms[0]
+            m2 = max(ms[1:], key=lambda v: np.linalg.norm(np.cross(m1, v)))
+            d = np.cross(m1, m2)
+            if np.linalg.norm(d) < 1e-6:
+                n = n - np.dot(n, m1) * m1
+            else:
+                n = d * np.sign(np.dot(d, n) or 1.0)
+        nrm[i] = n / (np.linalg.norm(n) + 1e-300)
+
+    # Spalt: Abstand zur gegenüberliegenden Wand entlang der Normale (Proben gegen alle Randknoten)
+    # Für Knoten auf der Kante zu einer Nachbarfläche (Öffnung, Boden) zählen deren Knoten nicht: die Schicht
+    # gleitet dort in der Ebene entlang. Alle anderen Wandknoten sehen den vollständigen Rand.
+    edge = np.zeros(m, bool)
+    edge[list(planes)] = True
+    T0 = spec.total
+    gap = np.full(m, np.inf)
+    for sel, faces_ in ((~edge, list(tri)), (edge, [f for f in tri if f not in touching])):
+        if sel.any():
+            gap[sel] = _ray_gap(W[sel], nrm[sel], wn[sel], P, np.vstack([tri[f] for f in faces_]), 8 * T0)
+    # Dicke: höchstens 20 % des Spalts; wo das unter 15 % der Vorgabe fällt, läuft die Schicht aus (Dicke 0,
+    # dort Pyramiden/Tetraeder statt Prismen). Danach Steigung zwischen Nachbarn auf 0,5 begrenzen.
+    z_min = 0.15 * T0
+    thick = np.minimum(T0, 0.2 * gap)
+    thick[thick < z_min] = 0.0
+    e = np.vstack([lt[:, [0, 1]], lt[:, [1, 2]], lt[:, [2, 0]]])
+    el = np.linalg.norm(W[e[:, 0]] - W[e[:, 1]], axis=1)
+
+    def smooth(th):
+        for _ in range(200):
+            new = th.copy()
+            np.minimum.at(new, e[:, 0], th[e[:, 1]] + 0.5 * el)
+            np.minimum.at(new, e[:, 1], th[e[:, 0]] + 0.5 * el)
+            if np.allclose(new, th):
+                return new
+            th = new
+        return th
+
+    thick = smooth(thick)
+    for it in range(30):                                     # ungültige Zellen: Dicke lokal verringern
+        coll = thick <= 0
+        bad = _bad_layer_cells(W, W + nrm * thick[:, None], lt, coll)
+        if not bad.any():
+            break
+        nodes = np.unique(lt[bad])
+        thick[nodes] *= 0.6
+        thick[thick < 0.3 * z_min] = 0.0
+        thick = smooth(thick)
+    else:
+        raise _LayerError(f"{int(bad.sum())} Schichtzellen bleiben ungültig")
+    coll = thick <= 0
+    if coll.mean() > 0.5:
+        raise _LayerError("an mehr als der Hälfte der Wand ist kein Platz für Schichten")
+    scale = thick / T0
+    frac = spec.fractions()
+    layer_pos = W[None] + nrm[None] * (thick[None, :, None] * frac[:, None, None])
+    for k in range(1, len(frac)):                            # auch die Zwischenschichten prüfen
+        if _bad_layer_cells(layer_pos[k - 1], layer_pos[k], lt, coll).any():
+            raise _LayerError(f"ungültige Zellen in Schicht {k}")
+
+    # Nachbarflächen mitziehen: Randknoten -> oberste Schicht, Band dahinter gleitend gestaucht
+    fixed = np.zeros(nP, bool)
+    for f in tri:
+        if f not in touching and f not in set(layered):
+            fixed[tri[f].ravel()] = True                       # Knoten unbeteiligter Flächen bleiben
+    neighbors, lateral = {}, {}
+    wall_edges = {}
+    for a, b in np.vstack([wt[:, [0, 1]], wt[:, [1, 2]], wt[:, [2, 0]]]):
+        wall_edges[(min(a, b), max(a, b))] = (a, b)
+    for f, nodes in touching.items():
+        t = tri[f]
+        fnodes = np.unique(t)
+        inner = fnodes[~on_wall[fnodes] & ~fixed[fnodes]]
+        moved = ()
+        if len(inner):
+            ek = loc[nodes]
+            etree = cKDTree(W[ek])
+            d, j = etree.query(P[inner])
+            band = np.minimum(3 * thick[ek], 0.5 * np.where(np.isfinite(gap[ek]), gap[ek], np.inf))
+            band = np.maximum(band, 1.5 * thick[ek])
+            w = np.clip(1 - d / band[j], 0, None)
+            pos = P[inner] + nrm[ek[j]] * (thick[ek[j]] * w)[:, None]
+            keep = w > 0
+            if keep.any():
+                moved = (inner[keep], pos[keep])
+        # Ränder dieser Fläche, die an Schichtwände grenzen -> Seitenflächen der Prismen (Vierecke)
+        fe = np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+        q = []
+        for a, b in fe:
+            k = (min(a, b), max(a, b))
+            if k in wall_edges:
+                wa, wb = wall_edges[k]
+                q.append((wb, wa))                           # Wandkante umgekehrt -> nach außen
+        lateral[f] = np.array(q, np.int64).reshape(-1, 2)
+        neighbors[f] = (t, moved)
+        # Prüfen: gestauchte Dreiecke dürfen nicht umklappen
+        Pm = P.copy()
+        if len(moved):
+            Pm[moved[0]] = moved[1]
+        Pm[wn] = layer_pos[-1]
+        n0, n1 = _tri_normals(P, t), _tri_normals(Pm, t)
+        if np.any(np.einsum("ij,ij->i", n0, n1) <= 0):
+            raise _LayerError(f"Nachbarfläche {f} lässt sich nicht mitziehen")
+    if log and scale.min() < 0.999:
+        s = scale[~coll].min() if (~coll).any() else 0.0
+        log(f"Wandschichten: in Spalten/Ecken bis auf {100 * s:.0f} % der Dicke verringert"
+            + (f", an {100 * coll.mean():.1f} % der Wandknoten ausgelaufen (kein Platz)" if coll.any() else ""))
+    return {"nodes": wn, "tri": wt, "layer_pos": layer_pos, "neighbors": neighbors, "lateral": lateral,
+            "scale_min": float(scale[~coll].min()) if (~coll).any() else 0.0, "collapsed": coll}
+
+
+def _ray_gap(O, D, own, P, T, reach, k=12, batch=20000):
+    """Abstand entlang des Strahls O + t·D (D Einheitsvektor) bis zum ersten Randdreieck aus T (Knoten-Tags in P),
+    ohne Dreiecke am eigenen Knoten `own`. Kandidaten: nächste Dreiecks-Schwerpunkte an Probenpunkten des
+    Strahls bis `reach`. Exakter Schnitt nach Möller-Trumbore. Kein Treffer -> inf."""
+    from scipy.spatial import cKDTree
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    tree = cKDTree((A + B + C) / 3)
+    kk = min(k, len(T))
+    out = np.full(len(O), np.inf)
+    samples = reach * np.array([0.0, 0.03, 0.07, 0.12, 0.2, 0.3, 0.45, 0.65, 0.85, 1.0])
+    for i0 in range(0, len(O), batch):
+        o, d, me = O[i0:i0 + batch], D[i0:i0 + batch], own[i0:i0 + batch]
+        cand = np.hstack([tree.query(o + d * s, k=kk)[1].reshape(len(o), -1) for s in samples])
+        cand = np.sort(cand, axis=1)                     # Doppelte entfernen
+        dup = np.zeros_like(cand, bool)
+        dup[:, 1:] = cand[:, 1:] == cand[:, :-1]
+        a, b, c = A[cand], B[cand], C[cand]
+        e1, e2 = b - a, c - a
+        pv = np.cross(d[:, None, :], e2)
+        det = np.einsum("ijk,ijk->ij", e1, pv)
+        ok = np.abs(det) > 1e-14 * (np.einsum("ijk,ijk->ij", e1, e1) + 1e-300)
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = o[:, None, :] - a
+        u = np.einsum("ijk,ijk->ij", tv, pv) * inv
+        qv = np.cross(tv, e1)
+        v = np.einsum("ijk,ijk->ij", d[:, None, :].repeat(cand.shape[1], 1), qv) * inv
+        t = np.einsum("ijk,ijk->ij", e2, qv) * inv
+        mine = np.any(T[cand] == me[:, None, None], axis=2)
+        hit = ok & ~dup & ~mine & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 1e-9)
+        out[i0:i0 + batch] = np.where(hit, t, np.inf).min(axis=1)
+    return out
+
+
+def _rotate_collapsed(lt, coll):
+    """Dreht jedes Dreieck (Orientierung bleibt) so, dass ausgelaufene Knoten vorn stehen:
+    1 ausgelaufen -> (a*, b, c), 2 ausgelaufen -> (a*, b*, c)."""
+    c = coll[lt]
+    out = lt.copy()
+    for r in (1, 2):
+        rot = np.roll(lt, -r, axis=1)
+        cr = np.roll(c, -r, axis=1)
+        cnt = c.sum(axis=1)
+        need = ((cnt == 1) & ~c[:, 0] & cr[:, 0]) | ((cnt == 2) & ~(c[:, 0] & c[:, 1]) & cr[:, 0] & cr[:, 1])
+        out[need] = rot[need]
+    return out
+
+
+def _bad_layer_cells(B, U, lt, coll):
+    """Je Wanddreieck: True, wenn die Schichtzelle zwischen Boden-Lage B und Deckel-Lage U ungültig ist
+    (Prisma bzw. Pyramide/Tetraeder im Auslauf). Boden nach außen orientiert -> gültige Teilvolumen < 0."""
+    r = _rotate_collapsed(lt, coll)
+    cnt = coll[r].sum(axis=1)
+    v = _prism_vols(B[r], U[r])
+    ref = np.abs(v).max() + 1e-300
+    nondeg = np.arange(3)[None, :] >= cnt[:, None]
+    bad = np.any(nondeg & (v >= -1e-9 * ref), axis=1)
+    tn, bn = _tri_normals(U, r), _tri_normals(B, r)
+    flip = np.einsum("ij,ij->i", tn, bn) <= 0.1 * np.einsum("ij,ij->i", bn, bn)
+    return bad | (flip & (cnt < 3))
+
+
+# ================================================================== SU2-Datei
+def write_su2(path, X, tets, prisms, markers: dict[str, tuple[np.ndarray, np.ndarray]], pyramids=None):
+    """Schreibt ein 3D-SU2-Netz: Tetraeder (10), Prismen (13), Pyramiden (14), Randdreiecke (5) und
+    -vierecke (9). Nummerierung 0-basiert, Knotenreihenfolge wie VTK."""
+    pyramids = np.zeros((0, 5), np.int64) if pyramids is None else pyramids
+    with open(path, "w", encoding="ascii", newline="\n") as f:
+        f.write("NDIME= 3\n")
+        f.write(f"NELEM= {len(tets) + len(prisms) + len(pyramids)}\n")
+        i0 = 0
+        for code, el in ((10, tets), (13, prisms), (14, pyramids)):
+            if len(el):
+                np.savetxt(f, np.c_[np.full(len(el), code), el, i0 + np.arange(len(el))], fmt="%d")
+                i0 += len(el)
+        f.write(f"NPOIN= {len(X)}\n")
+        np.savetxt(f, np.c_[X, np.arange(len(X))], fmt="%.12g %.12g %.12g %d")
+        f.write(f"NMARK= {len(markers)}\n")
+        for g, (t3, t4) in markers.items():
+            f.write(f"MARKER_TAG= {g}\nMARKER_ELEMS= {len(t3) + len(t4)}\n")
+            if len(t3):
+                np.savetxt(f, np.c_[np.full(len(t3), 5), t3], fmt="%d")
+            if len(t4):
+                np.savetxt(f, np.c_[np.full(len(t4), 9), t4], fmt="%d")

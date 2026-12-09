@@ -45,6 +45,7 @@ FLOW_DIRS = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
 GROUND_MODES = {"none": "kein Boden (frei)", "fixed": "fester Boden", "moving": "mitlaufender Boden (Fahrzeug)"}
 FLUID_DOMAINS = {"cavity": "Hohlraum im Bauteil", "solid": "Bauteil = Fluidkörper"}
 TURB_MODELS = {"auto": "automatisch (Re)", "laminar": "laminar", "sst": "turbulent (SST)"}
+FLOW_MESH_LEVELS = {"coarse": "grob (schnell)", "medium": "mittel", "fine": "fein (genau)"}
 
 FORCE_DIR_MODES = {"components": "Komponenten X/Y/Z", "vector": "Betrag + Richtungsvektor",
                    "normal": "Betrag, senkrecht zur Fläche"}
@@ -115,6 +116,8 @@ class FlowSettings:
     domain: str = "cavity"               # FLUID: siehe FLUID_DOMAINS
     turbulence: str = "auto"             # siehe TURB_MODELS
     iterations: int = 2000
+    mesh_level: str = "medium"           # Netzstufe: coarse / medium / fine (cfd/mesh.py LEVELS)
+    layers: bool = True                  # Prismenschichten an haftenden Wänden (y⁺ ≈ 1 bei turbulent)
 
     def to_dict(self) -> dict:
         d = asdict(self)
