@@ -16,3 +16,4 @@ selftest.txt
 .vscode/
 .idea/
 Thumbs.db
+release/
