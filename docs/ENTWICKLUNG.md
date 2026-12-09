@@ -41,6 +41,7 @@ src/simcraft/
   cfd/domain.py              Strömungsgebiet: Windkanal (AERO), Hohlraum mit Deckeln / Bauteil als Fluid (FLUID)
   cfd/mesh.py                Strömungsnetz: Tetraeder + eigene Prismenschichten (y⁺-Rechner), Stufen, .su2
   cfd/run.py                 Strömung rechnen: SU2-Konfiguration aus der Studie, Lauf mit Fortschritt/Stopp, Kennwerte
+  cfd/fields.py              Strömungsfelder für die Anzeige: Wandschubspannung/y⁺, Schnitt, Stromlinien
   gui/convergence.py         Live-Verlauf (Residuum, c_W) im Reiter „Verlauf“
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
   gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
@@ -54,6 +55,7 @@ src/tests/cfd_bench.py       Rechenzeit-Messung SU2 (Threads, Vorkonditionierer,
 src/tests/cfd_domain_test.py Strömungsgebiet (Volumen, Stirnflächen, Randgruppen)
 src/tests/cfd_mesh_test.py   Strömungsnetz (y⁺-Rechner, Volumen, Zellen positiv, Schichten, Marker, SU2 liest)
 src/tests/cfd_run_test.py    Strömung rechnen über run.py (Kugel, Rohr < 2 %; Rohrbogen, Körper turbulent plausibel)
+src/tests/cfd_fields_test.py Ergebnisfelder (τ_w Rohr < 2 %, c_p Kugel, Schnitt, Stromlinien; braucht cfd_run_test)
 src/tests/gui_flow_smoke.py  Oberflächentest Strömung (Studien, Randbedingungen, Gebiet, Netz, Speichern)
 build/make_flow_samples.py   samples/rohrbogen.step, samples/koerper.step
 build/setup.ps1              Entwicklungsumgebung einrichten
@@ -148,6 +150,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Netz-Nachweis < 2 % ab Stufe „mittel“; „grob“ ist zum Ausprobieren | Kugel grob 2,37 %, mittel 1,44 % |
 | 2026-12-09 | Aero-Abbruch nach Cauchy-Kriterium auf c_W (10⁻⁴), Durchströmung relativer Residuenabfall | −24 % Zeit bei +0,02 % c_W ([PHASE4](cfd/PHASE4.md)) |
 | 2026-12-09 | SST: Venkatakrishnan-Limiter (Koeffizient 20), adaptive CFL; laminar unverändert ohne Limiter | MUSCL ohne Limiter divergiert an y⁺≈1-Zellen; 0,05 macht 1. Ordnung |
+| 2026-12-09 | Wandschubspannung/y⁺ selbst aus den Prismenschichten (2. Ordnung) statt SU2-Oberflächenausgabe | kein zweiter Ausgabedateityp; exakt im Parabelprofil, τ_w Rohr 1,32 % |
+| 2026-12-09 | Aero-Ergebnis im Ausschnitt um das Bauteil (1 L / 2,5 L / 0,75 L), Start senkrecht auf den Schnitt | ganzer Kanal macht das Bauteil zum Punkt; Iso-Blick verdeckt es |
 | 2026-12-09 | Auslässe um 5 D_h verlängern, Druck an der Bauteil-Öffnung messen | Rückströmung am Druckauslass hinter Bögen machte SU2 instabil |
 | 2026-12-09 | Fluid-Ergebnis mit > 5 % Massenbilanzfehler als „unbrauchbar“ kennzeichnen | nicht auskonvergierte Felder lieferten z. B. −23 bar |
 | 2026-12-09 | Fester Boden mit Prismenschichten statt Wandfunktion | ohne Schichten verstopft die SST-Bodengrenzschicht den Kanal; Wandfunktionen stürzen ab |
@@ -168,10 +172,11 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
 - Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
 
-## 8. Übergabe / Weitermachen (Stand 2026-12-09, Phase 4 fertig)
+## 8. Übergabe / Weitermachen (Stand 2026-12-09, Phase 5 fertig)
 
-Letzter Stand: Phase 0–4 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_domain_test.py`,
-`cfd_mesh_test.py grob --su2`, `cfd_run_test.py rohr kugel`, `gui_flow_smoke.py`). Auf dem anderen Rechner:
+Letzter Stand: Phase 0–5 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_domain_test.py`,
+`cfd_mesh_test.py grob --su2`, `cfd_run_test.py rohr kugel`, `cfd_fields_test.py`, `gui_flow_smoke.py`).
+Auf dem anderen Rechner:
 
 ```powershell
 git pull
@@ -185,10 +190,9 @@ Nächste Arbeit, in dieser Reihenfolge:
 0. **Turbulente Durchströmung robust machen:** Der Rohrbogen mit SST konvergiert nicht (Bewertung zeigt „Ergebnis
    unbrauchbar“). Untersuchungsplan in [cfd/PHASE4.md](cfd/PHASE4.md) („Offen“), Testskript-Vorlage:
    `cfd_run_test.py rohrbogen`.
-1. **Phase 5 – Ergebnisse im 3D-Fenster:** `…\solve\restart.csv` (Knotenwerte p, u, k, ω in Netz-Reihenfolge
-   nach `PointID`) auf `mesh_view.npz` abbilden. Druck/c_p auf der Wand, Geschwindigkeit auf Schnittebenen mit
-   Regler, Stromlinien (pyvista `streamlines`), Wandschubspannung/y⁺ (SU2: `OUTPUT_FILES` um `SURFACE_CSV`
-   ergänzen).
+1. **Phase 6 – Bewertung:** Netzstudie (3 Stufen, Richardson), Gültigkeit (Re, y⁺, Konvergenz), Zeta-Wert,
+   Ablösung. Ergebnisfelder dafür in `cfd/fields.py` (y⁺ schon in `FlowResult.y_plus`).
+   Rest aus Phase 5 ([cfd/PHASE5.md](cfd/PHASE5.md) „Offen“): Partikel-Animation, Antasten, Ergebnis im Projekt.
 2. Turbulente Konvergenz stumpfer Körper verbessern (siehe [cfd/PHASE4.md](cfd/PHASE4.md) „Offen“), danach
    turbulente Referenzfälle (ebene Platte, NACA 0012).
 

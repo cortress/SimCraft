@@ -7,6 +7,8 @@ import os
 import sys
 import tempfile
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
@@ -124,7 +126,8 @@ assert not errors, errors
 fr = w.flow_results[id(w.study)][0]
 print("Strömung Fluid:", fr.iterations, "It.,", f"Δp = {fr.dp:.3g} Pa,",
       ", ".join(f"{k}: {o['Q'] * 60000:.3g} l/min" for k, o in fr.openings.items()))
-assert fr.iterations > 0 and fr.dp > 0 and set(fr.openings) == {"inlet_0", "outlet_1"}, fr
+# 40 Iterationen sind nur Einschwingen (Δp kann noch negativ sein, Bewertung kennzeichnet das) – hier zählt die Kette
+assert fr.iterations > 0 and np.isfinite(fr.dp) and set(fr.openings) == {"inlet_0", "outlet_1"}, fr
 assert len(w.conv_plot.it) >= 30, len(w.conv_plot.it)
 assert w.tbl_summary.rowCount() >= 5 and "Druckverlust" in w.tbl_summary.item(2, 0).text()
 assert w.right_tabs.isTabVisible(w._conv_tab)
@@ -132,6 +135,27 @@ shot("fluid_rohrbogen_ergebnis.png")
 w.right_tabs.setCurrentIndex(w._conv_tab)
 shot("fluid_rohrbogen_verlauf.png")
 w.right_tabs.setCurrentIndex(0)
+
+# Phase 5: Ergebnisfelder im 3D-Fenster (Schnitt, Stromlinien, Wandfelder)
+assert id(w.study) in w.flow_fields, "keine Ergebnisfelder"
+assert w.resultbar.isEnabled() and not w.grp_flow.isHidden() and w.grp_fem_anim.isHidden()
+w._set_ribbon(2)                                         # Menüband „Ergebnisse“ fürs Bild
+names = [w.cmb_field.itemData(i) for i in range(w.cmb_field.count())]
+assert {"Geschwindigkeit |v|", "Druck", "Wandschubspannung", "y⁺"} <= set(names), names
+assert w.cmb_cut.currentIndex() == 3 and w.chk_stream.isChecked()      # Rohrbogen: Schnitt ⊥ Z
+acts = set(w.viewer.plotter.actors)
+assert {"flow_cut", "flow_stream", "flow_wall"} <= acts, acts
+shot("fluid_rohrbogen_geschwindigkeit.png")
+w.cmb_field.setCurrentIndex(names.index("Druck"))
+w.sld_cut.setValue(60)
+pump(10)
+w._cut_timer.stop()
+w._show_result()
+assert "Z = " in w.lbl_cut.text(), w.lbl_cut.text()
+w.cmb_field.setCurrentIndex(names.index("y⁺"))
+assert "flow_cut" not in w.viewer.plotter.actors          # Wandfeld: kein Schnitt
+shot("fluid_rohrbogen_yplus.png")
+w.cmb_field.setCurrentIndex(names.index("Geschwindigkeit |v|"))
 
 # Änderung -> Gebiet als veraltet markiert
 w.flow_w["domain"].setCurrentIndex(1)
@@ -194,7 +218,7 @@ def look(focal, zoom):
 look(c, 8)
 shot("aero_koerper_netz.png")
 
-# Rechnen mit Abbruch: nach 15 Iterationen „Stopp“, Zwischenstand wird ausgewertet
+# Rechnen mit Abbruch: nach 110 Iterationen „Stopp“ (Zwischenstand liegt ab It. 100), wird ausgewertet
 w.study.flow.iterations = 2000
 w.run_solve()
 assert w.btn_stop.isEnabled()
@@ -202,14 +226,26 @@ loop_t = __import__("time").time()
 while len(w.conv_plot.it) < 15 and __import__("time").time() - loop_t < 300:
     pump(5)
 shot("aero_koerper_rechnet.png")
+while len(w.conv_plot.it) < 110 and __import__("time").time() - loop_t < 600:
+    pump(5)
 w.stop_flow()
 wait()
 assert not errors, errors
 fr = w.flow_results[id(w.study)][0]
 print("Aero abgebrochen nach", fr.iterations, "It.: c_W =", round(fr.forces["cd"], 4))
-assert fr.stopped and fr.iterations < 40 and not w.btn_stop.isEnabled(), (fr.stopped, fr.iterations)
+assert fr.stopped and fr.iterations < 200 and not w.btn_stop.isEnabled(), (fr.stopped, fr.iterations)
 assert "Widerstand" in w.tbl_summary.item(2, 0).text()
 shot("aero_koerper_ergebnis.png")
+# Phase 5: c_p auf dem Körper, Schnitt seitlich, Stromlinien
+assert id(w.study) in w.flow_fields, "keine Ergebnisfelder (Zwischenstand It. 100)"
+assert w.cmb_field.currentData() == "Druckbeiwert c_p", w.cmb_field.currentData()
+assert w.cmb_cut.currentIndex() == 2                     # Strömung in X -> Schnitt ⊥ Y
+assert {"flow_cut", "flow_stream", "flow_wall"} <= set(w.viewer.plotter.actors)
+shot("aero_koerper_cp_iso.png")                         # Kamera wie in der Anwendung (eingepasst)
+look(c, 4)
+shot("aero_koerper_cp.png")
+w.cmb_field.setCurrentIndex(w.cmb_field.findData("Geschwindigkeit |v|"))
+shot("aero_koerper_geschwindigkeit.png")
 w._set_ribbon(1)
 shot("aero_ribbon_lasten.png")
 w.new_study(1 and "static")

@@ -62,6 +62,7 @@ class FlowResult:
     v_max: float = 0.0                   # größte Geschwindigkeit im Gebiet [m/s]
     history: dict = field(default_factory=dict)    # iter, rms_p, cd (für das Verlaufsdiagramm)
     mass_error: float = 0.0              # |Q_aus − Q_ein| / Q_ein (Fluid)
+    y_plus: list = field(default_factory=list)      # [Mittel, Max] an der Bauteilwand (erste Schicht)
     averaged: int = 0                    # Kräfte über so viele Iterationen gemittelt (0 = Endwert)
     cd_band: float = 0.0                 # Schwankung von c_W im Mittelungsfenster [± %]
     warnings: list = field(default_factory=list)
@@ -97,6 +98,8 @@ class FlowResult:
                 label = ("Einlass " if o["kind"] == "inlet" else "Auslass ") + name.split("_")[-1]
                 rows.append((label, f"{_g(o['Q'] * 60000)} l/min · v = {_g(o['v'])} m/s · p = {_g(o['p'])} Pa"))
         rows.append(("Größte Geschwindigkeit", f"{_g(self.v_max)} m/s"))
+        if self.y_plus:
+            rows.append(("y⁺ an der Wand", f"Mittel {_g(self.y_plus[0])} · Max {_g(self.y_plus[1])}"))
         return rows
 
 
@@ -136,6 +139,14 @@ def assess(res: FlowResult) -> FlowVerdict:
                              f"die letzten {res.averaged} Iterationen gemittelt; Schwankung ±{res.cd_band:.1f} %."))
     for w in res.warnings:
         f.append(Finding("warn", "Hinweis", w))
+    if res.turbulent and res.y_plus and not res.stopped:
+        if res.y_plus[1] > 5:
+            f.append(Finding("warn", "Wandauflösung", f"y⁺ bis {_g(res.y_plus[1])} (Mittel {_g(res.y_plus[0])}). "
+                             "Das SST-Modell braucht y⁺ ≈ 1 an der Wand – Reibung und Ablösung sind dort unsicher. "
+                             "Feineres Netz wählen."))
+        else:
+            f.append(Finding("ok", "Wandauflösung", f"y⁺ Mittel {_g(res.y_plus[0])}, Max {_g(res.y_plus[1])} – "
+                             "passend für das SST-Modell (≈ 1)."))
     f.append(Finding("info", "Modell", f"{'Turbulent (SST-Modell)' if res.turbulent else 'Laminar'}, "
                      f"Re = {_g(res.Re)}, stationär, inkompressibel. Netzfehler und Detailbewertung folgen "
                      "(Netzstudie, Phase 6)."))
@@ -393,6 +404,18 @@ def evaluate(res: FlowResult, study: Study, dom: FlowDomain, fmesh: FlowMesh, cf
         res.v_max = float(np.linalg.norm(vel, axis=1).max())
     else:
         res.warnings.append("Abgebrochen vor dem ersten Zwischenstand – Feldwerte fehlen.")
+    if rs is not None:
+        try:                                             # y⁺ an der Wand aus der ersten Prismenschicht
+            from . import fields
+            z = np.load(os.path.join(os.path.dirname(fmesh.su2), "mesh_view.npz"))
+            if "tri_wall" in z and "prisms" in z:
+                _, yp = fields.wall_shear(z["X"].astype(float) * 1e-3, vel, np.unique(z["tri_wall"]),
+                                          z["prisms"].astype(np.int64), study.flow.fluid.mu, rho)
+                yp = yp[np.isfinite(yp)]
+                if len(yp):
+                    res.y_plus = [float(yp.mean()), float(yp.max())]
+        except Exception:                                # Anzeige-Kennwert, darf die Auswertung nicht stoppen
+            pass
     if study.kind == AERO:
         res.ref_area = float(cfg["REF_AREA"])
         n = len(h["CFx"])

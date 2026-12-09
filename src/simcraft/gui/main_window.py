@@ -8,7 +8,7 @@ import traceback
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QColor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton, QHBoxLayout, QVBoxLayout,
@@ -218,6 +218,7 @@ class MainWindow(QMainWindow):
         self.domains: dict[int, tuple] = {}    # id(Studie) -> (FlowDomain, Vorschau, Signatur)
         self.flow_meshes: dict[int, tuple] = {}  # id(Studie) -> (FlowMesh, Anzeigedaten, Signatur)
         self.flow_results: dict[int, tuple] = {}  # id(Studie) -> (FlowResult, Signatur des Netzes)
+        self.flow_fields: dict = {}              # id(Studie) -> cfd.fields.FlowField (Anzeige, Phase 5)
         self._stop_flow = False
         self.cur = 0
         self.selection: set[int] = set()
@@ -529,9 +530,46 @@ class MainWindow(QMainWindow):
         vtu.clicked.connect(lambda: self.export_vtu())
         csv = ribbon_button("CSV", "export", "Knotenwerte als Tabelle")
         csv.clicked.connect(lambda: self.export_csv())
-        page = self._ribbon_page(ribbon_group("Ergebnis", box), vsep(), ribbon_group("Darstellung", dar), vsep(),
-                                 ribbon_group("Animation", anim), vsep(),
+        # Strömung (Phase 5): Schnittebene mit Regler, Stromlinien
+        fl = QWidget()
+        fg = QGridLayout(fl)
+        fg.setContentsMargins(4, 4, 4, 0)
+        fg.setHorizontalSpacing(8)
+        fg.setVerticalSpacing(4)
+        fg.addWidget(QLabel("Schnitt"), 0, 0)
+        self.cmb_cut = QComboBox()
+        self.cmb_cut.addItems(["aus", "⊥ X", "⊥ Y", "⊥ Z"])
+        self.cmb_cut.setToolTip("Schnittebene durch das Strömungsgebiet (Normale)")
+        self.cmb_cut.currentIndexChanged.connect(lambda _: self._on_cut_axis())
+        fg.addWidget(self.cmb_cut, 0, 1)
+        self.sld_cut = QSlider(Qt.Horizontal)
+        self.sld_cut.setRange(0, 200)
+        self.sld_cut.setMinimumWidth(170)
+        self.sld_cut.setToolTip("Lage der Schnittebene")
+        self._cut_timer = QTimer(self)
+        self._cut_timer.setSingleShot(True)
+        self._cut_timer.timeout.connect(lambda: self._show_result())
+        self.sld_cut.valueChanged.connect(lambda _: (self._update_cut_label(), self._cut_timer.start(120)))
+        fg.addWidget(self.sld_cut, 0, 2)
+        self.lbl_cut = QLabel("")
+        self.lbl_cut.setMinimumWidth(80)
+        fg.addWidget(self.lbl_cut, 0, 3)
+        self.chk_stream = QCheckBox("Stromlinien")
+        self.chk_stream.toggled.connect(lambda _: self._show_result())
+        self.chk_fedges = QCheckBox("Netz")
+        self.chk_fedges.toggled.connect(lambda _: self._show_result())
+        fg.addWidget(self.chk_stream, 1, 1)
+        fg.addWidget(self.chk_fedges, 1, 2)
+        self.grp_fem_dar = ribbon_group("Darstellung", dar)
+        self.grp_fem_anim = ribbon_group("Animation", anim)
+        self.grp_flow = ribbon_group("Strömung", fl)
+        self._sep_fem_dar, self._sep_fem_anim, self._sep_flow = vsep(), vsep(), vsep()
+        self.btn_pdf, self.btn_csv = pdf, csv
+        page = self._ribbon_page(ribbon_group("Ergebnis", box), self._sep_fem_dar, self.grp_fem_dar,
+                                 self._sep_fem_anim, self.grp_fem_anim, self._sep_flow, self.grp_flow, vsep(),
                                  ribbon_group("Bericht und Export", pdf, shot, vtu, csv))
+        self.grp_flow.hide()
+        self._sep_flow.hide()
         self.resultbar = page
         page.setEnabled(False)
         return page
@@ -1076,6 +1114,7 @@ class MainWindow(QMainWindow):
             self.domains.clear()
             self.flow_meshes.clear()
             self.flow_results.clear()
+            self.flow_fields.clear()
             self.preview = (pts, ftris)
             if not keep_studies:
                 self.studies = [Study(STATIC, name="Statik 1")]
@@ -1584,7 +1623,7 @@ class MainWindow(QMainWindow):
         Wandoberfläche. Schnittebene: Aero quer zur Strömung seitlich (Seitenansicht), Fluid senkrecht zur
         kleinsten Ausdehnung des Gebiets."""
         z = np.load(os.path.join(os.path.dirname(m.su2), "mesh_view.npz"))
-        X = z["X"].astype(float) * 1000.0                      # m -> mm
+        X = z["X"].astype(float)                               # mesh_view.npz speichert mm
         bb = np.array(dom.body_bbox if dom.kind == AERO else dom.bbox)
         c = (bb[:3] + bb[3:]) / 2
         if dom.kind == AERO:
@@ -2548,11 +2587,25 @@ class MainWindow(QMainWindow):
         self.right_tabs.setCurrentIndex(self._conv_tab)
         def job(log):
             w = self.worker
-            return cfd_run.solve(st, dom, fmesh, log=log, stop=lambda: self._stop_flow,
-                                 progress=lambda it, res, cd: w.progress.emit((it, res, cd)))
+            r = cfd_run.solve(st, dom, fmesh, log=log, stop=lambda: self._stop_flow,
+                              progress=lambda it, res, cd: w.progress.emit((it, res, cd)))
+            ff = None
+            try:                                       # Felder für die 3D-Anzeige (Phase 5)
+                from ..cfd import fields as cfd_fields
+                ff = cfd_fields.load(r.case_dir, os.path.dirname(fmesh.su2), st.kind, st.flow.fluid.rho,
+                                     st.flow.fluid.mu, r.q_ref, dom)
+                ff.grid()
+            except Exception as ex:  # noqa: BLE001 – ohne Feld bleiben Kennwerte und Bewertung
+                log(f"Ergebnisfelder nicht verfügbar: {ex}")
+            return r, ff
 
-        def done(r):
+        def done(out):
+            r, ff = out
             self.flow_results[id(st)] = (r, sig)
+            if ff is not None:
+                self.flow_fields[id(st)] = ff
+            else:
+                self.flow_fields.pop(id(st), None)
             self.log(f"Strömung fertig: {r.iterations} Iterationen, {r.seconds:.0f} s"
                      + (" (abgebrochen)" if r.stopped else ""))
             self._set_status(f"Strömung gerechnet in {time.perf_counter() - self._t0:.0f} s")
@@ -2591,9 +2644,192 @@ class MainWindow(QMainWindow):
         self.assessment = None
         self._show_assessment(cfd_run.assess(r))
         self.right_tabs.setCurrentIndex(0)
+        self._fill_flow_result_ui(r)
+
+    # ------------------------------------------------- Strömungsergebnis im 3D-Fenster (Phase 5)
+    def _result_groups(self, flow: bool):
+        for w in (self.grp_fem_dar, self._sep_fem_dar, self.grp_fem_anim, self._sep_fem_anim):
+            w.setVisible(not flow)
+        self.grp_flow.setVisible(flow)
+        self._sep_flow.setVisible(flow)
+        self.btn_pdf.setEnabled(not flow)                  # Strömungs-PDF folgt in Phase 8
+        self.btn_csv.setEnabled(not flow)
+
+    def _fill_flow_result_ui(self, r):
+        ff = self.flow_fields.get(id(self.study))
+        self._result_groups(True)
+        self.timeline.setEnabled(False)
+        if ff is None:
+            self.resultbar.setEnabled(False)
+            return
+        from ..cfd import fields as cfd_fields
+        self.resultbar.setEnabled(True)
+        self._updating = True
+        prev = self.cmb_field.currentData()
+        self.cmb_field.blockSignals(True)
+        self.cmb_field.clear()
+        for inf in ff.infos:
+            self.cmb_field.addItem(inf.title, inf.name)
+        default = "Druckbeiwert c_p" if ff.info("Druckbeiwert c_p") else "Geschwindigkeit |v|"
+        first = getattr(ff, "_ui_init", False) is False
+        i = self.cmb_field.findData(prev) if (prev and not first) else -1
+        self.cmb_field.setCurrentIndex(i if i >= 0 else max(0, self.cmb_field.findData(default)))
+        self.cmb_field.blockSignals(False)
+        self.cmb_mode.hide()
+        if getattr(ff, "_ui_init", False) is False:     # erste Anzeige: Vorgabeschnitt, Stromlinien an
+            ax, pos = cfd_fields.cut_default(ff)
+            self.cmb_cut.blockSignals(True)
+            self.cmb_cut.setCurrentIndex(ax + 1)
+            self.cmb_cut.blockSignals(False)
+            lo, hi = cfd_fields.cut_range(ff, ax)
+            self.sld_cut.blockSignals(True)
+            self.sld_cut.setValue(int(round(200 * (pos - lo) / (hi - lo))) if hi > lo else 100)
+            self.sld_cut.blockSignals(False)
+            self.chk_stream.blockSignals(True)
+            self.chk_stream.setChecked(True)
+            self.chk_stream.blockSignals(False)
+            ff._ui_init = True
+        self._update_cut_label()
+        self._updating = False
+        self._show_flow_field(reset_camera=True)
+
+    def _cut_position(self, ff):
+        from ..cfd import fields as cfd_fields
+        ax = self.cmb_cut.currentIndex() - 1
+        if ax < 0:
+            return None, None
+        lo, hi = cfd_fields.cut_range(ff, ax)
+        return ax, lo + (hi - lo) * self.sld_cut.value() / 200.0
+
+    def _update_cut_label(self):
+        ff = self.flow_fields.get(id(self.study)) if self.study.is_flow else None
+        ax, pos = self._cut_position(ff) if ff else (None, None)
+        self.sld_cut.setEnabled(ax is not None)
+        self.lbl_cut.setText(f"{'XYZ'[ax]} = {pos:.4g} mm" if ax is not None else "")
+
+    def _on_cut_axis(self):
+        self.sld_cut.blockSignals(True)
+        self.sld_cut.setValue(100)
+        self.sld_cut.blockSignals(False)
+        self._update_cut_label()
+        self._show_result()
+
+    def _show_flow_field(self, reset_camera=False):
+        """Strömungsergebnis zeichnen: Bauteilwand (Wandfelder farbig, sonst grau; Fluid durchsichtig),
+        Schnittebene und Stromlinien mit dem gewählten Feld."""
+        import pyvista as pv
+        ff = self.flow_fields.get(id(self.study))
+        name = self.cmb_field.currentData()
+        if ff is None or not name or name not in ff.values:
+            return
+        inf = ff.info(name)
+        pl = self.viewer.plotter
+        cam = pl.camera_position
+        self.viewer.stop_animation()
+        pl.clear_actors()
+        try:
+            pl.scalar_bars.clear()
+        except Exception:
+            pass
+        self.viewer.set_legend(None)
+        self.viewer.mode = "result"
+        self.viewer._result = None                     # FEM-Antasten aus
+        aero = ff.kind == AERO
+        edges = self.chk_fedges.isChecked()
+        parts = []                                     # (Objekt, farbig?)
+        wall = pv.PolyData(ff.X, np.hstack([np.full((len(ff.wall), 1), 3), ff.wall]).ravel()) \
+            if ff.wall is not None and len(ff.wall) else None
+        wall_col = inf.where in ("wall", "both") and (aero or inf.where == "wall")
+        if wall is not None:
+            wall.point_data["value"] = ff.values[name]
+        ax, pos = self._cut_position(ff)
+        sl = None
+        if ax is not None and inf.where != "wall":
+            from ..cfd import fields as cfd_fields
+            key = (ax, round(pos, 6))
+            cache = ff.__dict__.setdefault("_slices", {})
+            sl = cache.get(key)
+            if sl is None:
+                sl = cfd_fields.slice_plane(ff, ax, pos)
+                if len(cache) > 30:
+                    cache.clear()
+                cache[key] = sl
+            if sl.n_points:
+                sl.point_data["value"] = sl.point_data[name]
+            else:
+                sl = None
+        st_lines = None
+        if self.chk_stream.isChecked():
+            st_lines = ff.__dict__.get("_stream")
+            if st_lines is None and not ff.__dict__.get("_stream_failed"):
+                from ..cfd import fields as cfd_fields
+                try:
+                    st_lines = cfd_fields.streamlines(ff)
+                except Exception as ex:  # noqa: BLE001
+                    self.log(f"Stromlinien nicht möglich: {ex}")
+                ff._stream = st_lines
+                ff._stream_failed = st_lines is None
+            if st_lines is not None and inf.where != "wall":
+                st_lines.point_data["value"] = st_lines.point_data[name]
+        # Farbbereich über alles, was farbig gezeigt wird
+        vals = []
+        if wall is not None and wall_col:
+            vals.append(ff.values[name][np.unique(ff.wall)])
+        if sl is not None:
+            vals.append(sl.point_data["value"])
+        if st_lines is not None and inf.where != "wall":
+            vals.append(st_lines.point_data["value"])
+        v = np.concatenate(vals) if vals else ff.values[name]
+        v = v[np.isfinite(v)]
+        lo, hi = (float(np.percentile(v, 0.5)), float(np.percentile(v, 99.5))) if len(v) else (0.0, 1.0)
+        if inf.diverging and lo < 0 < hi and name != "Druck":
+            m = max(-lo, hi)
+            lo, hi = -m, m
+        if hi - lo < 1e-30:
+            hi = lo + 1e-30
+        bar = dict(title=" ", color="white", fmt="%.4g", vertical=True, position_x=0.89, position_y=0.08,
+                   width=0.05, height=0.74, title_font_size=1, label_font_size=12, n_labels=7, shadow=False)
+        banded = self.chk_banded.isChecked()
+        common = dict(scalars="value", cmap=style.COLORMAP, clim=(lo, hi), n_colors=12 if banded else 256,
+                      nan_color="#5b6470")
+        shown_bar = False
+
+        def colored(obj, nm, **kw):
+            nonlocal shown_bar
+            pl.add_mesh(obj, name=nm, show_scalar_bar=not shown_bar, scalar_bar_args=bar, **common, **kw)
+            shown_bar = True
+        if wall is not None:
+            if wall_col:
+                colored(wall, "flow_wall", smooth_shading=True, show_edges=edges, edge_color="#1a1a1a",
+                        specular=0.2)
+            else:
+                pl.add_mesh(wall, color="#c9ced6", opacity=1.0 if aero else 0.18, smooth_shading=True,
+                            show_edges=edges and aero, edge_color="#1a1a1a", name="flow_wall", specular=0.2,
+                            pickable=False)
+        if sl is not None:
+            colored(sl, "flow_cut", show_edges=edges, edge_color="#1a1a1a", line_width=0.3, lighting=False)
+        if st_lines is not None:
+            if inf.where != "wall":
+                colored(st_lines, "flow_stream", line_width=2, render_lines_as_tubes=False, lighting=False)
+            else:
+                pl.add_mesh(st_lines, color="#e8ecf1", line_width=1.5, opacity=0.7, name="flow_stream",
+                            lighting=False, pickable=False)
+        if not shown_bar:                              # z. B. Wandfeld bei Fluid ohne Wand
+            colored(wall if wall is not None else sl, "flow_wall")
+        title = inf.plot_title
+        if ax is not None and inf.where != "wall":
+            title += f"\nSchnitt {'XYZ'[ax]} = {pos:.4g} mm"
+        pl.add_text(title, position="upper_right", font_size=11, color="white", name="title")
+        if reset_camera:                               # Blick senkrecht auf den Schnitt (sonst verdeckt er das Bauteil)
+            self.viewer.view({0: "right", 1: "front", 2: "top"}.get(ax, "iso") if ax is not None else "iso")
+            self._fit()
+        else:
+            pl.camera_position = cam
+        pl.render()
 
     # ========================================================= Ergebnisse
     def _fill_result_ui(self, r: Result, fresh=False):
+        self._result_groups(False)
         self.resultbar.setEnabled(True)
         self._updating = True
         prev = self.cmb_field.currentText()
@@ -2671,6 +2907,9 @@ class MainWindow(QMainWindow):
 
     def _show_result(self, reset_camera=False):
         if self._updating:
+            return
+        if self.study.is_flow:
+            self._show_flow_field(reset_camera)
             return
         r = self._current_result()
         if r is None:

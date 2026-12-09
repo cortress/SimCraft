@@ -57,6 +57,16 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - Auslässe werden um 5 hydraulische Durchmesser verlängert, damit am Druckauslass keine Rückströmung entsteht.
 - Fluid-Ergebnisse mit verletzter Massenbilanz (> 5 %) heißen in der Bewertung „Ergebnis unbrauchbar“.
   - Bekannte Grenze: Turbulente Durchströmung mit Umlenkung (Rohrbogen, SST) konvergiert noch nicht.
+
+**Strömung: Phase 5 (Ergebnisse im 3D-Fenster)** ([Bericht](docs/cfd/PHASE5.md))
+- Das 3D-Fenster zeigt nach dem Rechnen das Strömungsfeld.
+  - Felder: Geschwindigkeit, Druck, c_p (Aero), Totaldruck, Wandschubspannung, y⁺, turbulente Energie.
+  - Schnittebene ⊥ X/Y/Z mit Regler, Stromlinien; Aero-Ausschnitt um das Bauteil.
+- Wandschubspannung und y⁺ aus den Prismenschichten (2. Ordnung; Rohr 1,32 % zu Hagen-Poiseuille).
+  - y⁺ steht in den Kennwerten.
+  - Bei SST mit y⁺ > 5 erscheint ein Hinweis in der Bewertung.
+- Behoben: Die Netzanzeige der Strömung war 1000-fach skaliert (mm doppelt umgerechnet).
+- Neuer Test `cfd_fields_test.py`. `gui_flow_smoke.py` prüft Schnitt, Stromlinien und Wandfelder.
 - Neuer Test `cfd_run_test.py`; `gui_flow_smoke.py` rechnet und bricht ab; `cfd_bench.py --base`.
 
 ## 0.3.0 – 2026-12-09 · „SimCraft“
