@@ -60,7 +60,8 @@ def read_cfg(path: str) -> dict:
 
 def run(case_dir: str, cfg: str = "case.cfg", threads: int | None = None, log=print, stop=None) -> int:
     """Startet SU2_CFD im Fallordner, gibt die Ausgabe zeilenweise an `log`. `stop()` -> True bricht ab."""
-    threads = threads or os.cpu_count() or 1
+    # Vorgabe: physische Kerne (= logische/2). Gemessen: 16 logische Threads langsamer als 8
+    threads = threads or max(1, (os.cpu_count() or 2) // 2)
     cmd = [su2_exe(), "-t", str(threads), cfg]
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     with open(os.path.join(case_dir, "su2.log"), "w", encoding="utf-8", errors="replace") as lf:
@@ -200,7 +201,7 @@ def inc_base(mesh="mesh.su2", rho=1.0, mu=1e-3, vel=(1.0, 0.0, 0.0), iters=3000,
         "SLOPE_LIMITER_FLOW": "NONE",
         "TIME_DISCRE_FLOW": "EULER_IMPLICIT",
         "LINEAR_SOLVER": "FGMRES",
-        "LINEAR_SOLVER_PREC": "ILU",
+        "LINEAR_SOLVER_PREC": "LU_SGS",       # gemessen: 1,4x schneller als ILU, gleiches Ergebnis
         "LINEAR_SOLVER_ERROR": 1e-4,          # genuegt bei CFL 1000 (gemessen: 3,5x schneller)
         "LINEAR_SOLVER_ITER": 10,
         "ITER": iters,

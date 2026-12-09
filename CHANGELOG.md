@@ -13,7 +13,8 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
   alle < 2 %. Noch nicht in der Oberfläche.
 
 **Strömung: Rechenzeit, Phase 1 (Datenmodell) und Phase 2 (Strömungsgebiet)** ([Bericht](docs/cfd/PHASE1_2.md))
-- Rechenzeit gemessen (`src/tests/cfd_bench.py`); schnellste genaue Einstellungen als Vorgabe in `su2.inc_base`.
+- Rechenzeit gemessen (`src/tests/cfd_bench.py`): Vorkonditionierer LU_SGS statt ILU (−30 %), Threads = physische
+  Kerne (16 logische Threads waren langsamer als 8). Ergebnisse unverändert (Rohr Δp 1,50 %, Kugel c_W 1,10 %).
 - Neue Studien **Aero (Umströmung)** und **Strömung (Durchströmung)** im Menüband und im „+“-Menü.
 - Fluid-Bibliothek `simcraft/fluids.py` (Luft 20/40 °C, Wasser 20/60 °C, Wasser-Glykol, HLP 46).
 - Randbedingungen Einlass (Geschwindigkeit, Volumenstrom l/min, Massenstrom kg/s), Auslass (Druck),

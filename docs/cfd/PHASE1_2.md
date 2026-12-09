@@ -4,7 +4,32 @@ Stand: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · vorher: 
 
 ## 1. Rechenzeit SU2
 
-BENCH_TABLE
+Messfall: Kugel Re 100, Viertelmodell, ca. 73 000 Knoten (`cache/cfd_validate/kugel_hs0.0125_hw0.04`),
+16 logische Prozessoren. Skript: `src/tests/cfd_bench.py` (Varianten im Dict `VARIANTS`).
+
+| Variante | Threads | Zeit | Iterationen | ms/Iteration | c_W |
+|---|---|---|---|---|---|
+| FGMRES + ILU (bisherige Vorgabe) | 8 | 68,8 s | 131 | 525 | 1,07505 |
+| FGMRES + ILU | 16 | 113,0 s | 329 | 343 | 1,07505 |
+| FGMRES + ILU | 4 | 78,6 s | 85 | 925 | 1,07505 |
+| **FGMRES + LU_SGS (neue Vorgabe)** | 8 | **48,5 s** | 144 | 337 | 1,07505 |
+| FGMRES + Jacobi | 8 | 313,4 s | 1766 | 177 | 1,07505 |
+| ILU, 5 lineare Iterationen | 8 | 351,6 s | 842 | 418 | 1,07505 |
+
+**Ergebnis:** c_W ist in allen Varianten identisch (gleiches Konvergenzkriterium). Übernommen in `su2.py`:
+- Vorkonditionierer **LU_SGS** statt ILU (−30 % Zeit).
+- Thread-Vorgabe **logische Kerne / 2** (= physische Kerne). Mit 16 Threads braucht ILU mehr Iterationen
+  (OpenMP-Aufteilung schwächt den Vorkonditionierer) und ist insgesamt langsamer.
+- Gesamt seit Phase 0: alte Einstellung (CFL 10, ILU 20 It. bei 10⁻⁶) → jetzt ca. **5× schneller**.
+
+Nachprüfung mit neuer Vorgabe: Rohr (mit Regelung) Δp 1,50 %, u_max 0,63 %; Kugel c_W 1,10 % – unverändert.
+
+**Nicht mehr gemessen (Messreihe für den PC-Wechsel abgebrochen):** Mehrgitter `mg2`/`mg3`, CFL 10⁴, Abbruch
+nach Cauchy-Kriterium auf c_W (`cauchy`, `cauchy_mg2`, `cauchy_lusgs…`) und relativer Residuenabfall (`rel4_…`).
+Vor allem das Cauchy-Kriterium verspricht viel: Bei Kugel und Zylinder steht c_W nach einem Bruchteil der
+Iterationen auf 4 Stellen fest, gerechnet wird aber bis rms[P] < 10⁻¹¹. Fortsetzen mit
+`..\_tools\python\python.exe tests\cfd_bench.py mg2 mg3 cfl1e4 cauchy_lusgs rel4_lusgs` (bereits gemessene
+Ordner in `cache/cfd_bench` werden neu gerechnet).
 
 ## 2. Phase 1 – Datenmodell
 
@@ -48,7 +73,11 @@ sonst SST – das ist ein Faustwert und wird in Phase 6 (Bewertung) verfeinert.
 
 **Volumenstrom-Regelung** (`cfd/su2.py: regulate_inflow`): rechnen, Q je Einlass über die Randdreiecke integrieren
 (`flow_rate`, Knotenwerte linear), Einlassgeschwindigkeit mit Q_soll/Q_ist skalieren, mit Restart weiterrechnen bis
-±0,5 %. REGEL_RESULT
+±0,5 %. **Geprüft** (`cfd_validate.py rohr`): Nach der Regelung fließen 99,18 % des Sollwerts durch den Rohrquerschnitt
+(Einlassgeschwindigkeit 1,052 × u_m, 83 s), Δp zum Soll-Volumenstrom 0,66 % Abweichung. Die verbleibenden 0,8 %
+entstehen, weil die Regelung den Durchfluss *am Einlassrand* misst, der Test aber *im Rohr* – am Rand liegen die
+haftenden Randknoten. Liegt unter 2 %, kann in Phase 4 verfeinert werden (Messung auf einem Schnitt kurz hinter
+dem Einlass).
 
 ## 3. Phase 2 – Strömungsgebiet (`simcraft/cfd/domain.py`)
 

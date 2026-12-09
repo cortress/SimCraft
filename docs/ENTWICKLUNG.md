@@ -147,4 +147,29 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
   [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE1_2.md](cfd/PHASE1_2.md). *Rechnen* erzeugt bei
   Strömungsstudien vorerst nur das Gebiet.
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
-- `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt.
+- `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
+- Rechenzeit: Mehrgitter, CFL 10⁴ und Abbruch nach Cauchy-Kriterium auf c_W noch nicht gemessen
+  ([cfd/PHASE1_2.md](cfd/PHASE1_2.md#1-rechenzeit-su2)) – vor Phase 4 nachholen.
+- Volumenstrom-Regelung trifft den Sollwert im Rohr auf 0,8 % (Messung am Einlassrand); in Phase 4 verfeinern.
+
+## 8. Übergabe / Weitermachen (Stand 2026-12-09, Abend)
+
+Letzter Stand: Phase 0–2 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_validate.py rohr
+kugel`, `cfd_domain_test.py`, `gui_flow_smoke.py`). Auf dem anderen Rechner:
+
+```powershell
+git pull
+powershell -ExecutionPolicy Bypass -File build\setup.ps1     # holt bei Bedarf Python und SU2 nach _tools
+cd src
+..\_tools\python\python.exe tests\gui_flow_smoke.py          # Strömungsoberfläche prüfen
+..\_tools\python\python.exe simcraft_app.py                  # z. B. samples\rohrbogen.step öffnen, Studie „Strömung“
+```
+
+Nächste Arbeit, in dieser Reihenfolge:
+1. Optional die restlichen Rechenzeit-Varianten messen (Befehl im Bericht).
+2. **Phase 3 – Vernetzung:** `domain.brep` + Randgruppen → gmsh-Volumennetz mit Wandschichten (Prismen) → `.su2`
+   mit Markern = Gruppennamen. Netzgröße automatisch aus Bauteillänge/Re, Feinheitsstufen wie bei FEM.
+3. Phase 4 – Rechnen aus der Oberfläche (SU2 im Worker, Fortschritt, Abbruch, Regelung für Volumen-/Massenstrom).
+
+Wichtige Einstiegspunkte: `simcraft/cfd/domain.py` (`build`, `FlowDomain.groups`), `simcraft/cfd/su2.py`
+(`inc_base`, `run`, `regulate_inflow`), `gui/main_window.py` (`build_domain`, `_draw_domain`, Karte `_build_flow_card`).
