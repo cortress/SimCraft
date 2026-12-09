@@ -19,5 +19,8 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
   Zeitleiste). Änderungen an der Oberfläche mit Bildschirmfotos prüfen.
 - Pushen und Releases nur nach ausdrücklicher Zustimmung des Nutzers. Release: `build\build.ps1`, dann
   `build\release.ps1 -Notes docs\release-notes\vX.Y.Z.md`.
+- Strömung (in Arbeit): Stand und nächste Phase in `docs/ROADMAP-CFD.md`, Phasenberichte in `docs/cfd/`.
+  SU2 liegt in `_tools\su2` (setup.ps1). Tests: `src\tests\cfd_validate.py`, < 2 % gegen exakte Lösungen/Benchmarks.
+- Nach jeder Phase einen Bericht in `docs/cfd/` und den Status in der Roadmap pflegen.
 - Nach jeder Version `CHANGELOG.md`, `docs/ENTWICKLUNG.md` (Entscheidungen, offene Punkte) und README pflegen,
   damit auf jedem Rechner der volle Zusammenhang im Repo steht.

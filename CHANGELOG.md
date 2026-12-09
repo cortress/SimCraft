@@ -3,6 +3,15 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## Unveröffentlicht
+
+**Strömungssimulation, Phase 0 (Machbarkeit) – GO für SU2** ([Bericht](docs/cfd/PHASE0.md))
+- SU2 8.6.0 (OpenMP-Build) portabel in `_tools\su2`, `build/setup.ps1` lädt es automatisch.
+- `src/simcraft/cfd/su2.py`: SU2 finden und starten (Threads, Abbruch, Log), Konfiguration schreiben, CSV lesen,
+  Grundkonfiguration inkompressibel-laminar (CFL 1000, FGMRES/ILU 10 Iterationen bei 10⁻⁴).
+- `src/tests/cfd_validate.py`: Rohrströmung Hagen-Poiseuille (3D), Zylinder Schäfer/Turek 2D-1, Kugel Re 100 (3D) –
+  alle < 2 %. Noch nicht in der Oberfläche.
+
 ## 0.3.0 – 2026-12-09 · „SimCraft“
 
 **Umbenennung FEMSim → SimCraft**

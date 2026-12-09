@@ -36,6 +36,7 @@ src/simcraft/
   report.py                  PDF-Bericht (Offscreen-pyvista → Bilder, QTextDocument → QPdfWriter)
   project.py                 .simcraft-Datei (ZIP: project.json + cad/), Dateizuordnung HKCU
   settings.py                settings.json neben der EXE, sonst %APPDATA%\SimCraft
+  cfd/su2.py                 Strömung (in Entwicklung): SU2 finden/starten, Konfiguration schreiben, CSV lesen
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
   gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
   gui/viewer.py              3D-Ansicht (pyvistaqt): Flächenauswahl, Ergebnisse, Animation, Ansichtswürfel, Projektion
@@ -43,13 +44,15 @@ src/simcraft/
   gui/icons.py               Outline-Icons als SVG-Strings
 src/tests/validate.py        Validierung gegen Handrechnungen (Pflicht vor jedem Build)
 src/tests/gui_smoke.py       Oberflächentest (lädt CAD, rechnet, prüft Anzeige, PDF, Projektdatei)
+src/tests/cfd_validate.py    Strömung gegen exakte Lösungen/Benchmarks (Rohr, Zylinder, Kugel), < 2 %
 build/setup.ps1              Entwicklungsumgebung einrichten
 build/build.ps1              validate → PyInstaller → dist\SimCraft → EXE-Selbsttest
 build/release.ps1            ZIP packen, Tag pushen, GitHub-Release mit ZIP anlegen
 build/simcraft.spec          PyInstaller-Konfiguration
 build/make_icon.py, make_samples.py   Icon und Beispielteile erzeugen
 samples/                     platte_bohrungen.step, winkel_verschraubt.step
-docs/                        dieses Handbuch, Roadmap Strömung, Release-Notizen
+docs/                        dieses Handbuch, Roadmap Strömung (+ docs/cfd/ Phasenberichte), Release-Notizen
+_tools/su2/                  SU2_CFD.exe 8.6.0 (OpenMP), von setup.ps1 geladen, nicht im Git
 ```
 
 **Einheiten intern:** mm, N, s, t (Tonne), MPa, mJ, mW, K. Eingabe/Anzeige in üblichen Einheiten (kg/m³, W/(m·K) …),
@@ -72,6 +75,8 @@ cd src
 
 - **Genauigkeitsziel: ≤ 2 % Abweichung für alle Validierungen** (Vorgabe des Nutzers, gilt auch für künftige
   Analysearten wie Strömung). Aktuell größte Abweichung 1,02 % (Kragbalken-Durchbiegung, Einspannung verhindert Querdehnung).
+- Strömung: `..\_tools\python\python.exe tests\cfd_validate.py` (alle Fälle, ca. 10 min) oder einzeln mit Netzparametern,
+  z. B. `rohr=0.35` oder `zylinder=0.0005,0.005`. Ergebnisse und Erkenntnisse: [cfd/PHASE0.md](cfd/PHASE0.md).
 - `gui_smoke.py` **mit `platte_bohrungen.step`** ausführen: `winkel_verschraubt.step` besteht aus getrennten Körpern
   (Spalt), ohne Schrauben ist er statisch unbestimmt und die Rechnung bricht ab – das ist richtig so.
 - Für Oberflächenänderungen zusätzlich Bildschirmfotos prüfen (Fenster per Skript laden, `w.grab().save(...)`).
@@ -117,7 +122,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Projektdatei `.simcraft` mit eingebettetem CAD | eine Datei zum Weitergeben |
 | 2026-12-09 | Animation nur 0 → volle Last | realistischer als ± |
 | 2026-12-09 | Alle Validierungen ≤ 2 % | Vorgabe des Nutzers |
-| 2026-12-09 | Strömung: SU2 einbinden statt eigenem Löser (geplant) | siehe [ROADMAP-CFD.md](ROADMAP-CFD.md) |
+| 2026-12-09 | Strömung: SU2 einbinden statt eigenem Löser | siehe [ROADMAP-CFD.md](ROADMAP-CFD.md) |
+| 2026-12-09 | Phase 0 → GO: SU2 8.6.0 **OpenMP**-Build (kein MPI), gmsh schreibt `.su2` direkt | portabel, alle Kerne, < 2 % in allen Fällen ([PHASE0](cfd/PHASE0.md)) |
+| 2026-12-09 | Strömungs-Auswertung (Durchfluss, Δp) selbst aus Restart-CSV statt SU2-`Avg_Massflow` | SU2-Wert im Rohr unplausibel |
+| 2026-12-09 | Volumenstrom-Einlass wird von SimCraft geregelt (Einlassgeschwindigkeit skalieren) | SU2 inkompressibel hat keinen Massenstrom-Einlass; Randknoten haften |
 
 ## 7. Offene Punkte
 
@@ -125,4 +133,7 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
-- Nächster großer Schritt: Strömungssimulation, Phase 0 (SU2-Machbarkeit) – [ROADMAP-CFD.md](ROADMAP-CFD.md).
+- Strömung: Phase 0 abgeschlossen (GO). Nächster Schritt Phase 1 (Datenmodell, Volumenstrom-Regelung) –
+  [ROADMAP-CFD.md](ROADMAP-CFD.md). Vorher/parallel: Rechenzeit (MPI-Build, Mehrgitter) klären.
+- SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
+- `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt.

@@ -1,6 +1,12 @@
 # Roadmap: Strömungssimulation (Aero und Fluid)
 
-Stand: 2026-12-09 · Status: **geplant, noch nicht begonnen** · Nächster Schritt: Phase 0
+Stand: 2026-12-09 · Status: **Phase 0 abgeschlossen – GO für SU2** ([Bericht](cfd/PHASE0.md)) · Nächster Schritt: Phase 1
+
+| Phase | Status |
+|---|---|
+| 0 Machbarkeit | ✓ abgeschlossen 2026-12-09: SU2 8.6.0 OpenMP portabel, gmsh → .su2, Rohr / Zylinder / Kugel < 2 % |
+| 1 Datenmodell | offen – inkl. Volumenstrom-Regelung (SU2-Einlass kennt keinen Massenstrom, siehe Bericht) |
+| 2–10 | offen |
 
 ## Ziel
 
@@ -22,7 +28,7 @@ Steuerung, Auswertung und Bewertung – so wie heute gmsh und PARDISO.
 
 | Weg | Vorteile | Nachteile |
 |---|---|---|
-| **SU2** (empfohlen) | Fertige Windows-Programme, portabel. Liest gmsh-Netze (`.su2`). Inkompressibel und kompressibel, SA/SST, Wärmeübergang. LGPL, als eigenes Programm aufgerufen. | Mehrkern nur über MPI (MS-MPI portabel? → Phase 0). Wandnahe Prismenschichten in 3D mit gmsh aufwendig. |
+| **SU2** (gewählt) | Fertige Windows-Programme, portabel. Liest gmsh-Netze (`.su2`). Inkompressibel und kompressibel, SA/SST, Wärmeübergang. LGPL, als eigenes Programm aufgerufen. Mehrkern über OpenMP-Build ohne MPI (Phase 0). | Wandnahe Prismenschichten in 3D mit gmsh aufwendig. Rechenzeit ~7 µs/Knoten/Iteration (8 Threads). |
 | OpenFOAM (blueCFD-Core) | Sehr mächtig, snappyHexMesh erzeugt Wandschichten automatisch. | Mehrere GB, unter Windows sperrig, Steuerung über viele Textdateien. |
 | Eigener Gitter-Boltzmann-Löser (Numba, Voxel) | Kein Fremdprogramm, Live-Vorschau in Sekunden. | Grob (c_W ±15 %), als alleiniger Löser nicht belastbar. |
 
@@ -71,8 +77,9 @@ Ahmed-Körper 25° (c_W ≈ 0,29).
 ## Risiken
 
 1. Wandnahe Netzschichten in 3D mit gmsh (bestimmen Widerstand und Ablösung) – Ausweg snappyHexMesh.
-2. SU2-Mehrkern unter Windows ohne Installation (MS-MPI) – Klärung in Phase 0, notfalls ein Kern (langsam).
-3. Rechenzeit/Speicher: bei 3–10 Mio. Zellen 10–60 min je Fall, bis ~15 GB RAM – Fortschritt und Abbruch nötig.
+2. ~~SU2-Mehrkern unter Windows ohne Installation~~ – erledigt: OpenMP-Build (`-t <Threads>`), kein MPI nötig.
+3. Rechenzeit/Speicher: gemessen ~7 µs je Knoten und Iteration (8 Threads) → 3 Mio. Knoten ≈ 35–100 min. Vor Phase 3
+   MPI-Build und Mehrgitter (`MGLEVEL`) prüfen. Fortschritt und Abbruch nötig.
 4. Erwartung: < 2 % gilt für die Rechnung (Netz, Löser), nicht für den Vergleich RANS ↔ Realität bei Ablösung –
    muss in Bewertung und PDF klar stehen.
 5. Paketgröße: SU2 + ~50–150 MB.
