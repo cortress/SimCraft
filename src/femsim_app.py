@@ -36,10 +36,22 @@ def main():
         sys.exit(0 if run(os.path.join(base, "selftest.txt")) else 1)
     from PySide6.QtWidgets import QApplication, QSplashScreen
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QPixmap, QPainter, QColor, QFont
+    from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QIcon
 
+    if sys.platform == "win32":
+        # eigene App-ID: Taskleiste zeigt das FEMSim-Icon statt des Python-Icons
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FEMSim.FEMSim")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName("FEMSim")
+    for d in (getattr(sys, "_MEIPASS", base), base, os.path.join(base, "..", "build")):
+        ico = os.path.join(d, "femsim.ico")
+        if os.path.isfile(ico):
+            app.setWindowIcon(QIcon(ico))
+            break
     from femsim.gui import style
     style.load_fonts([base, getattr(sys, "_MEIPASS", base)])
     app.setStyle("Fusion")

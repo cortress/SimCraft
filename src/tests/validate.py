@@ -130,5 +130,81 @@ for axis, E_ref, sf_ref in ((0, pla.E_z, pla.strength_z / sig), (2, pla.E, 100.0
     print("       ", r.summary.get("Versagt zuerst"), "|", r.summary.get("SF Layer je Richtung X/Y/Z"),
           "|", r.summary.get("Empfehlung", "-"))
 
+# 7) Punktlast und Kraftrichtung ---------------------------------------------------
+print("7) Punktlast Mitte Stirnflaeche, Betrag 100 N, Richtung (0,0,-1)")
+st = Study(STATIC)
+st.bcs = [BC("fixed", faces=x0),
+          BC("force", apply="point", point=[L, B / 2, H / 2], faces=x1, dir_mode="vector",
+             magnitude=100.0, dvec=[0.0, 0.0, -2.0])]
+r = solve(fe, st)
+tip = r.fields["Verschiebung Z"][np.isclose(mesh.nodes[:, 0], L)].mean()
+check("Reaktion Z [N]", list(r.reactions.values())[0][2], 100.0, 1e-6)
+check("Durchbiegung wie Flaechenlast [mm]", -tip, d_ref, 0.04)
+print("7b) Kraft senkrecht zur Flaeche, 100 N")
+st.bcs[1] = BC("force", faces=x1, dir_mode="normal", magnitude=100.0)
+r = solve(fe, st)
+check("Reaktion X [N] (Kraft drueckt in -X)", -list(r.reactions.values())[0][0], -100.0, 1e-6)
+
+
+def two_boxes(gap):
+    """Block A (0..30, 0..30, 0..10) und Block B darueber (z = 10+gap .. 40+gap)."""
+    g._init()
+    a = g.gmsh.model.occ.addBox(0, 0, 0, 30, 30, 10)
+    b = g.gmsh.model.occ.addBox(0, 0, 10 + gap, 30, 30, 30)
+    if gap == 0:
+        g.gmsh.model.occ.fragment([(3, a)], [(3, b)])
+    g.gmsh.model.occ.synchronize()
+    m = g.generate_mesh(3.0)
+    top = faces_at(m, 2, 40 + gap)
+    bot = faces_at(m, 2, 0.0)
+    za, zb = faces_at(m, 2, 10.0), faces_at(m, 2, 10.0 + gap)
+    return m, bot, top, za, zb
+
+
+# 8) Schraube: zwei getrennte Bloecke nur ueber eine M10-Schraube verbunden -------
+print("8) Schraube M10 8.8 verbindet zwei getrennte Bloecke (Spalt 5 mm)")
+m2, bot, top, za, zb = two_boxes(5.0)
+fe2 = FEModel(m2, log=lambda s: None)
+for load, lab in (((0.0, 0.0, 5000.0), "Zug"), ((800.0, 0.0, 0.0), "Quer")):
+    st = Study(STATIC)
+    st.bcs = [BC("fixed", faces=bot), BC("force", faces=top, fx=load[0], fz=load[2]),
+              BC("bolt", faces=za, faces2=zb, bolt_size="M10", bolt_grade="8.8", preload_on=(lab == "Zug"))]
+    r = solve(fe2, st)
+    c = r.connectors[0]
+    if lab == "Zug":
+        check("Schraubenlaengskraft = Last [N] (mit Vorspannung)", c["N"], 5000.0, 1e-3)
+    else:
+        check("Schraubenquerkraft = Last [N]", c["Q"], 800.0, 1e-3)
+        # Biegemoment an der Kopfseite: Last greift 35 mm ueber der Unterseite von B an -> zur Schraube
+        print(f"        Biegemoment {c['Mb']:.4g} Nmm, sigma_v {c['sv']:.4g} MPa, SF {c['sf']:.3g}")
+print("8b) Schraube in Modalanalyse: Block B schwingt auf der Schraube")
+st = Study(MODAL, n_modes=3)
+st.bcs = [BC("fixed", faces=bot), BC("bolt", faces=za, faces2=zb, bolt_size="M10", bolt_grade="8.8")]
+r = solve(fe2, st)
+print("       Frequenzen:", np.round(r.frequencies, 1))
+ok_all &= bool(r.frequencies[0] > 1.0)
+
+# 9) Schweissnaht zwischen zwei verschmolzenen Bloecken ------------------------------
+print("9) Kehlnaht a=4 umlaufend um Kontaktflaeche 30x30 (Laenge 120 mm)")
+m3, bot, top, za, _ = two_boxes(0.0)
+fe3 = FEModel(m3, log=lambda s: None)
+va, vb = m3.volumes[:2]
+Fz, Fx = 20000.0, 1000.0
+st = Study(STATIC)
+st.bcs = [BC("fixed", faces=bot), BC("force", faces=top, fz=Fz),
+          BC("weld", volumes=[va, vb], weld_type="fillet", weld_a=4.0, weld_metal="S235")]
+r = solve(fe3, st)
+c = r.connectors[0]
+check("Naht-Normalkraft [N]", abs(c["N"]), Fz, 0.03)
+check("Nahtspannung sigma_w = F/(a*l) [MPa]", c["sv"], Fz / (4 * 120), 0.03)
+st.bcs[1] = BC("force", faces=top, fx=Fx)
+r = solve(fe3, st)
+c = r.connectors[0]
+# Biegung: M = Fx*30 (Hebel Oberkante -> Kontaktflaeche), W der Naht als Linie a*(2*b*h/... )
+Iw = 4 * (2 * 30 * 15 ** 2 + 2 * 30 ** 3 / 12)          # um Mittelachse, 4 Seiten a=4
+sig_ref = np.hypot(Fx * 30 * 15 / Iw, Fx / (4 * 120))
+check("Querkraft [N]", c["Q"], Fx, 0.03)
+check("Nahtspannung aus Biegung+Schub [MPa]", c["sv"], sig_ref, 0.06)
+
 print("\nALLE TESTS BESTANDEN" if ok_all else "\nFEHLER IN TESTS")
 sys.exit(0 if ok_all else 1)

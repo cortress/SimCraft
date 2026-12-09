@@ -86,6 +86,23 @@ print("3D-Druck:", {k: v for k, v in rp.summary.items() if "Layer" in k or "Empf
 assert w.cmb_field.currentData() == "Sicherheitsfaktor gesamt"
 assert w.cmb_build.isVisible() and w.mat_fields["strength_z"].isVisible()
 
+# Punktlast per simuliertem Klick, Richtung als Vektor
+w.study.bcs = [BC("fixed", faces=[bottom])]
+w._refresh_bc_list()
+w.add_bc("force")
+bf = w.study.bcs[-1]
+bf.apply, bf.dir_mode, bf.magnitude, bf.dvec = "point", "vector", 80.0, [1.0, 0.0, -1.0]
+w._build_bc_editor(bf)
+w.viewer.last_pick = m.nodes[m.face_tris[top][0, 0]].copy()
+w._on_face_clicked(top, False)
+assert bf.faces == [top] and np.allclose(bf.point, w.viewer.last_pick)
+assert any(n.startswith("ov_f") for n in w.viewer.plotter.actors), "Kraftpfeil fehlt"
+w.run_solve()
+wait_worker()
+rpt = w.results.get(id(w.study))
+print("Punktlast: Summe Lasten", rpt and rpt.summary["Summe Lasten"])
+w._clear_selection()
+
 # Modal
 w.new_study(MODAL)
 w.run_solve()
@@ -102,6 +119,61 @@ p = os.path.join(os.environ.get("TEMP", "."), "femsim_smoke.femsim")
 w.project_path = p
 w.save_project()
 print("Projekt gespeichert:", os.path.getsize(p), "Bytes")
+
+# Verschraubung + Schweissnaht am Beispielteil
+sample = os.path.join(os.path.dirname(__file__), "..", "..", "samples", "winkel_verschraubt.step")
+w.load_cad(sample)
+wait_worker()
+w.run_mesh()
+wait_worker()
+m = w.mesh
+w.cur = 0
+w.studies = [w.studies[0]]
+w.study.bcs = []
+w.study.default_material = __import__("femsim.materials", fromlist=["LIBRARY"]).LIBRARY["Baustahl S235"]
+w._refresh_study()
+
+
+def hole_faces(xc, z0, z1):
+    out = []
+    for f, t in m.face_tris.items():
+        P = m.nodes[t.ravel()]
+        r = np.hypot(P[:, 0] - xc, P[:, 1] - 25)
+        if np.allclose(r, 4.5, atol=0.05) and P[:, 2].min() >= z0 - 1e-6 and P[:, 2].max() <= z1 + 1e-6:
+            out.append(f)
+    return out
+
+
+zc = {f: m.nodes[t.ravel(), 2] for f, t in m.face_tris.items()}
+foot_bottom = [f for f, z in zc.items() if np.allclose(z, -20)]
+rib_top = [f for f, z in zc.items() if np.allclose(z, 68)]
+w.add_bc("fixed")
+w.study.bcs[-1].faces = foot_bottom
+for xc in (20, 80):
+    w.add_bc("bolt")
+    bb = w.study.bcs[-1]
+    w._bolt_side = 0
+    for f in hole_faces(xc, 0, 8):
+        w._on_face_clicked(f, False)
+    w._bolt_side = 1
+    for f in hole_faces(xc, -20, -2):
+        w._on_face_clicked(f, False)
+    bb.bolt_size, bb.bolt_grade, bb.preload_on = "M8", "8.8", True
+w.add_bc("weld")
+bw = w.study.bcs[-1]
+print("Schweissnaht zwischen", bw.volumes, "| beruehrende Paare:", w.geo.touching_pairs())
+w.add_bc("force")
+w.study.bcs[-1].faces = rib_top
+w.study.bcs[-1].fz, w.study.bcs[-1].fx = 0.0, 2000.0
+w._refresh_bc_list()
+legend_ok = w.viewer.plotter.legend is not None
+w.run_solve()
+wait_worker()
+rc = w.results.get(id(w.study))
+for c in (rc.connectors if rc else []):
+    print(f"  {c['name']}: SF {c['sf']:.3g}")
+assert rc and len(rc.connectors) == 3, "Schrauben/Naht fehlen im Ergebnis"
+assert legend_ok, "Farblegende fehlt"
 print("Fehlerdialoge:", errors or "keine")
 ok = bool(rt and rs and rm is not None and not errors)
 print("GUI-TEST BESTANDEN" if ok else "GUI-TEST FEHLGESCHLAGEN")

@@ -9,8 +9,9 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as sla
 
 from . import elements as el
+from . import connectors as cn
 from .assembly import Assembler, Pardiso
-from .geometry import Mesh
+from .geometry import Mesh, _orient_face_tris
 from .model import Study, BC, STATIC, MODAL, THERMAL
 
 
@@ -29,6 +30,7 @@ class Result:
     summary: dict[str, str] = field(default_factory=dict)
     reactions: dict[str, np.ndarray] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
+    connectors: list[dict] = field(default_factory=list)          # Schrauben/Naehte mit Nachweis
 
 
 class FEModel:
@@ -191,9 +193,9 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
         if not b.enabled:
             continue
         if b.kind == "force":
-            tris, iN, _, _, area = fe.face_data(b.faces)
+            tris, iN, iNn, area = force_patch(fe, b)
             A = area.sum()
-            for c, F in enumerate((b.fx, b.fy, b.fz)):
+            for c, F in enumerate(force_vector(b, iNn)):
                 if F:
                     np.add.at(f, 3 * tris.ravel() + c, (iN * (F / A)).ravel())
         elif b.kind == "pressure":
@@ -221,6 +223,14 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
                                            el.TET4_P, el.TET4_W)
         np.add.at(f, (3 * mesh.tets[:, :, None] + np.arange(3)).reshape(mesh.n_elements, 30).ravel(),
                   fth.ravel())
+
+    bolts = bolt_data(fe, study)
+    if bolts:
+        K = (K + bolt_matrix(bolts, n)).tocsr()
+        for B in bolts:
+            if B["Fv"]:
+                np.add.at(f, B["dofs"], B["f"])
+        log(f"{len(bolts)} Schraube(n) gekoppelt")
 
     fixed, owner = fe.structural_constraints(study)
     if not fixed:
@@ -286,7 +296,280 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
         _layer_evaluation(res, mesh, p, s, vm, fy_node, study.build_axis)
     for k, v in res.reactions.items():
         res.summary[f"Reaktion {k}"] = "({:.4g}, {:.4g}, {:.4g}) N".format(*v)
+    for B in bolts:
+        _bolt_evaluation(res, B, u)
+    for b in study.bcs:
+        if b.enabled and b.kind == "weld":
+            _weld_evaluation(res, mesh, b, S)
     return res
+
+
+# ================================================================ Kraft-Angriff
+def force_patch(fe: FEModel, b: BC):
+    """Flaechenstueck, auf das eine Kraft verteilt wird: ganze Flaechen oder
+    (Punktlast) alle Oberflaechendreiecke im Einflussradius um den Punkt."""
+    if b.apply != "point":
+        tris, iN, iNn, _, area = fe.face_data(b.faces)
+        return tris, iN, iNn, area
+    mesh = fe.mesh
+    faces = b.faces or [f for f in mesh.face_tris if len(mesh.face_vols.get(f, [0])) <= 1]
+    tris, iN, iNn, _, area = fe.face_data(faces)
+    P = np.asarray(b.point, dtype=float)
+    cen = mesh.nodes[tris[:, :3]].mean(axis=1)
+    d = np.linalg.norm(cen - P, axis=1)
+    r = b.radius if b.radius > 0 else 2.5 * float(np.sqrt(np.median(area)))
+    sel = d <= r
+    if not sel.any():
+        sel = d == d.min()
+    return tris[sel], iN[sel], iNn[sel], area[sel]
+
+
+def force_vector(b: BC, iNn=None) -> np.ndarray:
+    """Gesamtkraftvektor [N] nach gewaehlter Richtungsdefinition."""
+    if b.dir_mode == "vector":
+        v = np.asarray(b.dvec, dtype=float)
+        nv = np.linalg.norm(v)
+        if nv == 0:
+            raise SolverError(f"{b.label()}: Richtungsvektor ist (0, 0, 0).")
+        return b.magnitude * v / nv
+    if b.dir_mode == "normal":
+        if iNn is None:
+            raise SolverError(f"{b.label()}: keine Fläche für die Normalenrichtung.")
+        nv = iNn.sum(axis=(0, 1))
+        if np.linalg.norm(nv) < 1e-12:
+            raise SolverError(f"{b.label()}: Flächennormale nicht eindeutig (z. B. ganze Bohrung gewählt).")
+        return -b.magnitude * nv / np.linalg.norm(nv)     # in die Flaeche hinein
+    return np.array([b.fx, b.fy, b.fz], dtype=float)
+
+
+# ==================================================================== Schrauben
+# Modell: Timoshenko-Balken (Schaft, Spannungsquerschnitt As) zwischen zwei
+# Masterpunkten. Jeder Masterpunkt ist verteilend an seine Flaechen gekoppelt
+# (RBE3): Verschiebung = gewichtetes Mittel, Rotation = Ausgleichsrotation der
+# Flaechenknoten. Damit traegt die Schraube Laengs-, Quer-, Biege- und Torsions-
+# lasten, ohne die Flaechen kuenstlich zu versteifen.
+MAX_BOLT_NODES = 1200
+
+
+def _cross_mat(r):
+    """(m,3) -> (m,3,3) mit [r]x u = r x u."""
+    Z = np.zeros((r.shape[0], 3, 3))
+    Z[:, 0, 1], Z[:, 0, 2] = -r[:, 2], r[:, 1]
+    Z[:, 1, 0], Z[:, 1, 2] = r[:, 2], -r[:, 0]
+    Z[:, 2, 0], Z[:, 2, 1] = -r[:, 1], r[:, 0]
+    return Z
+
+
+def _face_coupling(fe: FEModel, faces):
+    """Knoten, Gewichte (Summe 1), Schwerpunkt und Kopplungsmatrix (6, 3m):
+    [u_master; theta_master] = T u_knoten."""
+    tris, iN, _, _, _ = fe.face_data(faces)
+    nodes, inv = np.unique(tris.ravel(), return_inverse=True)
+    w = np.bincount(inv, weights=iN.ravel(), minlength=nodes.size)
+    keep = np.abs(w) > 1e-9 * np.abs(w).max()
+    nodes, w = nodes[keep], w[keep]
+    w = w / w.sum()
+    X = fe.mesh.nodes[nodes]
+    c = w @ X
+    r = X - c
+    J = (w[:, None, None] * (np.einsum("ij,ij->i", r, r)[:, None, None] * np.eye(3)
+                             - np.einsum("ia,ib->iab", r, r))).sum(0)
+    J += np.eye(3) * 1e-9 * max(np.trace(J), 1e-12)
+    Ji = np.linalg.inv(J)
+    m = nodes.size
+    T = np.zeros((6, 3 * m))
+    for k in range(3):
+        T[k, k::3] = w
+    C = np.einsum("ab,ibc->iac", Ji, w[:, None, None] * _cross_mat(r))   # (m,3,3)
+    T[3:, :] = C.transpose(1, 0, 2).reshape(3, 3 * m)
+    return nodes, c, T
+
+
+def _beam_local(E, G, A, I, L):
+    """12x12 Timoshenko-Balken, lokale x-Achse = Schraubenachse."""
+    J = 2 * I
+    phi = 12 * E * I / (0.9 * G * A * L ** 2)
+    a = 12 * E * I / (L ** 3 * (1 + phi))
+    b = 6 * E * I / (L ** 2 * (1 + phi))
+    c = (4 + phi) * E * I / (L * (1 + phi))
+    d = (2 - phi) * E * I / (L * (1 + phi))
+    k = np.zeros((12, 12))
+    ea, gj = E * A / L, G * J / L
+    k[0, 0] = k[6, 6] = ea
+    k[0, 6] = -ea
+    k[3, 3] = k[9, 9] = gj
+    k[3, 9] = -gj
+    # Biegung in x-y (v, theta_z)
+    k[1, 1] = k[7, 7] = a
+    k[1, 7] = -a
+    k[1, 5] = k[1, 11] = b
+    k[5, 7] = k[7, 11] = -b
+    k[5, 5] = k[11, 11] = c
+    k[5, 11] = d
+    # Biegung in x-z (w, theta_y)
+    k[2, 2] = k[8, 8] = a
+    k[2, 8] = -a
+    k[2, 4] = k[2, 10] = -b
+    k[4, 8] = k[8, 10] = b
+    k[4, 4] = k[10, 10] = c
+    k[4, 10] = d
+    return np.triu(k) + np.triu(k, 1).T
+
+
+def bolt_data(fe: FEModel, study: Study) -> list[dict]:
+    out = []
+    for b in study.bcs:
+        if not b.enabled or b.kind != "bolt":
+            continue
+        if not b.faces or not b.faces2:
+            raise SolverError(f"{b.label()}: Kopfseite und Mutterseite brauchen je mindestens eine Fläche.")
+        if set(b.faces) & set(b.faces2):
+            raise SolverError(f"{b.label()}: Kopf- und Mutterseite dürfen nicht dieselbe Fläche enthalten.")
+        nA, cA, TA = _face_coupling(fe, b.faces)
+        nB, cB, TB = _face_coupling(fe, b.faces2)
+        if nA.size + nB.size > MAX_BOLT_NODES:
+            raise SolverError(f"{b.label()}: Flächen zu groß ({nA.size + nB.size} Knoten). Bitte nur die Bohrungs- "
+                              "oder Auflageflächen der Schraube wählen, nicht ganze Bauteilseiten.")
+        bp = cn.bolt_props(b.bolt_size, b.bolt_grade)
+        axis = cB - cA
+        L = float(np.linalg.norm(axis))
+        if L < 0.25 * bp["d"]:
+            _, nrm = cn.faces_centroid(fe.mesh, b.faces)
+            axis = -nrm
+            L = bp["d"]
+        nv = axis / np.linalg.norm(axis)
+        e1 = np.cross(nv, [1.0, 0, 0] if abs(nv[0]) < 0.9 else [0, 1.0, 0])
+        e1 /= np.linalg.norm(e1)
+        R = np.vstack([nv, e1, np.cross(nv, e1)])                 # global -> lokal
+        Lam = np.kron(np.eye(4), R)
+        E, As = bp["E"], bp["As"]
+        G = E / 2.6
+        ds = np.sqrt(4 * As / np.pi)
+        I = np.pi * ds ** 4 / 64
+        kl = _beam_local(E, G, As, I, max(L, 0.5 * bp["d"]))
+        Kg = Lam.T @ kl @ Lam
+        # Gesamt-Kopplung: q (12) = T u  mit q = [uA, thA, uB, thB]
+        mA = nA.size
+        T = np.zeros((12, 3 * (mA + nB.size)))
+        T[:6, :3 * mA] = TA
+        T[6:, 3 * mA:] = TB
+        nodes = np.concatenate([nA, nB])
+        dofs = (3 * nodes[:, None] + np.arange(3)).ravel()
+        Fv = (b.preload if b.preload > 0 else cn.default_preload(b.bolt_size, b.bolt_grade)) \
+            if b.preload_on and study.kind == STATIC else 0.0
+        fq = np.zeros(12)
+        fq[0:3], fq[6:9] = Fv * nv, -Fv * nv                     # zieht die Seiten zusammen
+        out.append(dict(b=b, dofs=dofs, T=T, Kg=Kg, kl=kl, Lam=Lam, n=nv, L=L, props=bp,
+                        cA=cA, cB=cB, Fv=Fv, f=T.T @ fq, k_ax=E * As / max(L, 0.5 * bp["d"]),
+                        W=np.pi * ds ** 3 / 32))
+    return out
+
+
+def bolt_matrix(bolts, n):
+    rows, cols, vals = [], [], []
+    for B in bolts:
+        Kc = B["T"].T @ B["Kg"] @ B["T"]
+        d = B["dofs"].astype(np.int32)
+        rows.append(np.repeat(d, d.size))
+        cols.append(np.tile(d, d.size))
+        vals.append(Kc.ravel())
+    return sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+
+
+def _bolt_evaluation(res: Result, B, u):
+    b, bp, nv = B["b"], B["props"], B["n"]
+    q = B["T"] @ u[B["dofs"]]
+    fl = B["kl"] @ (B["Lam"] @ q)                                # Stabendkraefte lokal
+    N = B["k_ax"] * float((q[6:9] - q[0:3]) @ nv) + B["Fv"]       # Zug positiv
+    Q = float(np.hypot(fl[1], fl[2]))
+    Mb = float(max(np.hypot(fl[4], fl[5]), np.hypot(fl[10], fl[11])))
+    Mt = abs(float(fl[3]))
+    sig = max(N, 0.0) / bp["As"] + Mb / B["W"]
+    tau = Q / bp["As"] + Mt / (2 * B["W"])
+    sv = float(np.sqrt(sig ** 2 + 3 * tau ** 2))
+    sf = min(bp["Rp"] / sv, 100.0) if sv > 1e-12 else 100.0
+    name = f"{b.label()} ({b.bolt_size} {b.bolt_grade})"
+    details = [("σv / Rp0,2", f"{sv:.4g} / {bp['Rp']:.0f} MPa"),
+               ("Längskraft", f"{N:.4g} N" + ("  (Druck)" if N < 0 else "")),
+               ("Querkraft", f"{Q:.4g} N"),
+               ("Biegemoment", f"{Mb:.4g} Nmm"),
+               ("Torsion", f"{Mt:.4g} Nmm")]
+    if B["Fv"]:
+        details.append(("Vorspannkraft", f"{B['Fv']:.4g} N"))
+    res.summary[name] = f"SF {sf:.3g}"
+    res.connectors.append(dict(type="bolt", name=name, a=B["cA"], b=B["cB"], d=bp["d"], sf=sf,
+                               N=N, Q=Q, Mb=Mb, sv=sv, details=details))
+
+
+# =============================================================== Schweissnaehte
+def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
+    if len(b.volumes) < 2 or b.volumes[0] == b.volumes[1]:
+        raise SolverError(f"{b.label()}: zwei verschiedene Körper wählen.")
+    va, vb = b.volumes[:2]
+    faces = mesh.interface_faces(va, vb)
+    if not faces:
+        raise SolverError(f"{b.label()}: Körper {va} und {vb} berühren sich nicht. Für eine Schweißnaht "
+                          "müssen die Teile im CAD flächig aneinanderliegen.")
+    maskA = mesh.tet_volume == va
+    tetsA = mesh.tets[maskA]
+    nn = mesh.n_nodes
+    idx = tetsA.ravel()
+    flat = S[maskA].reshape(-1, 6)
+    cnt = np.maximum(np.bincount(idx, minlength=nn), 1).astype(float)
+    sA = np.stack([np.bincount(idx, weights=flat[:, j], minlength=nn) for j in range(6)], axis=1) / cnt[:, None]
+
+    tri = np.vstack([mesh.face_tris[f] for f in faces]).copy()
+    _orient_face_tris(mesh.nodes, tetsA, {0: tri})              # Normale aus Koerper A heraus
+    _, iNn, _, area = el.tri6_integrals(mesh.nodes, tri, el.TRI_P, el.TRI_W)
+    s = sA[tri]                                                  # (nt,6,6 Voigt)
+    T = np.empty(s.shape[:2] + (3, 3))
+    T[..., 0, 0], T[..., 1, 1], T[..., 2, 2] = s[..., 0], s[..., 1], s[..., 2]
+    T[..., 0, 1] = T[..., 1, 0] = s[..., 3]
+    T[..., 1, 2] = T[..., 2, 1] = s[..., 4]
+    T[..., 0, 2] = T[..., 2, 0] = s[..., 5]
+    t = np.einsum("tiab,tib->tia", T, iNn)                       # Knotenkraefte
+    F = t.sum(axis=(0, 1))
+
+    mid, seg_len, poly = cn.perimeter_segments(mesh.nodes, tri)
+    Lp = float(seg_len.sum())
+    Lw = b.weld_len if b.weld_len > 0 else Lp
+    scale = Lw / Lp
+    a = b.weld_a
+    cw = (mid * seg_len[:, None]).sum(0) / Lp
+    M = np.cross(mesh.nodes[tri] - cw, t).sum(axis=(0, 1))
+    nw = iNn.sum(axis=(0, 1))
+    nw /= np.linalg.norm(nw)
+    e1 = np.cross(nw, [1.0, 0, 0] if abs(nw[0]) < 0.9 else [0, 1.0, 0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(nw, e1)
+    r = mid - cw
+    r1, r2 = r @ e1, r @ e2
+    Aw = a * Lw
+    I1 = scale * a * (seg_len * r2 ** 2).sum() + 1e-30          # um e1
+    I2 = scale * a * (seg_len * r1 ** 2).sum() + 1e-30          # um e2
+    Ip = I1 + I2
+    N = float(F @ nw)
+    Q = float(np.linalg.norm(F - N * nw))
+    Mb1, Mb2, Mt = float(M @ e1), float(M @ e2), float(M @ nw)
+    sigma = abs(N) / Aw + abs(Mb1) * np.abs(r2).max() / I1 + abs(Mb2) * np.abs(r1).max() / I2
+    tau = Q / Aw + abs(Mt) * np.sqrt(r1 ** 2 + r2 ** 2).max() / Ip
+    fd, ftxt = cn.weld_strength(b.weld_metal, b.weld_type)
+    if b.weld_type == "butt":
+        sv = float(np.sqrt(sigma ** 2 + 3 * tau ** 2))
+    else:
+        sv = float(np.sqrt(sigma ** 2 + tau ** 2))
+    sf = min(fd / sv, 100.0) if sv > 1e-12 else 100.0
+    name = f"{b.label()} ({cn.WELD_TYPES[b.weld_type]}, a={a:g} mm)"
+    details = [("Ausnutzung", f"{sv / fd:.0%}"),
+               ("Nahtspannung σ_w", f"{sv:.4g} MPa"),
+               ("Grenzwert", ftxt),
+               ("Nahtlänge", f"{Lw:.4g} mm"),
+               ("Normalkraft", f"{N:.4g} N"),
+               ("Querkraft", f"{Q:.4g} N"),
+               ("Biegemoment", f"{np.hypot(Mb1, Mb2):.4g} Nmm"),
+               ("Torsion", f"{abs(Mt):.4g} Nmm")]
+    res.summary[name] = f"SF {sf:.3g}"
+    res.connectors.append(dict(type="weld", name=name, lines=poly, sf=sf, sv=sv, N=N, Q=Q, details=details))
 
 
 # Voigt-Indizes der Schubanteile, die eine Achse enthalten (xy=3, yz=4, zx=5)
@@ -350,6 +633,9 @@ def solve_modal(fe: FEModel, study: Study) -> Result:
     t0 = time.perf_counter()
     K = fe.stiffness(p)
     M = fe.mass(p, 3)
+    bolts = bolt_data(fe, study)
+    if bolts:
+        K = (K + bolt_matrix(bolts, n)).tocsr()
     log(f"Steifigkeits- und Massenmatrix ({time.perf_counter() - t0:.2f} s)")
 
     fixed, _ = fe.structural_constraints(study)

@@ -13,6 +13,30 @@ Lineare Finite-Elemente-Analyse für Windows, **ohne Installation**: Ordner `dis
 | Ergebnisse | Verschiebung, Von-Mises, Hauptspannungen, Spannungskomponenten, Sicherheitsfaktor, Reaktionskräfte, Temperatur, Wärmestrom, Energiebilanz; Animation; Export VTU (ParaView) und CSV |
 | Mehrkern | Vernetzung (gmsh HXT), Elementmatrizen (Numba), Löser (Intel MKL PARDISO) laufen parallel auf allen Kernen |
 
+## Kräfte, Schrauben und Schweißnähte
+
+**Kraft:** *Angriff* an Flächen (gleichmäßig verteilt) oder *an einem Punkt*: Punkt im 3D-Fenster anklicken, die Kraft
+wird auf die Oberfläche im Einflussradius verteilt. *Richtung* als Komponenten X/Y/Z, als Betrag + Richtungsvektor oder
+senkrecht zur Fläche. Ein Pfeil im Modell zeigt Angriffspunkt und Richtung.
+
+**Schraube** (M2 … M20, Festigkeitsklassen 4.6, 5.6, 8.8, 10.9, 12.9, A2-70, A4-80):
+1. *Hinzufügen › Schraube*, Seite *Kopfseite* wählen und die Bohrungswand oder Auflagefläche unter dem Kopf anklicken.
+2. *Mutterseite* wählen und die Bohrung/das Gewinde im anderen Teil bzw. die Auflage der Mutter anklicken.
+3. Optional *Vorspannung* (Vorgabe 70 % von R_p0,2 · A_s).
+
+Die Schraube ist ein Balken (Spannungsquerschnitt A_s), verteilend an die Flächen gekoppelt. Ergebnis je Schraube:
+Längs- und Querkraft, Biege- und Torsionsmoment, Vergleichsspannung σ_v = √(σ² + 3τ²) und Sicherheitsfaktor gegen R_p0,2.
+
+**Schweißnaht** zwischen zwei Körpern, die sich im CAD flächig berühren (Mehrkörper-STEP): Nahtart (Kehlnaht oder
+durchgeschweißte Stumpfnaht), a-Maß, Nahtlänge (Vorgabe: Umfang der Kontaktfläche) und Grundwerkstoff (S235 … S460,
+Edelstahl, Aluminium). Nachweis nach EN 1993-1-8, vereinfachtes Verfahren: σ_w ≤ f_u / (√3 · β_w · γ_M2).
+
+**Grenzen:** Kein Kontakt. Teile, die sich im CAD berühren, werden fest miteinander verbunden (verklebt). Schrauben
+wirken daher vor allem zwischen getrennten Teilen (Spalt) oder Körpern ohne gemeinsame Fläche. Reibschluss und
+Abheben werden nicht abgebildet.
+
+Beispiel: `samples\winkel_verschraubt.step` (Fuß, Platte mit zwei Bohrungen, angeschweißte Rippe).
+
 ## 3D-Druck und Layerhaftung
 
 Werkstoffe **PLA, PETG, PLA-CF, PETG-CF, ASA, ABS** (FDM-Richtwerte, 100 % Füllung, 0,2 mm Layer). Sie sind

@@ -14,7 +14,7 @@ mkl_keep = ["mkl_rt.3.dll", "mkl_core.3.dll", "mkl_intel_thread.3.dll", "mkl_seq
 binaries = [(os.path.join(LIBBIN, n), ".") for n in mkl_keep if os.path.isfile(os.path.join(LIBBIN, n))]
 binaries += [(p, ".") for p in glob.glob(os.path.join(PY, "Lib", "gmsh-*.dll"))]
 
-datas = []
+datas = [(os.path.join(SPECPATH, "femsim.ico"), ".")]   # Fenster-/Taskleisten-Icon zur Laufzeit
 fonts = os.path.join(SPECPATH, "..", "fonts")
 if glob.glob(os.path.join(fonts, "*.ttf")):
     datas.append((fonts, "fonts"))

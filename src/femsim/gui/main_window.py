@@ -15,14 +15,15 @@ from PySide6.QtWidgets import (
     QGridLayout, QComboBox, QListWidget, QListWidgetItem, QDoubleSpinBox, QSpinBox, QCheckBox,
     QLineEdit, QFileDialog, QMessageBox, QMenu, QSplitter, QScrollArea, QTabWidget,
     QTableWidget, QTableWidgetItem, QPlainTextEdit, QProgressBar, QHeaderView, QSizePolicy,
-    QGraphicsDropShadowEffect, QFormLayout,
+    QGraphicsDropShadowEffect, QFormLayout, QButtonGroup,
 )
 
 from .. import __version__
 from .. import geometry as geom
 from ..cad_import import open_cad, FILE_FILTER, ImportError_, find_solidcraft_cli
 from ..materials import LIBRARY, Material
-from ..model import Study, BC, BC_TYPES, FACE_TYPES, STATIC, MODAL, THERMAL, STUDY_NAMES
+from ..model import Study, BC, BC_TYPES, FACE_TYPES, FORCE_DIR_MODES, STATIC, MODAL, THERMAL, STUDY_NAMES
+from .. import connectors as cn
 from ..solver import FEModel, solve, SolverError, Result
 from .. import elements as el
 from . import style
@@ -732,6 +733,8 @@ class MainWindow(QMainWindow):
         self.menu_bc.clear()
         for k, (name, kinds) in BC_TYPES.items():
             if st.kind in kinds:
+                if k == "bolt":
+                    self.menu_bc.addSeparator()
                 self.menu_bc.addAction(name, lambda k=k: self.add_bc(k))
         self._updating = False
         self._refresh_material()
@@ -854,7 +857,14 @@ class MainWindow(QMainWindow):
 
     def _bc_text(self, b: BC) -> str:
         t = b.label()
-        if b.kind in FACE_TYPES:
+        if b.kind == "bolt":
+            t += f"  ·  {b.bolt_size} {b.bolt_grade}  ·  {len(b.faces)}/{len(b.faces2)} Fl."
+        elif b.kind == "weld":
+            vs = "–".join(f"K{v}" for v in b.volumes[:2])
+            t += f"  ·  {vs}  a={b.weld_a:g}"
+        elif b.kind == "force" and b.apply == "point":
+            t += "  ·  Punkt"
+        elif b.kind in FACE_TYPES:
             t += f"  ·  {len(b.faces)} Fl."
         return t
 
@@ -887,9 +897,18 @@ class MainWindow(QMainWindow):
                 b.source = "thermal"
         if kind == "displacement":
             b.ux, b.uy, b.uz = 0.0, None, None
+        if kind == "force":
+            b.fz, b.magnitude = -100.0, 100.0
+        if kind == "bolt":
+            self._bolt_side = 0
+        if kind == "weld":
+            pairs = self.geo.touching_pairs() if self.geo else []
+            b.volumes = list(pairs[0]) if pairs else (self.geo.volumes[:2] if self.geo else [])
         self.study.bcs.append(b)
         self._refresh_bc_list(select=len(self.study.bcs) - 1)
-        if kind in FACE_TYPES and not b.faces:
+        if kind == "bolt":
+            self.log(f"{b.name}: Flächen der Kopfseite anklicken, dann „Mutterseite“ wählen und deren Flächen anklicken.")
+        elif kind in FACE_TYPES and not b.faces:
             self.log(f"{b.name}: jetzt Flächen im 3D-Fenster anklicken.")
 
     def delete_bc(self):
@@ -909,6 +928,8 @@ class MainWindow(QMainWindow):
         if self._updating:
             return
         self._build_bc_editor(self._current_bc())
+        if self._current_bc() is not None and self.viewer.mode == "result":
+            self._show_geometry(reset_camera=False)     # Randbedingungen werden an der Geometrie bearbeitet
         self._update_face_colors()
 
     def _build_bc_editor(self, b: BC | None):
@@ -927,7 +948,7 @@ class MainWindow(QMainWindow):
         name = QLineEdit(b.name)
         name.textEdited.connect(lambda t: (setattr(b, "name", t), changed()))
         self.bc_form.addRow(QLabel("Name"), name)
-        if b.kind in FACE_TYPES:
+        if b.kind in FACE_TYPES and b.kind != "bolt":
             row = QWidget()
             rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 0, 0, 0)
@@ -943,9 +964,35 @@ class MainWindow(QMainWindow):
 
         def num(label, attr, lo, hi, dec, suf, step=1.0):
             s = dspin(lo, hi, getattr(b, attr) or 0.0, dec, suf, step)
-            s.valueChanged.connect(lambda v: setattr(b, attr, v))
+            s.valueChanged.connect(lambda v: (setattr(b, attr, v), changed(), self._draw_overlays()))
             self.bc_form.addRow(QLabel(label), s)
             return s
+
+        def vec3(label, lst, dec, tip):
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(4)
+            spins = []
+            for i in range(3):
+                s = dspin(-1e9, 1e9, lst[i], dec, "", 1.0)
+                s.setToolTip(f"{'XYZ'[i]} {tip}")
+                s.setMinimumWidth(10)
+                s.valueChanged.connect(lambda v, i=i: (lst.__setitem__(i, v), self._draw_overlays()))
+                rl.addWidget(s, 1)
+                spins.append(s)
+            self.bc_form.addRow(QLabel(label), row)
+            return row, spins
+
+        def combo(label, items, current, on_change):
+            cb = QComboBox()
+            for key, txt in items:
+                cb.addItem(txt, key)
+            cb.setCurrentIndex(max(0, cb.findData(current)))
+            cb.currentIndexChanged.connect(lambda _: (on_change(cb.currentData()), changed(),
+                                                      self._draw_overlays()))
+            self.bc_form.addRow(QLabel(label), cb)
+            return cb
 
         k = b.kind
         if k == "displacement":
@@ -970,9 +1017,121 @@ class MainWindow(QMainWindow):
                 self.bc_form.addRow(QLabel(ax.upper()), row)
             self.bc_form.addRow(hint("Nicht feste Richtungen bleiben frei (z. B. Gleitlager, Symmetrie)."))
         elif k == "force":
-            for ax in "xyz":
-                num(f"F{ax}", "f" + ax, -1e12, 1e12, 3, "N", 10)
-            self.bc_form.addRow(hint("Gesamtkraft, gleichmäßig auf die Flächen verteilt."))
+            rows = {}
+
+            def vis():
+                pt = b.apply == "point"
+                for w in rows["point"]:
+                    self.bc_form.setRowVisible(w, pt)
+                for w in rows["comp"]:
+                    self.bc_form.setRowVisible(w, b.dir_mode == "components")
+                self.bc_form.setRowVisible(rows["mag"], b.dir_mode != "components")
+                self.bc_form.setRowVisible(rows["vec"], b.dir_mode == "vector")
+                hint_txt.setText(
+                    "Punkt im 3D-Fenster anklicken. Die Kraft wird auf die Oberfläche im Einflussradius "
+                    "verteilt – ein einzelner Knoten ergäbe eine unrealistische Spannungsspitze." if pt else
+                    "Gesamtkraft, gleichmäßig auf die gewählten Flächen verteilt.")
+
+            def set_apply(v):
+                b.apply = v
+                vis()
+            combo("Angriff", [("face", "An Flächen (verteilt)"), ("point", "An einem Punkt")], b.apply, set_apply)
+            prow, self._pt_spins = vec3("Punkt [mm]", b.point, 3, "[mm]")
+            rad = num("Einflussradius", "radius", 0, 1e6, 2, "mm", 0.5)
+            rad.setSpecialValueText("automatisch")
+            rows["point"] = [prow, rad]
+
+            def set_dir(v):
+                b.dir_mode = v
+                vis()
+            combo("Richtung", list(FORCE_DIR_MODES.items()), b.dir_mode, set_dir)
+            rows["comp"] = [num(f"F{ax}", "f" + ax, -1e12, 1e12, 3, "N", 10) for ax in "xyz"]
+            rows["mag"] = num("Betrag", "magnitude", -1e12, 1e12, 3, "N", 10)
+            rows["vec"], _ = vec3("Richtung (x, y, z)", b.dvec, 3, "-Anteil der Richtung")
+            hint_txt = hint("")
+            self.bc_form.addRow(hint_txt)
+            vis()
+        elif k == "bolt":
+            side = QWidget()
+            sl = QHBoxLayout(side)
+            sl.setContentsMargins(0, 0, 0, 0)
+            sl.setSpacing(6)
+            grp = QButtonGroup(side)
+            self._bolt_btns = []
+            for i, txt in enumerate(("Kopfseite", "Mutterseite")):
+                bt = QPushButton()
+                bt.setCheckable(True)
+                bt.setChecked(getattr(self, "_bolt_side", 0) == i)
+                grp.addButton(bt, i)
+                sl.addWidget(bt, 1)
+                self._bolt_btns.append(bt)
+            grp.idClicked.connect(lambda i: (setattr(self, "_bolt_side", i), self._update_face_colors()))
+            self._refresh_bolt_buttons(b)
+            self.bc_form.addRow(QLabel("Flächen"), side)
+            pre_sp = None
+
+            def upd_pre():
+                if pre_sp is not None:
+                    pre_sp.blockSignals(True)
+                    pre_sp.setValue(b.preload or cn.default_preload(b.bolt_size, b.bolt_grade))
+                    pre_sp.blockSignals(False)
+                    bp = cn.bolt_props(b.bolt_size, b.bolt_grade)
+                    info.setText(f"d = {bp['d']:g} mm, P = {bp['P']:g} mm, A_s = {bp['As']:g} mm², "
+                                 f"R_m = {bp['Rm']:.0f} MPa, R_p0,2 = {bp['Rp']:.0f} MPa")
+
+            def set_size(v):
+                b.bolt_size, b.preload = v, 0.0
+                upd_pre()
+
+            def set_grade(v):
+                b.bolt_grade, b.preload = v, 0.0
+                upd_pre()
+            combo("Gewinde", [(s, s) for s in cn.THREADS], b.bolt_size, set_size)
+            combo("Festigkeitsklasse", [(g, g) for g in cn.GRADES], b.bolt_grade, set_grade)
+            info = hint("")
+            self.bc_form.addRow(info)
+            pre = QCheckBox("Vorspannung")
+            pre.setChecked(b.preload_on)
+            pre_sp = dspin(0, 1e7, 0, 0, "N", 100)
+            pre_sp.setEnabled(b.preload_on)
+            pre.toggled.connect(lambda on: (setattr(b, "preload_on", on), pre_sp.setEnabled(on)))
+            pre_sp.valueChanged.connect(lambda v: setattr(b, "preload", v))
+            self.bc_form.addRow(pre, pre_sp)
+            upd_pre()
+            self.bc_form.addRow(hint("Erst die Seite wählen, dann Flächen anklicken: Bohrungswand oder Auflage "
+                                     "unter Kopf bzw. Mutter. Vorgabe-Vorspannung = 70 % von R_p0,2 · A_s. "
+                                     "Nachweis: σ_v = √(σ² + 3τ²) aus Längs-, Quer-, Biege- und Torsionslast."))
+        elif k == "weld":
+            vols = list(self.geo.volumes) if self.geo else []
+            pairs = self.geo.touching_pairs() if self.geo else []
+            if len(b.volumes) < 2 and len(vols) >= 2:
+                b.volumes = list(pairs[0]) if pairs else vols[:2]
+            items = [(v, f"Körper {v}") for v in vols]
+
+            def set_vol(i, v):
+                while len(b.volumes) < 2:
+                    b.volumes.append(v)
+                b.volumes[i] = v
+                touch.setVisible(tuple(sorted(b.volumes[:2])) not in pairs)
+            combo("Teil 1", items, b.volumes[0] if b.volumes else None, lambda v: set_vol(0, v))
+            combo("Teil 2", items, b.volumes[1] if len(b.volumes) > 1 else None, lambda v: set_vol(1, v))
+            touch = hint("⚠ Diese Körper berühren sich nicht – die Naht braucht eine gemeinsame Kontaktfläche.")
+            touch.setStyleSheet("color: rgb(255,172,64);")
+            self.bc_form.addRow(touch)
+            touch.setVisible(len(vols) >= 2 and tuple(sorted(b.volumes[:2])) not in pairs)
+            if len(vols) < 2:
+                self.bc_form.addRow(hint("Das Modell hat nur einen Körper. Eine Schweißnaht verbindet zwei sich "
+                                         "berührende Körper – im CAD als Mehrkörperteil/Baugruppe exportieren."))
+            combo("Nahtart", list(cn.WELD_TYPES.items()), b.weld_type, lambda v: setattr(b, "weld_type", v))
+            num("a-Maß / Dicke", "weld_a", 0.5, 100, 2, "mm", 0.5)
+            ln = num("Nahtlänge", "weld_len", 0, 1e6, 1, "mm", 5)
+            ln.setSpecialValueText("Umfang (automatisch)")
+            combo("Grundwerkstoff", [(m, m) for m in cn.WELD_METALS], b.weld_metal,
+                  lambda v: setattr(b, "weld_metal", v))
+            self.bc_form.addRow(hint("Die Teile sind über die Kontaktfläche verbunden. Ausgewertet wird die "
+                                     "übertragene Kraft und das Moment, verteilt auf die Nahtfläche a · l "
+                                     "(EN 1993-1-8 vereinfacht: σ_w ≤ f_u/(√3·β_w·γM2); Stumpfnaht: "
+                                     "√(σ²+3τ²) ≤ f_y). Ergebnis in der Zusammenfassung."))
         elif k == "pressure":
             num("Druck", "value", -1e6, 1e6, 4, "MPa", 0.1)
             self.bc_form.addRow(hint("Positiv = drückt auf die Fläche. 1 MPa = 10 bar."))
@@ -1010,8 +1169,45 @@ class MainWindow(QMainWindow):
             self.bc_form.addRow(hint("Gleichmäßig im gesamten Volumen erzeugte Wärme."))
 
     # ============================================================ Auswahl
+    def _refresh_bolt_buttons(self, b: BC):
+        for bt, txt, fl in zip(getattr(self, "_bolt_btns", []), ("Kopfseite", "Mutterseite"), (b.faces, b.faces2)):
+            try:
+                bt.setText(f"{txt} ({len(fl)})")
+            except RuntimeError:
+                pass
+
     def _on_face_clicked(self, tag, ctrl):
         b = self._current_bc()
+        if b is not None and b.kind == "force" and b.apply == "point" and self.viewer.last_pick is not None:
+            b.point[:] = [float(x) for x in self.viewer.last_pick]
+            b.faces = [tag]
+            for s, v in zip(getattr(self, "_pt_spins", []), b.point):
+                try:
+                    s.blockSignals(True)
+                    s.setValue(v)
+                    s.blockSignals(False)
+                except RuntimeError:
+                    pass
+            self.log(f"{b.label()}: Punkt ({b.point[0]:.2f}, {b.point[1]:.2f}, {b.point[2]:.2f}) mm auf Fläche {tag}")
+            self._update_face_colors()
+            return
+        if b is not None and b.kind == "bolt":
+            side = getattr(self, "_bolt_side", 0)
+            mine, other = (b.faces, b.faces2) if side == 0 else (b.faces2, b.faces)
+            if tag in mine:
+                mine.remove(tag)
+            else:
+                mine.append(tag)
+                mine.sort()
+                if tag in other:
+                    other.remove(tag)
+            self._refresh_bolt_buttons(b)
+            it = self.lst_bc.currentItem()
+            self._updating = True
+            it.setText(self._bc_text(b))
+            self._updating = False
+            self._update_face_colors()
+            return
         if b is not None and b.kind in FACE_TYPES:
             if tag in b.faces:
                 b.faces.remove(tag)
@@ -1047,17 +1243,132 @@ class MainWindow(QMainWindow):
             return
         cur = self._current_bc()
         colors = {}
+        def mix(c):
+            return tuple(int(0.6 * x + 0.4 * y) for x, y in zip(c, style.FACE_BASE))
         for b in self.study.bcs:
             if b.enabled and b.kind in FACE_TYPES and b is not cur:
+                if b.kind == "force" and b.apply == "point":
+                    continue
                 c = style.BC_COLORS.get(b.kind, (200, 200, 200))
                 for f in b.faces:
-                    colors[f] = tuple(int(0.55 * x + 0.45 * y) for x, y in zip(c, style.FACE_BASE))
-        if cur is not None and cur.kind in FACE_TYPES:
+                    colors[f] = mix(c)
+                for f in b.faces2:
+                    colors[f] = mix(style.BC_COLORS["bolt2"])
+        if cur is not None and cur.kind in FACE_TYPES and not (cur.kind == "force" and cur.apply == "point"):
             for f in cur.faces:
                 colors[f] = style.BC_COLORS.get(cur.kind, style.FACE_SELECTED)
+            for f in cur.faces2:
+                colors[f] = style.BC_COLORS["bolt2"]
         for f in self.selection:
             colors[f] = style.FACE_SELECTED
         self.viewer.set_face_colors(colors)
+        self._draw_overlays()
+
+    # ------------------------------------------------- Symbole + Legende
+    def _surface(self):
+        """Aktuelle Oberflaeche: (Punkte, {Flaeche: Dreiecke (n,3)})."""
+        if self.mesh is not None:
+            return self.mesh.nodes, {f: t[:, :3] for f, t in self.mesh.face_tris.items()}
+        if self.preview is not None:
+            return self.preview
+        return None, None
+
+    @staticmethod
+    def _faces_info(pts, tris, faces):
+        t = [tris[f] for f in faces if f in tris]
+        if not t:
+            return None, None
+        t = np.vstack(t)
+        p0, p1, p2 = pts[t[:, 0]], pts[t[:, 1]], pts[t[:, 2]]
+        cr = np.cross(p1 - p0, p2 - p0)
+        a = np.linalg.norm(cr, axis=1)
+        c = ((p0 + p1 + p2) / 3 * a[:, None]).sum(0) / max(a.sum(), 1e-30)
+        return c, cr.sum(0)
+
+    @staticmethod
+    def _perimeter(pts, tris3):
+        e = np.vstack([tris3[:, [0, 1]], tris3[:, [1, 2]], tris3[:, [2, 0]]])
+        e.sort(axis=1)
+        u, cnt = np.unique(e, axis=0, return_counts=True)
+        return u[cnt == 1]
+
+    def _draw_overlays(self):
+        """Kraftpfeile, Schrauben, Schweissnaehte und Farblegende im Geometrie-Modus."""
+        import pyvista as pv
+        pl = self.viewer.plotter
+        for name in list(pl.actors):
+            if name.startswith("ov_"):
+                pl.remove_actor(name, render=False)
+        if self.viewer.mode != "geometry" or not self.geo:
+            return
+        pts, tris = self._surface()
+        if pts is None:
+            return
+        diag = self.geo.diagonal
+        legend = {}
+        cur = self._current_bc()
+        for i, b in enumerate(self.study.bcs):
+            if not b.enabled:
+                continue
+            col = style.BC_COLORS.get(b.kind)
+            if col and b.kind in FACE_TYPES and b.kind != "bolt" and (b.faces or b.apply == "point"):
+                legend.setdefault(BC_TYPES[b.kind][0], col)
+            rgb = [c / 255 for c in col] if col else None
+            if b.kind == "force":
+                if b.apply == "point":
+                    anchor = np.asarray(b.point, dtype=float)
+                    _, nrm = self._faces_info(pts, tris, b.faces)
+                    pl.add_mesh(pv.Sphere(radius=0.012 * diag, center=anchor), color=rgb, name=f"ov_pt{i}")
+                else:
+                    anchor, nrm = self._faces_info(pts, tris, b.faces)
+                if anchor is None:
+                    continue
+                if b.dir_mode == "vector":
+                    d = np.asarray(b.dvec, dtype=float) * np.sign(b.magnitude or 1)
+                elif b.dir_mode == "normal":
+                    d = -nrm * np.sign(b.magnitude or 1) if nrm is not None else np.zeros(3)
+                else:
+                    d = np.array([b.fx, b.fy, b.fz])
+                if np.linalg.norm(d) < 1e-12:
+                    continue
+                d = d / np.linalg.norm(d)
+                L = 0.16 * diag * (1.25 if b is cur else 1.0)
+                pl.add_mesh(pv.Arrow(start=anchor - d * L, direction=d, scale=L, tip_length=0.28,
+                                     tip_radius=0.09, shaft_radius=0.035), color=rgb, name=f"ov_f{i}")
+            elif b.kind == "bolt" and (b.faces or b.faces2):
+                legend.setdefault("Schraube Kopfseite", col)
+                if b.faces2:
+                    legend.setdefault("Schraube Mutterseite", style.BC_COLORS["bolt2"])
+                ca, na = self._faces_info(pts, tris, b.faces)
+                cb_, nb = self._faces_info(pts, tris, b.faces2)
+                if ca is None or cb_ is None:
+                    continue
+                bp = cn.bolt_props(b.bolt_size, b.bolt_grade)
+                axis = cb_ - ca
+                Lb = np.linalg.norm(axis)
+                if Lb < 1e-9:
+                    continue
+                r = max(bp["d"] / 2, 0.004 * diag)
+                pl.add_mesh(pv.Cylinder(center=(ca + cb_) / 2, direction=axis, radius=r, height=Lb + 2 * r),
+                            color=rgb, name=f"ov_b{i}", opacity=0.95)
+                pl.add_point_labels([cb_], [f"{b.bolt_size} {b.bolt_grade}"], font_size=11, text_color="white",
+                                    shape_color=style.LEGEND_BG, shape_opacity=0.85, show_points=False,
+                                    always_visible=True, name=f"ov_bl{i}", shape="rounded_rect", margin=4)
+            elif b.kind == "weld" and len(b.volumes) >= 2:
+                fs = [f for f, vs in self.geo.face_vols.items() if b.volumes[0] in vs and b.volumes[1] in vs]
+                if not fs:
+                    continue
+                legend.setdefault("Schweißnaht", col)
+                t = np.vstack([tris[f] for f in fs if f in tris])
+                e = self._perimeter(pts, t)
+                if e.size:
+                    lines = np.hstack([np.full((e.shape[0], 1), 2), e]).ravel()
+                    pl.add_mesh(pv.PolyData(pts, lines=lines), color=rgb, line_width=6,
+                                render_lines_as_tubes=True, name=f"ov_w{i}")
+        if self.selection:
+            legend["Auswahl"] = style.FACE_SELECTED
+        self.viewer.set_legend(list(legend.items()))
+        pl.render()
 
     def _show_geometry(self, reset_camera=False):
         self.btn_anim.setChecked(False)
@@ -1140,12 +1451,24 @@ class MainWindow(QMainWindow):
         st = self.study
         act = [b for b in st.bcs if b.enabled]
         for b in act:
-            if b.kind in FACE_TYPES and not b.faces:
+            if b.kind == "force" and b.apply == "point":
+                if not b.faces:
+                    return f"„{b.label()}“: Bitte den Kraftangriffspunkt im 3D-Fenster anklicken."
+            elif b.kind in FACE_TYPES and not b.faces:
                 return f"„{b.label()}“ hat keine Flächen. Bitte im 3D-Fenster Flächen anklicken."
+            if b.kind == "bolt" and not b.faces2:
+                return f"„{b.label()}“: Mutterseite fehlt. „Mutterseite“ wählen und deren Flächen anklicken."
+            if b.kind == "weld":
+                if len(b.volumes) < 2 or b.volumes[0] == b.volumes[1]:
+                    return f"„{b.label()}“: zwei verschiedene Körper wählen."
+                if self.geo and tuple(sorted(b.volumes[:2])) not in self.geo.touching_pairs():
+                    return (f"„{b.label()}“: Körper {b.volumes[0]} und {b.volumes[1]} berühren sich nicht. "
+                            "Eine Schweißnaht braucht eine gemeinsame Kontaktfläche.")
         if st.kind == STATIC:
             if not any(b.kind in ("fixed", "displacement") for b in act):
                 return "Keine Lagerung definiert. Bitte „Feste Einspannung“ oder „Lager“ hinzufügen."
             if not any(b.kind in ("force", "pressure", "gravity", "thermal_strain") or
+                       (b.kind == "bolt" and b.preload_on) or
                        (b.kind == "displacement" and any(v for v in (b.ux, b.uy, b.uz))) for b in act):
                 return "Keine Last definiert."
         if st.kind == THERMAL and not any(b.kind in ("temperature", "convection") for b in act):
@@ -1224,10 +1547,26 @@ class MainWindow(QMainWindow):
             for j, (fq, em) in enumerate(zip(r.frequencies, r.eff_mass)):
                 rows.append((f"Mode {j + 1}  ({fq:.4g} Hz)", " / ".join(f"{100 * e:.1f}" for e in em)))
             rows.append(("Summe", " / ".join(f"{100 * e:.1f}" for e in r.eff_mass.sum(0))))
+        sf_of = {c["name"]: c["sf"] for c in r.connectors}
+        det_of = {c["name"]: c.get("details", []) for c in r.connectors}
+        expanded = []
+        for k, v in rows:
+            expanded.append((k, v))
+            for dk, dv in det_of.get(k, []):
+                expanded.append(("      " + dk, dv))
+        rows = expanded
         self.tbl_summary.setRowCount(len(rows))
         for i, (k, v) in enumerate(rows):
             a, b = QTableWidgetItem(k), QTableWidgetItem(v)
-            a.setForeground(QColor(255, 255, 255, 150))
+            a.setForeground(QColor(255, 255, 255, 150 if k.startswith("      ") else 200))
+            if k in sf_of:
+                sf = sf_of[k]
+                b.setForeground(QColor(255, 110, 90) if sf < 1 else QColor(255, 190, 80) if sf < 1.5
+                                else QColor(150, 230, 110))
+                f = b.font()
+                f.setBold(True)
+                b.setFont(f)
+                a.setFont(f)
             self.tbl_summary.setItem(i, 0, a)
             self.tbl_summary.setItem(i, 1, b)
         self.tbl_summary.resizeRowsToContents()
@@ -1270,13 +1609,46 @@ class MainWindow(QMainWindow):
         clim, cmap = None, None
         if "Sicherheitsfaktor" in name:       # rot = kritisch, Skala bis 10 begrenzt
             clim = (0.0, float(min(max(vals.max(), 1.0), 10.0)))
-            cmap = style.COLORMAP + "_r"
+            cmap = style.COLORMAP.reversed()
         self.viewer.show_result(vals, title, disp=disp, scale=scale,
                                 show_undeformed=self.chk_undeformed.isChecked(),
                                 banded=self.chk_banded.isChecked(), show_edges=self.chk_redges.isChecked(),
                                 reset_camera=reset_camera, clim=clim, cmap=cmap)
+        self._draw_result_connectors(r)
         if self.btn_anim.isChecked():
             self.viewer.start_animation()
+
+    def _draw_result_connectors(self, r: Result):
+        """Schrauben und Naehte im Ergebnis: Farbe nach Sicherheitsfaktor, Beschriftung."""
+        if not r.connectors:
+            return
+        import pyvista as pv
+        pl = self.viewer.plotter
+        diag = self.geo.diagonal if self.geo else 100.0
+        pts, labels = [], []
+        for i, c in enumerate(r.connectors):
+            col = "#FF6E5A" if c["sf"] < 1 else "#FFBE50" if c["sf"] < 1.5 else "#96E66E"
+            if c["type"] == "bolt":
+                axis = c["b"] - c["a"]
+                Lb = np.linalg.norm(axis)
+                if Lb > 1e-9:
+                    rr = max(c["d"] / 2, 0.004 * diag)
+                    pl.add_mesh(pv.Cylinder(center=(c["a"] + c["b"]) / 2, direction=axis, radius=rr,
+                                            height=Lb + 2 * rr), color=col, name=f"rc_{i}")
+                pts.append(c["b"])
+            else:
+                seg = c["lines"]                            # (n,3,3) Polylinien
+                n = seg.shape[0]
+                P = seg.reshape(-1, 3)
+                lines = np.hstack([np.full((n, 1), 3), np.arange(3 * n).reshape(n, 3)]).ravel()
+                pl.add_mesh(pv.PolyData(P, lines=lines), color=col, line_width=6,
+                            render_lines_as_tubes=True, name=f"rc_{i}")
+                pts.append(P[np.argmax(P[:, 2])])
+            labels.append(f"{c['name'].split(' (')[0]}: SF {c['sf']:.3g}")
+        pl.add_point_labels(np.array(pts), labels, font_size=12, text_color="white",
+                            shape_color=style.LEGEND_BG, shape_opacity=0.9, show_points=False,
+                            always_visible=True, name="rc_labels", shape="rounded_rect", margin=5)
+        pl.render()
 
     def _toggle_anim(self, on):
         if on:

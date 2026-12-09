@@ -23,11 +23,16 @@ BC_TYPES = {
     "heat_power":  ("Wärmeleistung (Fläche)", (THERMAL,)),
     "convection":  ("Konvektion", (THERMAL,)),
     "volume_heat": ("Wärmequelle (Volumen)", (THERMAL,)),
+    "bolt":        ("Schraube", (STATIC, MODAL)),
+    "weld":        ("Schweißnaht", (STATIC,)),
 }
 
 # Flaechenbezogene Typen (brauchen eine Flaechenauswahl)
 FACE_TYPES = {"fixed", "displacement", "force", "pressure", "temperature",
-              "heat_flux", "heat_power", "convection"}
+              "heat_flux", "heat_power", "convection", "bolt"}
+
+FORCE_DIR_MODES = {"components": "Komponenten X/Y/Z", "vector": "Betrag + Richtungsvektor",
+                   "normal": "Betrag, senkrecht zur Fläche"}
 
 
 @dataclass
@@ -48,6 +53,24 @@ class BC:
     value2: float = 20.0    # Umgebungstemperatur bei Konvektion / Referenztemp.
     source: str = "uniform"  # Temperaturlast: "uniform" oder "thermal" (aus Thermik-Studie)
     enabled: bool = True
+    # Kraft: Angriff an Flaechen oder an einem Punkt, Richtung frei definierbar
+    apply: str = "face"                  # "face" | "point"
+    point: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
+    radius: float = 0.0                  # Einflussradius Punktlast [mm], 0 = automatisch
+    dir_mode: str = "components"         # siehe FORCE_DIR_MODES
+    magnitude: float = 0.0               # [N]
+    dvec: list[float] = field(default_factory=lambda: [0.0, 0.0, -1.0])
+    # Schraube: faces = Kopfseite, faces2 = Mutter-/Gewindeseite
+    faces2: list[int] = field(default_factory=list)
+    bolt_size: str = "M8"
+    bolt_grade: str = "8.8"
+    preload_on: bool = False
+    preload: float = 0.0                 # Vorspannkraft [N]
+    # Schweissnaht zwischen volumes[0] und volumes[1]
+    weld_type: str = "fillet"            # "fillet" | "butt"
+    weld_a: float = 4.0                  # a-Mass bzw. Blechdicke [mm]
+    weld_len: float = 0.0                # Nahtlaenge [mm], 0 = Umfang der Kontaktflaeche
+    weld_metal: str = "S235"
 
     def label(self) -> str:
         base = BC_TYPES.get(self.kind, (self.kind,))[0]
@@ -96,7 +119,8 @@ class Study:
         st = Study(kind=d["kind"], name=d.get("name", "Studie"), cad_path=d.get("cad_path", ""))
         st.materials = {int(k): Material.from_dict(v) for k, v in d.get("materials", {}).items()}
         st.default_material = Material.from_dict(d["default_material"])
-        st.bcs = [BC(**b) for b in d.get("bcs", [])]
+        known = set(BC.__dataclass_fields__)
+        st.bcs = [BC(**{k: v for k, v in b.items() if k in known}) for b in d.get("bcs", [])]
         st.mesh = MeshSettings(**d.get("mesh", {}))
         st.n_modes = d.get("n_modes", 6)
         st.modal_shift_hz = d.get("modal_shift_hz", 0.0)

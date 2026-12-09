@@ -41,6 +41,7 @@ class Viewer(QObject):
         self._result = None
         self._picker = vtk.vtkCellPicker()
         self._picker.SetTolerance(0.0005)
+        self.last_pick = None
         self._press = None
         self.widget.installEventFilter(self)
         self._anim = QTimer(self)
@@ -68,7 +69,8 @@ class Viewer(QObject):
         self._face_poly = poly
         self._face_actor = self.plotter.add_mesh(
             poly, scalars="colors", rgb=True, smooth_shading=True, split_sharp_edges=True,
-            show_edges=show_edges, edge_color="#2a2d33", specular=0.25, specular_power=20, name="faces")
+            show_edges=show_edges, edge_color="#2a2d33", specular=0.25, specular_power=20, name="faces",
+            ambient=0.22, diffuse=0.85)
         try:
             edges = self._face_borders(poly, cell_face)
             if edges is not None and edges.n_points:
@@ -108,6 +110,21 @@ class Viewer(QObject):
         self._face_poly.cell_data["colors"] = c
         self.plotter.render()
 
+    # --------------------------------------------------------------- Legende
+    def set_legend(self, entries):
+        """entries: Liste (Text, (r,g,b)) - Farblegende oben rechts."""
+        try:
+            self.plotter.remove_legend(render=False)
+        except Exception:
+            pass
+        if not entries:
+            return
+        labels = [[t, [c / 255 for c in rgb]] for t, rgb in entries]
+        w = min(0.26, 0.03 + 0.0068 * max(len(t) for t, _ in entries))
+        self.plotter.add_legend(labels, bcolor=style.LEGEND_BG, border=False, face="circle",
+                                loc="upper right", size=(w, 0.032 * len(entries) + 0.015),
+                                background_opacity=0.9)
+
     # --------------------------------------------------------------- Picking
     def eventFilter(self, obj, ev):
         t = ev.type()
@@ -138,6 +155,7 @@ class Viewer(QObject):
         if cid < 0:
             return
         if self.mode == "geometry":
+            self.last_pick = np.array(self._picker.GetPickPosition())
             self.face_clicked.emit(int(self._face_of_cell[cid]), ctrl)
         else:
             self._probe(cid, np.array(self._picker.GetPickPosition()))
@@ -161,6 +179,11 @@ class Viewer(QObject):
             return
         cam = self.plotter.camera_position
         self.plotter.clear_actors()
+        try:
+            self.plotter.scalar_bars.clear()     # sonst bleibt die Farbskala registriert, aber unsichtbar
+        except Exception:
+            pass
+        self.set_legend(None)
         self.mode = "result"
         ids = r["ids"]
         pts = r["X"].copy()
@@ -174,7 +197,7 @@ class Viewer(QObject):
         if hi - lo < 1e-30:
             hi = lo + 1e-30
         self.plotter.add_mesh(
-            poly, scalars="value", cmap=cmap or style.COLORMAP, clim=(lo, hi), n_colors=12 if banded else 256,
+            poly, scalars="value", cmap=style.COLORMAP if cmap is None else cmap, clim=(lo, hi), n_colors=12 if banded else 256,
             smooth_shading=True, split_sharp_edges=True, show_edges=show_edges, edge_color="#1a1a1a",
             specular=0.2, name="result",
             scalar_bar_args=dict(title=" ", color="white", fmt="%.4g", vertical=True,

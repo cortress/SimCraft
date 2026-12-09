@@ -15,8 +15,8 @@ BORDER_STRONG = "rgba(255,255,255,31)"  # .12
 GHOST_BORDER = "rgba(255,255,255,89)"   # .35
 TEXT = "#FFFFFF"
 TEXT_NAV = "rgba(255,255,255,209)"      # .82
-TEXT_BODY = "rgba(255,255,255,166)"     # .65
-TEXT_DIM = "rgba(255,255,255,140)"      # .55
+TEXT_BODY = "rgba(255,255,255,199)"     # .78 (heller fuer bessere Lesbarkeit)
+TEXT_DIM = "rgba(255,255,255,173)"      # .68
 ACCENT = "#59B233"
 ACCENT_TEXT = "#07130A"
 ACCENT_GLOW = QColor(89, 178, 51, 140)
@@ -34,16 +34,28 @@ R_INNER2 = max(4, R_INNER - 8)             # 4
 # Farben im 3D-Fenster
 VIEW_BG_BOTTOM = "#0B0B0C"
 VIEW_BG_TOP = "#1C1D21"
-FACE_BASE = (154, 163, 173)
-FACE_SELECTED = (89, 178, 51)
+FACE_BASE = (178, 186, 196)
+FACE_SELECTED = (110, 214, 64)
 FACE_HOVER = (150, 210, 120)
 BC_COLORS = {
-    "fixed": (58, 141, 222), "displacement": (90, 170, 235),
-    "force": (229, 83, 61), "pressure": (229, 154, 61),
-    "temperature": (217, 79, 138), "heat_flux": (229, 194, 61),
-    "heat_power": (235, 120, 60), "convection": (61, 194, 194),
+    "fixed": (80, 165, 255), "displacement": (130, 200, 255),
+    "force": (255, 100, 82), "pressure": (255, 172, 64),
+    "temperature": (255, 105, 180), "heat_flux": (255, 220, 80),
+    "heat_power": (255, 145, 80), "convection": (80, 225, 225),
+    "bolt": (200, 140, 255), "bolt2": (235, 200, 255),
+    "weld": (60, 230, 200),
 }
-COLORMAP = "turbo"
+LEGEND_BG = "#18191C"
+def _colormap():
+    """Helle Regenbogen-Skala (blau -> cyan -> gruen -> gelb -> rot) ohne
+    dunkle Enden, damit niedrige Werte auf dem dunklen Hintergrund lesbar bleiben."""
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list("femsim", [
+        (0.00, (0.20, 0.40, 1.00)), (0.22, (0.10, 0.75, 1.00)), (0.42, (0.15, 0.88, 0.55)),
+        (0.60, (0.75, 0.93, 0.20)), (0.78, (1.00, 0.78, 0.15)), (1.00, (1.00, 0.25, 0.20))])
+
+
+COLORMAP = _colormap()
 
 FONT_FAMILY = "Segoe UI"
 
@@ -110,7 +122,8 @@ QPushButton, QToolButton {{
 }}
 QPushButton:hover, QToolButton:hover {{ border-color: rgba(255,255,255,170); background: rgba(255,255,255,13); }}
 QPushButton:pressed, QToolButton:pressed {{ background: rgba(255,255,255,26); }}
-QPushButton:disabled, QToolButton:disabled {{ color: rgba(255,255,255,70); border-color: rgba(255,255,255,40); }}
+QPushButton:disabled, QToolButton:disabled {{ color: rgba(255,255,255,115); border-color: rgba(255,255,255,55); }}
+QPushButton:checked {{ background: rgba(89,178,51,46); border-color: {ACCENT}; }}
 QPushButton#primary {{ background: #FFFFFF; color: {BG}; border: 1px solid #FFFFFF; }}
 QPushButton#primary:hover {{ background: #EDEDED; }}
 QPushButton#primary:disabled {{ background: rgba(255,255,255,90); color: rgba(11,11,12,150); }}

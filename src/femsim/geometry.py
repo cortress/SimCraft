@@ -24,6 +24,11 @@ class Mesh:
     face_tris: dict[int, np.ndarray]  # Flaechen-Tag -> (nt, 6) int64
     volumes: list[int] = field(default_factory=list)
     faces: list[int] = field(default_factory=list)
+    face_vols: dict[int, list[int]] = field(default_factory=dict)   # Flaeche -> angrenzende Volumen
+
+    def interface_faces(self, va: int, vb: int) -> list[int]:
+        """Gemeinsame Flaechen zweier Koerper (verschmolzene Kontaktflaechen)."""
+        return [f for f, vs in self.face_vols.items() if va in vs and vb in vs and f in self.face_tris]
 
     @property
     def n_nodes(self) -> int:
@@ -42,6 +47,15 @@ class Geometry:
     bbox: tuple[float, float, float, float, float, float]
     face_area: dict[int, float]
     volume_size: dict[int, float]
+    face_vols: dict[int, list[int]] = field(default_factory=dict)
+
+    def touching_pairs(self) -> list[tuple[int, int]]:
+        """Koerperpaare mit gemeinsamer Flaeche (fuer Schweissnaehte)."""
+        out = set()
+        for vs in self.face_vols.values():
+            if len(vs) >= 2:
+                out.add(tuple(sorted(vs[:2])))
+        return sorted(out)
 
     @property
     def diagonal(self) -> float:
@@ -85,7 +99,13 @@ def _describe(path: str) -> Geometry:
     bb = gmsh.model.getBoundingBox(-1, -1)
     face_area = {t: gmsh.model.occ.getMass(2, t) for t in faces}
     vol_size = {t: gmsh.model.occ.getMass(3, t) for t in vols}
-    return Geometry(path, vols, faces, tuple(bb), face_area, vol_size)
+    face_vols = {}
+    for t in faces:
+        try:
+            face_vols[t] = [int(v) for v in gmsh.model.getAdjacencies(2, t)[0]]
+        except Exception:
+            face_vols[t] = []
+    return Geometry(path, vols, faces, tuple(bb), face_area, vol_size, face_vols)
 
 
 def make_box(lx, ly, lz) -> Geometry:
@@ -193,7 +213,14 @@ def generate_mesh(size: float, size_min: float | None = None,
     tets = remap[tets]
     face_tris = {f: remap[t] for f, t in face_tris.items()}
     _orient_face_tris(nodes, tets, face_tris)
-    return Mesh(nodes, tets, tet_vol, face_tris, vols, faces)
+    face_vols = {}
+    for f in faces:
+        try:
+            up, _ = gmsh.model.getAdjacencies(2, f)
+            face_vols[f] = [int(v) for v in up]
+        except Exception:
+            face_vols[f] = []
+    return Mesh(nodes, tets, tet_vol, face_tris, vols, faces, face_vols)
 
 
 def _orient_face_tris(nodes, tets, face_tris):
