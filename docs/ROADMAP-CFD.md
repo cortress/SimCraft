@@ -1,12 +1,15 @@
 # Roadmap: Strömungssimulation (Aero und Fluid)
 
-Stand: 2026-12-09 · Status: **Phase 0 abgeschlossen – GO für SU2** ([Bericht](cfd/PHASE0.md)) · Nächster Schritt: Phase 1
+Stand: 2026-12-09 · Status: **Phase 0–2 abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md)) · Nächster Schritt: Phase 3 (Vernetzung)
 
 | Phase | Status |
 |---|---|
 | 0 Machbarkeit | ✓ abgeschlossen 2026-12-09: SU2 8.6.0 OpenMP portabel, gmsh → .su2, Rohr / Zylinder / Kugel < 2 % |
-| 1 Datenmodell | offen – inkl. Volumenstrom-Regelung (SU2-Einlass kennt keinen Massenstrom, siehe Bericht) |
-| 2–10 | offen |
+| Rechenzeit | ✓ untersucht 2026-12-09 ([Bericht](cfd/PHASE1_2.md#1-rechenzeit-su2)) |
+| 1 Datenmodell | ✓ 2026-12-09: Studien AERO/FLUID, Fluid-Bibliothek, Strömungs-Randbedingungen, Einstellungen, Re/Ma, Volumenstrom-Regelung ([Bericht](cfd/PHASE1_2.md)) |
+| 2 Strömungsgebiet | ✓ 2026-12-09: Windkanal, Hohlraum mit automatischen Deckeln, Bauteil als Fluid, Vorschau ([Bericht](cfd/PHASE1_2.md)) |
+| 3 Vernetzung | **nächster Schritt** |
+| 4–10 | offen |
 
 ## Ziel
 

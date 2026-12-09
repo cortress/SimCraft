@@ -54,16 +54,16 @@ def solve(d, cfg, quiet=True):
 
 
 # ------------------------------------------------------------------ Fall 1: Rohr
-def rohr(h_mm=0.35, h_wall=None):
+def rohr(h_mm=0.35, h_wall=None, regel=1):
     """Laminare Rohrströmung (Hagen-Poiseuille), 3D, Tetraeder aus gmsh.
     D = 10 mm, L = 100 mm, Wasser, Re = 50. Ausgewertet im ausgebildeten Bereich x = 40 … 90 mm.
     h_mm: Elementgröße im Kern, h_wall: an der Rohrwand (Verfeinerung über 1,5 mm)."""
-    h_mm, h_wall = float(h_mm), float(h_wall or h_mm)
+    h_mm, h_wall, regel = float(h_mm), float(h_wall or h_mm), bool(int(regel))
     import gmsh
     D, L = 10.0, 100.0                      # mm
     rho, mu, Re = 1000.0, 1e-3, 50.0
     um = Re * mu / (rho * D * 1e-3)         # mittlere Geschwindigkeit [m/s]
-    d = case_dir(f"rohr_h{h_mm:g}_w{h_wall:g}")
+    d = case_dir(f"rohr_h{h_mm:g}_w{h_wall:g}" + ("_q" if regel else ""))
     print(f"\nRohrströmung Hagen-Poiseuille, Re = {Re:g}, h = {h_mm} mm, an der Wand {h_wall} mm")
 
     gmsh.initialize()
@@ -98,23 +98,26 @@ def rohr(h_mm=0.35, h_wall=None):
     gmsh.finalize()
     print(f"     Netz: {nn} Knoten")
 
-    mdot = rho * um * math.pi * (D / 2 * 1e-3) ** 2          # Soll-Massenstrom [kg/s]
+    q_soll = um * math.pi * (D / 2 * 1e-3) ** 2          # Soll-Volumenstrom [m³/s]
     cfg = su2.inc_base(rho=rho, mu=mu, vel=(um, 0, 0), iters=3000)
     cfg.update({
         # Bei Knotenwerten haften die Einlass-Randknoten an der Wand: eine Geschwindigkeitsvorgabe verliert dort
         # einen Ring der Breite ~h/2 (hier ~7 % Durchfluss). Ausgewertet wird daher gegen den gemessenen Durchfluss.
         "INC_INLET_TYPE": "VELOCITY_INLET",
         "MARKER_INLET": ("inlet", 0.0, um, 1.0, 0.0, 0.0),
-        "MARKER_ANALYZE": ("inlet", "outlet"),
-        "MARKER_ANALYZE_AVERAGE": "AREA",
-        "HISTORY_OUTPUT": ("ITER", "RMS_RES", "FLOW_COEFF"),
         "INC_OUTLET_TYPE": "PRESSURE_OUTLET",
         "MARKER_OUTLET": ("outlet", 0.0),
         "MARKER_HEATFLUX": ("wall", 0.0),
         "MARKER_PLOTTING": ("wall",),
         "MARKER_MONITORING": ("wall",),
     })
-    solve(d, cfg)
+    if regel:                                          # Volumenstrom-Regelung (Phase 1)
+        t0 = time.time()
+        res = su2.regulate_inflow(d, cfg, {"inlet": q_soll}, log=None)
+        q_in, v_in = res["inlet"]
+        print(f"     SU2 mit Volumenstrom-Regelung: {time.time() - t0:.1f} s, Einlass {v_in / um:.4f} × u_m")
+    else:
+        solve(d, cfg)
 
     r = su2.read_csv(os.path.join(d, "restart.csv"))
     x, y, z = r["x"], r["y"], r["z"]
@@ -143,8 +146,11 @@ def rohr(h_mm=0.35, h_wall=None):
 
     x1, x2 = 0.040, 0.090
     Q = 0.5 * (flow_rate(0.050) + flow_rate(0.080))
-    print(f"     Durchfluss: {100 * Q / (um * math.pi * R ** 2):.1f} % der Einlassvorgabe "
-          f"(Randknoten am Einlass haften)")
+    print(f"     Durchfluss im Rohr: {100 * Q / q_soll:.2f} % des Sollwerts")
+    if regel:
+        check("Volumenstrom im Rohr = Sollwert (Regelung) [m³/s]", Q, q_soll)
+        check("Druckverlust Δp zum Soll-Volumenstrom [Pa]", p_at(0.040) - p_at(0.090),
+              128 * mu * 0.050 * q_soll / (math.pi * (D * 1e-3) ** 4))
     dp = p_at(x1) - p_at(x2)
     dp_ref = 128 * mu * (x2 - x1) * Q / (math.pi * (D * 1e-3) ** 4)
     check("Druckverlust Δp [Pa] = 128 μ L Q / (π D⁴)", dp, dp_ref)

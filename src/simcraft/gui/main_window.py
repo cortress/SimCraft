@@ -27,6 +27,8 @@ from .. import geometry as geom
 from ..cad_import import open_cad, FILE_FILTER, ImportError_, find_solidcraft_cli
 from ..materials import LIBRARY, Material
 from ..model import Study, BC, BC_TYPES, FACE_TYPES, FORCE_DIR_MODES, STATIC, MODAL, THERMAL, STUDY_NAMES
+from ..model import AERO, FLUID, INLET_SPECS, FLOW_DIRS, GROUND_MODES, FLUID_DOMAINS, TURB_MODELS
+from ..fluids import FLUIDS, FLUID_LIB
 from .. import connectors as cn
 from ..solver import FEModel, solve, SolverError, Result
 from .. import elements as el
@@ -212,6 +214,7 @@ class MainWindow(QMainWindow):
         self.preview = None              # (points, {face: tris3})
         self.studies: list[Study] = [Study(STATIC, name="Statik 1")]
         self.results: dict[int, Result] = {}
+        self.domains: dict[int, tuple] = {}    # id(Studie) -> (FlowDomain, Vorschau, Signatur)
         self.cur = 0
         self.selection: set[int] = set()
         self.worker: Worker | None = None
@@ -421,7 +424,8 @@ class MainWindow(QMainWindow):
         bs = ribbon_button("Speichern", "save", "Projekt speichern – Strg+S")
         bs.clicked.connect(lambda: self.save_project())
         news = []
-        for k, txt, ic in ((STATIC, "Statik", "static"), (MODAL, "Modal", "modal"), (THERMAL, "Thermik", "thermal")):
+        for k, txt, ic in ((STATIC, "Statik", "static"), (MODAL, "Modal", "modal"), (THERMAL, "Thermik", "thermal"),
+                           (AERO, "Aero", "wind"), (FLUID, "Strömung", "flow")):
             b = ribbon_button(txt, ic, f"Neue Studie: {STUDY_NAMES[k]}")
             b.clicked.connect(lambda _=False, k=k: self.new_study(k))
             news.append(b)
@@ -431,9 +435,12 @@ class MainWindow(QMainWindow):
         self.btn_mesh.clicked.connect(lambda: self.run_mesh())
         self.btn_solve = ribbon_button("Rechnen", "play", "Studie rechnen – F5", primary=True)
         self.btn_solve.clicked.connect(lambda: self.run_solve())
+        self.btn_domain = ribbon_button("Gebiet", "domain", "Strömungsgebiet erzeugen und anzeigen "
+                                        "(Windkanal bzw. Innenraum)")
+        self.btn_domain.clicked.connect(lambda: self.build_domain())
         return self._ribbon_page(ribbon_group("Datei", self.btn_open, bp, bs), vsep(),
                                  ribbon_group("Neue Studie", *news, bd), vsep(),
-                                 ribbon_group("Berechnen", self.btn_mesh, self.btn_solve))
+                                 ribbon_group("Berechnen", self.btn_domain, self.btn_mesh, self.btn_solve))
 
     _BC_SHORT = {"fixed": ("Einspannung", "fixed"), "displacement": ("Lager", "displacement"),
                  "force": ("Kraft", "force"), "pressure": ("Druck", "pressure"),
@@ -441,7 +448,8 @@ class MainWindow(QMainWindow):
                  "temperature": ("Temperatur", "temperature"), "heat_flux": ("Wärmestrom", "heat_flux"),
                  "heat_power": ("Leistung", "heat_power"), "convection": ("Konvektion", "convection"),
                  "volume_heat": ("Wärmequelle", "volume_heat"), "bolt": ("Schraube", "bolt"),
-                 "weld": ("Schweißnaht", "weld")}
+                 "weld": ("Schweißnaht", "weld"), "inlet": ("Einlass", "inlet"), "outlet": ("Auslass", "outlet"),
+                 "slip_wall": ("Reibungsfrei", "slip"), "symmetry": ("Symmetrie", "symmetry")}
 
     def _rib_loads(self):
         self._bc_btns, self._bc_groups = {}, []
@@ -449,7 +457,8 @@ class MainWindow(QMainWindow):
         for title, kinds in (("Lagerung", ("fixed", "displacement")),
                              ("Lasten", ("force", "pressure", "gravity", "thermal_strain")),
                              ("Wärme", ("temperature", "heat_flux", "heat_power", "convection", "volume_heat")),
-                             ("Verbindungen", ("bolt", "weld"))):
+                             ("Verbindungen", ("bolt", "weld")),
+                             ("Strömung", ("inlet", "outlet", "slip_wall", "symmetry"))):
             btns = []
             for k in kinds:
                 txt, ic = self._BC_SHORT[k]
@@ -598,7 +607,7 @@ class MainWindow(QMainWindow):
         add.setIconSize(QSize(16, 16))
         add.setToolTip("Neue Studie")
         am = QMenu(add)
-        for k in (STATIC, MODAL, THERMAL):
+        for k in (STATIC, MODAL, THERMAL, AERO, FLUID):
             am.addAction(STUDY_NAMES[k], lambda k=k: self.new_study(k))
         add.clicked.connect(lambda: am.exec(add.mapToGlobal(add.rect().bottomLeft())))
         dele = button("", "trash", round_=True, tip="Studie löschen")
@@ -610,8 +619,10 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.lbl_study_kind)
         lay.addWidget(c)
 
+        lay.addWidget(self._build_flow_card())
+
         # --- Werkstoff
-        c, cl = card("Werkstoff")
+        self.card_mat, cl = card("Werkstoff")
         g = QFormLayout()
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(6)
@@ -657,7 +668,7 @@ class MainWindow(QMainWindow):
         self.lbl_print_hint = hint("3D-Druck-Richtwerte für 100 % Füllung, 0,2 mm Layer. Layerhaftung hängt stark "
                                    "von Düsentemperatur, Kühlung und Trocknung ab – eigene Zugproben sind genauer.")
         cl.addWidget(self.lbl_print_hint)
-        lay.addWidget(c)
+        lay.addWidget(self.card_mat)
 
         # --- Randbedingungen
         c, cl = card("Randbedingungen & Lasten")
@@ -1046,6 +1057,7 @@ class MainWindow(QMainWindow):
             self.geo, self.cad_path = geo, geo.path
             self.mesh = self.fe = None
             self.results.clear()
+            self.domains.clear()
             self.preview = (pts, ftris)
             if not keep_studies:
                 self.studies = [Study(STATIC, name="Statik 1")]
@@ -1163,13 +1175,13 @@ class MainWindow(QMainWindow):
     # ========================================================== Studien
     def new_study(self, kind):
         n = sum(1 for s in self.studies if s.kind == kind) + 1
-        short = {STATIC: "Statik", MODAL: "Modal", THERMAL: "Thermik"}[kind]
+        short = {STATIC: "Statik", MODAL: "Modal", THERMAL: "Thermik", AERO: "Aero", FLUID: "Strömung"}[kind]
         st = Study(kind, name=f"{short} {n}", cad_path=self.cad_path)
         base = self.study
         st.materials = dict(base.materials)
         st.default_material = base.default_material
         st.build_axis = base.build_axis
-        if kind != THERMAL:   # Lagerungen uebernehmen
+        if kind in (STATIC, MODAL):   # Lagerungen uebernehmen
             st.bcs = [replace(b) for b in base.bcs if b.kind in ("fixed", "displacement")]
         self.studies.append(st)
         self.cur = len(self.studies) - 1
@@ -1201,6 +1213,12 @@ class MainWindow(QMainWindow):
         st = self.study
         self.lbl_study_kind.setText(f"{STUDY_NAMES[st.kind]}")
         self.card_modal.setVisible(st.kind == MODAL)
+        self.card_flow.setVisible(st.is_flow)
+        self.card_mat.setVisible(not st.is_flow)
+        self.btn_domain.setVisible(st.is_flow)
+        self.btn_mesh.setVisible(not st.is_flow)
+        if st.is_flow:
+            self._fill_flow_card()
         self.sp_modes.setValue(st.n_modes)
         self.sp_shift.setValue(st.modal_shift_hz)
         # Koerper
@@ -1236,6 +1254,278 @@ class MainWindow(QMainWindow):
             self._show_assessment(None)
             if self.viewer.mode == "result":
                 self._show_geometry(reset_camera=False)
+
+    # ========================================================= Strömung
+    def _build_flow_card(self):
+        """Karte „Strömung“ (nur AERO/FLUID): Fluid, Anströmung/Windkanal bzw. Fluidraum, Turbulenz."""
+        self.card_flow, cl = card("Strömung")
+        f = QFormLayout()
+        f.setHorizontalSpacing(8)
+        f.setVerticalSpacing(6)
+        self.flow_form = f
+        self.cmb_fluid = QComboBox()
+        for fl in FLUIDS:
+            self.cmb_fluid.addItem(fl.name)
+        self.cmb_fluid.activated.connect(lambda i: self._on_flow("fluid", FLUID_LIB[self.cmb_fluid.itemText(i)]))
+        f.addRow(QLabel("Fluid"), self.cmb_fluid)
+        self.lbl_fluid = hint("")
+        f.addRow(self.lbl_fluid)
+
+        def cb(items, attr):
+            c = QComboBox()
+            for k, txt in items:
+                c.addItem(txt, k)
+            c.currentIndexChanged.connect(lambda _: self._on_flow(attr, c.currentData()))
+            return c
+
+        def sp(lo, hi, dec, suf, attr, step=1.0):
+            s = dspin(lo, hi, 0, dec, suf, step)
+            s.valueChanged.connect(lambda v: self._on_flow(attr, v))
+            return s
+        self.flow_w = {
+            "velocity": sp(0.0, 1000.0, 2, "m/s", "velocity"),
+            "direction": cb([(d, f"{d}  (Strömung nach {d})") for d in FLOW_DIRS], "direction"),
+            "ground": cb(list(GROUND_MODES.items()), "ground"),
+            "upstream": sp(0.5, 50, 1, "× L", "upstream", 0.5),
+            "downstream": sp(1, 100, 1, "× L", "downstream", 1),
+            "side": sp(0.5, 50, 1, "× L", "side", 0.5),
+            "domain": cb(list(FLUID_DOMAINS.items()), "domain"),
+            "turbulence": cb(list(TURB_MODELS.items()), "turbulence"),
+        }
+        labels = {"velocity": "Anströmung", "direction": "Richtung", "ground": "Boden", "upstream": "Vorlauf",
+                  "downstream": "Nachlauf", "side": "Seitlich/oben", "domain": "Fluidraum",
+                  "turbulence": "Strömungsart"}
+        self.flow_w["domain"].setToolTip(
+            "Hohlraum im Bauteil: Das Fluid fließt im Inneren (Rohr, Kanal). Für Einlass und Auslass die ebene "
+            "Stirnfläche um die Öffnung anklicken – SimCraft setzt die Deckel selbst.\n"
+            "Bauteil = Fluidkörper: Im CAD wurde der Innenraum selbst als Volumen modelliert.")
+        self.flow_w["turbulence"].setToolTip("Automatisch: laminar unter Re 1000 (Aero, Bauteillänge) bzw. 2300 "
+                                             "(Durchströmung, Einlass-Ø), sonst turbulent mit SST-Modell.")
+        for k, tip in (("upstream", "Abstand des Einlasses vor dem Bauteil in Bauteillängen L"),
+                       ("downstream", "Abstand des Auslasses hinter dem Bauteil in Bauteillängen L"),
+                       ("side", "Abstand der Kanalwände seitlich und oben in Bauteillängen L")):
+            self.flow_w[k].setToolTip(tip)
+        self._flow_aero_rows = ("velocity", "direction", "ground", "upstream", "downstream", "side")
+        for k, w in self.flow_w.items():
+            f.addRow(QLabel(labels[k]), w)
+        cl.addLayout(f)
+        self.lbl_flow_info = hint("")
+        cl.addWidget(self.lbl_flow_info)
+        self.chk_domain = QCheckBox("Strömungsgebiet anzeigen")
+        self.chk_domain.setChecked(True)
+        self.chk_domain.toggled.connect(lambda _: self._draw_overlays())
+        cl.addWidget(self.chk_domain)
+        self.lbl_domain = hint("Noch kein Gebiet – „Gebiet“ im Menüband erzeugt es.")
+        cl.addWidget(self.lbl_domain)
+        return self.card_flow
+
+    def _fill_flow_card(self):
+        st = self.study
+        fs = st.flow
+        self._updating = True
+        i = self.cmb_fluid.findText(fs.fluid.name)
+        if i < 0:
+            self.cmb_fluid.addItem(fs.fluid.name)
+            i = self.cmb_fluid.count() - 1
+        self.cmb_fluid.setCurrentIndex(i)
+        for k, w in self.flow_w.items():
+            v = getattr(fs, k)
+            if isinstance(w, QComboBox):
+                w.setCurrentIndex(max(0, w.findData(v)))
+            else:
+                w.setValue(v)
+        aero = st.kind == AERO
+        for k in self._flow_aero_rows:
+            self.flow_form.setRowVisible(self.flow_w[k], aero)
+        self.flow_form.setRowVisible(self.flow_w["domain"], not aero)
+        self._updating = False
+        self._update_flow_info()
+        self._update_domain_label()
+
+    def _on_flow(self, attr, value):
+        if self._updating:
+            return
+        setattr(self.study.flow, attr, value)
+        self._update_flow_info()
+        self._update_domain_label()
+        if attr == "velocity" and id(self.study) in self.domains:
+            self._draw_overlays()
+
+    def _flow_numbers(self):
+        """Kennzahlen der Strömung: (Re, Ma, Bezugslänge [m], Geschwindigkeit [m/s]) oder None."""
+        st, fs = self.study, self.study.flow
+        fl = fs.fluid
+        if st.kind == AERO:
+            if not self.geo:
+                return None
+            x0, y0, z0, x1, y1, z1 = self.geo.bbox
+            L = max(x1 - x0, y1 - y0, z1 - z0) / 1000
+            U = fs.velocity
+        else:
+            dom = self.domains.get(id(st), (None,))[0]
+            inl = [(i, b) for i, b in enumerate(st.bcs) if b.enabled and b.kind == "inlet"]
+            if dom is None or not inl:
+                return None
+            i, b = inl[0]
+            A = dom.areas.get(f"inlet_{i}", 0.0) * 1e-6
+            if A <= 0:
+                return None
+            U = {"velocity": b.value, "volume": b.value / 60000 / A, "mass": b.value / fl.rho / A}[b.flow_spec]
+            L = (4 * A / np.pi) ** 0.5                          # hydraulischer Durchmesser (Kreis)
+        Re = fl.rho * U * L / fl.mu
+        Ma = U / fl.c_sound if fl.c_sound else 0.0
+        return Re, Ma, L, U
+
+    def _update_flow_info(self):
+        st = self.study
+        if not st.is_flow:
+            return
+        fl = st.flow.fluid
+        self.lbl_fluid.setText(f"ρ = {fl.rho:.4g} kg/m³ · μ = {fl.mu:.4g} Pa·s · ν = {fl.nu * 1e6:.4g} mm²/s")
+        n = self._flow_numbers()
+        if n is None:
+            self.lbl_flow_info.setText("Reynoldszahl: nach „Gebiet“ (Einlassfläche nötig)." if st.kind == FLUID
+                                       else "")
+            return
+        Re, Ma, L, U = n
+        lam = Re < (1000 if st.kind == AERO else 2300)
+        mode = {"auto": "laminar" if lam else "turbulent (SST)", "laminar": "laminar",
+                "sst": "turbulent (SST)"}[st.flow.turbulence]
+        re_s = f"{Re:,.0f}".replace(",", ".")
+        txt = (f"Re = {re_s} (Bezug {'Bauteillänge' if st.kind == AERO else 'Einlass-Ø'} "
+               f"{L * 1000:.4g} mm, {U:.4g} m/s) → {mode}")
+        if fl.gas:
+            txt += f" · Ma = {Ma:.3f}"
+            if Ma > 0.3:
+                txt += " ⚠ über 0,3: Luft verhält sich kompressibel, die Rechnung (inkompressibel) wird ungenau."
+        if st.flow.turbulence == "laminar" and not lam:
+            txt += " ⚠ Bei dieser Reynoldszahl ist die Strömung praktisch turbulent."
+        self.lbl_flow_info.setText(txt)
+
+    def _domain_signature(self, st) -> str:
+        d = json.loads(st.to_json())
+        d.pop("name", None)
+        for b in d.get("bcs", []):
+            b.pop("name", None)
+            if b.get("kind") in ("inlet", "outlet"):
+                b.pop("value", None)
+                b.pop("flow_spec", None)
+        if d.get("flow"):
+            for k in ("velocity", "turbulence", "iterations"):
+                d["flow"].pop(k, None)
+            d["flow"]["fluid"] = None
+        return json.dumps(d, sort_keys=True)
+
+    def _update_domain_label(self):
+        st = self.study
+        if not st.is_flow:
+            return
+        ent = self.domains.get(id(st))
+        if ent is None:
+            self.lbl_domain.setText("Noch kein Gebiet – „Gebiet“ im Menüband erzeugt es.")
+        elif ent[2] != self._domain_signature(st):
+            self.lbl_domain.setText("⚠ Einstellungen geändert – „Gebiet“ neu erzeugen.\n" + ent[0].summary())
+        else:
+            self.lbl_domain.setText(ent[0].summary() + ("\n⚠ " + "\n⚠ ".join(ent[0].warnings)
+                                                         if ent[0].warnings else ""))
+
+    def build_domain(self, then=None):
+        """Phase 2: Strömungsgebiet aus dem CAD erzeugen (Hintergrund) und anzeigen."""
+        if self._busy():
+            return
+        if not self.geo:
+            self._error("Kein Modell", "Bitte zuerst eine CAD-Datei öffnen.")
+            return
+        st = self.study
+        if not st.is_flow:
+            return
+        msg = self._check_study()
+        if msg:
+            QMessageBox.warning(self, "Studie unvollständig", msg)
+            return
+        from ..cfd import domain as cfd_domain
+        import tempfile
+        base = os.environ.get("LOCALAPPDATA", tempfile.gettempdir())
+        out = os.path.join(base, "SimCraft", "cfd", f"{os.getpid()}_{id(st)}")
+        sig = self._domain_signature(st)
+        cad = self.cad_path
+
+        def job(log):
+            t = time.perf_counter()
+            log(f"Strömungsgebiet ({STUDY_NAMES[st.kind]}) …")
+            dom = cfd_domain.build(cad, st, out)
+            prev = cfd_domain.preview(dom)
+            log(dom.summary() + f" ({time.perf_counter() - t:.1f} s)")
+            for w in dom.warnings:
+                log("WARNUNG: " + w)
+            return dom, prev
+
+        def done(r):
+            dom, prev = r
+            self.domains[id(st)] = (dom, prev, sig)
+            self._set_status(f"Strömungsgebiet fertig ({time.perf_counter() - self._t0:.1f} s)")
+            self._update_flow_info()
+            self._update_domain_label()
+            self.chk_domain.setChecked(True)
+            self._draw_overlays()
+            if callable(then):
+                then()
+        self._start(job, (), done, "Erzeuge Strömungsgebiet …")
+
+    def _draw_domain(self) -> list:
+        """Zeichnet das Strömungsgebiet der aktuellen Studie (falls vorhanden). Rückgabe: Legendeneinträge."""
+        pl = self.viewer.plotter
+        for name in list(pl.actors):
+            if name.startswith("dom_"):
+                pl.remove_actor(name, render=False)
+        actor = getattr(self.viewer, "_face_actor", None)
+        st = self.study
+        ent = self.domains.get(id(st)) if st.is_flow else None
+        show = ent is not None and self.chk_domain.isChecked() and self.viewer.mode == "geometry"
+        if actor is not None:
+            actor.GetProperty().SetOpacity(0.35 if show and st.kind == FLUID else 1.0)
+        if not show:
+            return []
+        import pyvista as pv
+        dom, (pts, groups), _ = ent
+        names = {"inlet": "Einlass", "outlet": "Auslass", "far": "Kanalwände (reibungsfrei)", "ground": "Boden",
+                 "wall": "Fluidraum" if st.kind == FLUID else None, "slip_wall": "Reibungsfreie Wand",
+                 "symmetry": "Symmetrie"}
+        legend, seen = [], set()
+        for g, tri in groups.items():
+            base = g.rsplit("_", 1)[0] if g[-1].isdigit() else g
+            if st.kind == AERO and base == "wall":
+                continue                                        # Bauteil ist schon zu sehen
+            col = style.DOMAIN_COLORS.get(base) or style.BC_COLORS.get(base) or (200, 200, 200)
+            if st.kind == FLUID and base == "wall":
+                col, op = style.DOMAIN_COLORS["fluid"], 0.45
+            else:
+                op = 0.10 if base in ("far", "ground") else 0.45
+            poly = pv.PolyData(pts, np.hstack([np.full((len(tri), 1), 3), tri]).ravel())
+            pl.add_mesh(poly, color=[c / 255 for c in col], opacity=op, lighting=base != "far",
+                        pickable=False, name=f"dom_{g}", show_edges=False)
+            if base in ("far", "ground", "inlet", "outlet") and st.kind == AERO:
+                pl.add_mesh(poly.extract_feature_edges(30), color="#9aa3ad", opacity=0.6, line_width=1,
+                            pickable=False, name=f"dom_{g}_edges")
+            lab = names.get(base)
+            if lab and lab not in seen:
+                seen.add(lab)
+                legend.append((lab, col))
+        if st.kind == AERO:                                     # Strömungsrichtung
+            x0, y0, z0, x1, y1, z1 = dom.body_bbox
+            d = np.zeros(3)
+            d[dom.flow_axis] = dom.flow_sign
+            c = np.array([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
+            Lr = dom.ref_length
+            start = c - d * (0.5 * Lr + 1.2 * Lr)
+            pl.add_mesh(pv.Arrow(start=start, direction=d, scale=Lr, tip_length=0.25, shaft_radius=0.03,
+                                 tip_radius=0.08), color=[c / 255 for c in style.DOMAIN_COLORS["inlet"]],
+                        name="dom_arrow", pickable=False)
+            pl.add_point_labels([start + d * Lr * 0.5], [f"{st.flow.velocity:g} m/s"], font_size=12,
+                                text_color="white", shape_color=style.LEGEND_BG, shape_opacity=0.85,
+                                show_points=False, always_visible=True, name="dom_arrow_label",
+                                shape="rounded_rect")
+        return legend
 
     # ========================================================= Werkstoff
     def _body_material(self) -> Material:
@@ -1390,6 +1680,10 @@ class MainWindow(QMainWindow):
             b.fz, b.magnitude = -100.0, 100.0
         if kind == "bolt":
             self._bolt_side = 0
+        if kind == "inlet":
+            b.value, b.flow_spec = 1.0, "velocity"
+        if kind == "outlet":
+            b.value = 0.0
         if kind == "weld":
             pairs = self.geo.touching_pairs() if self.geo else []
             b.volumes = list(pairs[0]) if pairs else (self.geo.volumes[:2] if self.geo else [])
@@ -1656,6 +1950,29 @@ class MainWindow(QMainWindow):
         elif k == "volume_heat":
             num("Leistung", "value", -1e9, 1e9, 3, "W")
             self.bc_form.addRow(hint("Gleichmäßig im gesamten Volumen erzeugte Wärme."))
+        elif k == "inlet":
+            units = {"velocity": "m/s", "volume": "l/min", "mass": "kg/s"}
+            sp = num("Wert", "value", 0, 1e9, 4, units[b.flow_spec], 0.1)
+
+            def set_spec(v):
+                b.flow_spec = v
+                sp.setSuffix(" " + units[v])
+                self._update_flow_info()
+            combo("Vorgabe", list(INLET_SPECS.items()), b.flow_spec, set_spec)
+            sp.valueChanged.connect(lambda _: self._update_flow_info())
+            self.bc_form.addRow(hint("Volumen- und Massenstrom werden beim Rechnen eingeregelt (SU2 kennt nur "
+                                     "Geschwindigkeiten am Einlass). Im Hohlraum-Modus die ebene Stirnfläche um "
+                                     "die Öffnung anklicken (z. B. Ringfläche am Rohrende) – SimCraft setzt den "
+                                     "Deckel selbst."))
+        elif k == "outlet":
+            num("Statischer Druck", "value", -1e9, 1e9, 1, "Pa", 100)
+            self.bc_form.addRow(hint("Überdruck gegenüber Umgebung, meist 0 Pa. Fläche wie beim Einlass wählen."))
+        elif k == "slip_wall":
+            self.bc_form.addRow(hint("Wand ohne Reibung: Fluid gleitet entlang (z. B. Kanalwand, deren Grenzschicht "
+                                     "nicht interessiert). Alle übrigen Bauteilflächen sind haftende Wände."))
+        elif k == "symmetry":
+            self.bc_form.addRow(hint("Ebene Bauteilfläche, die auf einer Symmetrieebene liegt (Halbmodell). "
+                                     "Kräfte und Durchfluss gelten dann für die Hälfte."))
 
     # ============================================================ Auswahl
     def _refresh_bolt_buttons(self, b: BC):
@@ -1859,7 +2176,7 @@ class MainWindow(QMainWindow):
         """Kraftpfeile, Schrauben, Schweissnaehte und Farblegende im Geometrie-Modus."""
         pl = self.viewer.plotter
         for name in list(pl.actors):
-            if name.startswith("ov_"):
+            if name.startswith(("ov_", "dom_")):
                 pl.remove_actor(name, render=False)
         if self.viewer.mode != "geometry" or not self.geo:
             return
@@ -1870,6 +2187,9 @@ class MainWindow(QMainWindow):
             pl.add_point_labels(p, t, font_size=11, text_color="white", shape_color=style.LEGEND_BG,
                                 shape_opacity=0.85, show_points=False, always_visible=True, name=name,
                                 shape="rounded_rect", margin=4)
+        have = {n for n, _ in legend}
+        legend += [e for e in self._draw_domain() if e[0] not in have and
+                   not (e[0] in ("Einlass", "Auslass") and {"Einlass", "Auslass (Druck)"} & have)]
         if self.selection:
             legend.append(("Auswahl", style.FACE_SELECTED))
         self.viewer.set_legend(legend)
@@ -1989,6 +2309,13 @@ class MainWindow(QMainWindow):
                 return "Keine Last definiert."
         if st.kind == THERMAL and not any(b.kind in ("temperature", "convection") for b in act):
             return "Thermik braucht mindestens eine Temperatur- oder Konvektions-Randbedingung."
+        if st.kind == FLUID:
+            if not any(b.kind == "inlet" for b in act):
+                return "Kein Einlass festgelegt. Unter „Lasten & Lager › Strömung“ einen Einlass hinzufügen."
+            if not any(b.kind == "outlet" for b in act):
+                return "Kein Auslass festgelegt. Unter „Lasten & Lager › Strömung“ einen Auslass hinzufügen."
+        if st.kind == AERO and st.flow.velocity <= 0:
+            return "Die Anströmgeschwindigkeit muss größer als 0 sein."
         return None
 
     def run_solve(self):
@@ -2000,6 +2327,12 @@ class MainWindow(QMainWindow):
         msg = self._check_study()
         if msg:
             QMessageBox.warning(self, "Studie unvollständig", msg)
+            return
+        if self.study.is_flow:
+            self.build_domain(then=lambda: QMessageBox.information(
+                self, "Strömung", "Das Strömungsgebiet ist erzeugt (siehe 3D-Fenster und Protokoll).\n\n"
+                "Vernetzen und Rechnen der Strömung folgen in den nächsten Ausbaustufen (Phase 3 und 4, "
+                "siehe docs/ROADMAP-CFD.md)."))
             return
         if self.fe is None:
             self.run_mesh(then=self.run_solve)

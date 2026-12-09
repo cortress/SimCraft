@@ -6,9 +6,13 @@ import json
 from dataclasses import dataclass, field, asdict
 
 from .materials import Material, LIBRARY, DEFAULT
+from .fluids import Fluid, FLUID_LIB, DEFAULT_AIR, DEFAULT_LIQUID
 
 STATIC, MODAL, THERMAL = "static", "modal", "thermal"
-STUDY_NAMES = {STATIC: "Linear-statisch", MODAL: "Modalanalyse", THERMAL: "Thermisch (stationär)"}
+AERO, FLUID = "aero", "fluid"            # Strömung (SU2), siehe docs/ROADMAP-CFD.md
+FLOW_KINDS = (AERO, FLUID)
+STUDY_NAMES = {STATIC: "Linear-statisch", MODAL: "Modalanalyse", THERMAL: "Thermisch (stationär)",
+               AERO: "Aerodynamik (Umströmung)", FLUID: "Strömung (Durchströmung)"}
 
 # Randbedingungstypen: (Anzeigename, erlaubte Studien, Felder)
 BC_TYPES = {
@@ -25,11 +29,22 @@ BC_TYPES = {
     "volume_heat": ("Wärmequelle (Volumen)", (THERMAL,)),
     "bolt":        ("Schraube", (STATIC, MODAL)),
     "weld":        ("Schweißnaht", (STATIC,)),
+    # Strömung: nicht belegte Bauteilflächen sind haftende Wände
+    "inlet":       ("Einlass", (FLUID,)),
+    "outlet":      ("Auslass (Druck)", (FLUID,)),
+    "slip_wall":   ("Wand reibungsfrei", (AERO, FLUID)),
+    "symmetry":    ("Symmetrieebene", (AERO, FLUID)),
 }
 
 # Flaechenbezogene Typen (brauchen eine Flaechenauswahl)
 FACE_TYPES = {"fixed", "displacement", "force", "pressure", "temperature",
-              "heat_flux", "heat_power", "convection", "bolt"}
+              "heat_flux", "heat_power", "convection", "bolt", "inlet", "outlet", "slip_wall", "symmetry"}
+
+INLET_SPECS = {"velocity": "Geschwindigkeit [m/s]", "volume": "Volumenstrom [l/min]", "mass": "Massenstrom [kg/s]"}
+FLOW_DIRS = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+GROUND_MODES = {"none": "kein Boden (frei)", "fixed": "fester Boden", "moving": "mitlaufender Boden (Fahrzeug)"}
+FLUID_DOMAINS = {"cavity": "Hohlraum im Bauteil", "solid": "Bauteil = Fluidkörper"}
+TURB_MODELS = {"auto": "automatisch (Re)", "laminar": "laminar", "sst": "turbulent (SST)"}
 
 FORCE_DIR_MODES = {"components": "Komponenten X/Y/Z", "vector": "Betrag + Richtungsvektor",
                    "normal": "Betrag, senkrecht zur Fläche"}
@@ -71,6 +86,8 @@ class BC:
     weld_a: float = 4.0                  # a-Mass bzw. Blechdicke [mm]
     weld_len: float = 0.0                # Nahtlaenge [mm], 0 = Umfang der Kontaktflaeche
     weld_metal: str = "S235"
+    # Strömung: Einlass value = Wert in der Einheit von flow_spec, Auslass value = statischer Überdruck [Pa]
+    flow_spec: str = "velocity"          # siehe INLET_SPECS
 
     def label(self) -> str:
         base = BC_TYPES.get(self.kind, (self.kind,))[0]
@@ -85,6 +102,35 @@ class MeshSettings:
 
 
 @dataclass
+class FlowSettings:
+    """Einstellungen einer Strömungsstudie (AERO/FLUID). Windkanal-Abstände in Bauteillängen L
+    (größte Ausdehnung des Bauteils)."""
+    fluid: Fluid = field(default_factory=lambda: FLUID_LIB[DEFAULT_AIR])
+    velocity: float = 10.0               # Anströmgeschwindigkeit [m/s] (AERO)
+    direction: str = "+X"                # Strömungsrichtung (AERO), siehe FLOW_DIRS
+    ground: str = "none"                 # siehe GROUND_MODES; Boden an der Unterseite (−Z) des Bauteils
+    upstream: float = 3.0                # Abstand Einlass vor dem Bauteil [L]
+    downstream: float = 8.0              # Abstand Auslass hinter dem Bauteil [L]
+    side: float = 3.0                    # seitlicher/oberer Abstand [L]
+    domain: str = "cavity"               # FLUID: siehe FLUID_DOMAINS
+    turbulence: str = "auto"             # siehe TURB_MODELS
+    iterations: int = 2000
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["fluid"] = self.fluid.to_dict()
+        return d
+
+    @staticmethod
+    def from_dict(d: dict) -> "FlowSettings":
+        known = set(FlowSettings.__dataclass_fields__)
+        f = FlowSettings(**{k: v for k, v in d.items() if k in known and k != "fluid"})
+        if "fluid" in d:
+            f.fluid = Fluid.from_dict(d["fluid"])
+        return f
+
+
+@dataclass
 class Study:
     kind: str = STATIC
     name: str = "Studie 1"
@@ -96,6 +142,15 @@ class Study:
     n_modes: int = 6
     modal_shift_hz: float = 0.0
     build_axis: int = 2        # Druckrichtung bei 3D-gedruckten Werkstoffen: 0=X, 1=Y, 2=Z
+    flow: FlowSettings = field(default_factory=FlowSettings)   # nur AERO/FLUID
+
+    def __post_init__(self):
+        if self.kind == FLUID and self.flow.fluid.name == DEFAULT_AIR:
+            self.flow.fluid = FLUID_LIB[DEFAULT_LIQUID]
+
+    @property
+    def is_flow(self) -> bool:
+        return self.kind in FLOW_KINDS
 
     def material_for(self, vol: int) -> Material:
         return self.materials.get(vol, self.default_material)
@@ -111,6 +166,8 @@ class Study:
             "n_modes": self.n_modes, "modal_shift_hz": self.modal_shift_hz,
             "build_axis": self.build_axis,
         }
+        if self.is_flow:
+            d["flow"] = self.flow.to_dict()
         return json.dumps(d, indent=2, ensure_ascii=False)
 
     @staticmethod
@@ -125,4 +182,6 @@ class Study:
         st.n_modes = d.get("n_modes", 6)
         st.modal_shift_hz = d.get("modal_shift_hz", 0.0)
         st.build_axis = d.get("build_axis", 2)
+        if "flow" in d:
+            st.flow = FlowSettings.from_dict(d["flow"])
         return st

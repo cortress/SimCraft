@@ -46,6 +46,18 @@ def write_cfg(path: str, opts: dict):
             f.write(f"{k}= {_fmt(v)}\n")
 
 
+def read_cfg(path: str) -> dict:
+    """Liest eine SU2-Konfiguration als Rohtext-Werte (Klammerlisten bleiben Text)."""
+    out = {}
+    with open(path, encoding="ascii", errors="replace") as f:
+        for ln in f:
+            ln = ln.split("%", 1)[0].strip()
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                out[k.strip()] = v.strip()
+    return out
+
+
 def run(case_dir: str, cfg: str = "case.cfg", threads: int | None = None, log=print, stop=None) -> int:
     """Startet SU2_CFD im Fallordner, gibt die Ausgabe zeilenweise an `log`. `stop()` -> True bricht ab."""
     threads = threads or os.cpu_count() or 1
@@ -72,6 +84,93 @@ def read_csv(path: str) -> dict[str, np.ndarray]:
     head = [h.strip().strip('"').strip() for h in rows[0]]
     data = np.array([[float(x) for x in r] for r in rows[1:] if r], dtype=float)
     return {h: data[:, i] for i, h in enumerate(head)}
+
+
+def read_markers(mesh_path: str) -> dict[str, np.ndarray]:
+    """Randelemente je Marker aus einer .su2-Datei: (n, 3) Dreiecke in 3D bzw. (n, 2) Linien in 2D,
+    0-basierte Punktnummern (= PointID der Restart-Datei). Vierecke werden in zwei Dreiecke geteilt."""
+    out: dict[str, list] = {}
+    with open(mesh_path) as f:
+        name, left = None, 0
+        for ln in f:
+            if left:
+                v = ln.split()
+                typ = int(v[0])
+                if typ == 5:                      # Dreieck
+                    out[name].append([int(v[1]), int(v[2]), int(v[3])])
+                elif typ == 9:                    # Viereck
+                    a, b, c, d = map(int, v[1:5])
+                    out[name] += [[a, b, c], [a, c, d]]
+                elif typ == 3:                    # Linie (2D)
+                    out[name].append([int(v[1]), int(v[2])])
+                left -= 1
+            elif ln.startswith("MARKER_TAG="):
+                name = ln.split("=", 1)[1].strip()
+                out[name] = []
+            elif ln.startswith("MARKER_ELEMS="):
+                left = int(ln.split("=", 1)[1])
+    return {k: np.array(v, dtype=np.int64) for k, v in out.items()}
+
+
+def flow_rate(restart: dict, elems: np.ndarray) -> float:
+    """Volumenstrom [m³/s] (2D: je m Tiefe) durch einen Rand, lineare Interpolation der Knotenwerte.
+    Normalen werden auf die mittlere Randnormale ausgerichtet; Ergebnis als Betrag."""
+    order = np.argsort(restart["PointID"].astype(np.int64))
+    P = np.c_[restart["x"], restart["y"], restart.get("z", np.zeros_like(restart["x"]))][order]
+    U = np.c_[restart["Velocity_x"], restart["Velocity_y"],
+              restart.get("Velocity_z", np.zeros_like(restart["x"]))][order]
+    if elems.shape[1] == 3:
+        a, b, c = P[elems[:, 0]], P[elems[:, 1]], P[elems[:, 2]]
+        n = 0.5 * np.cross(b - a, c - a)                       # Flächennormale × Fläche
+        um = (U[elems[:, 0]] + U[elems[:, 1]] + U[elems[:, 2]]) / 3
+    else:
+        a, b = P[elems[:, 0]], P[elems[:, 1]]
+        t = b - a
+        n = np.c_[t[:, 1], -t[:, 0], np.zeros(len(t))]          # Länge × Normale (2D)
+        um = (U[elems[:, 0]] + U[elems[:, 1]]) / 2
+    ref = n.sum(axis=0)
+    if np.linalg.norm(ref) > 0:
+        n = np.where((n @ ref)[:, None] < 0, -n, n)
+    return float(abs(np.einsum("ij,ij->", n, um)))
+
+
+def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads=None, log=print,
+                    tol=0.005, rounds=5, stop=None) -> dict[str, tuple[float, float]]:
+    """Rechnet so lange mit Restart weiter, bis jeder Einlass seinen Soll-Volumenstrom [m³/s] auf `tol` trifft.
+
+    Grund (Phase 0): SU2 speichert Werte an Knoten; die Knoten am Rand Einlass/Wand haften, eine reine
+    Geschwindigkeitsvorgabe verliert daher einen Randring (Rohr: 5–8 % des Durchflusses). Der inkompressible
+    Löser kennt keinen Massenstrom-Einlass. Lösung: Geschwindigkeit je Einlass mit Q_soll/Q_ist skalieren.
+    cfg["MARKER_INLET"] = (name, T, |v|, nx, ny, nz, name2, ...). Rückgabe: Einlass -> (Q_ist, |v|).
+    """
+    mk = read_markers(os.path.join(case_dir, cfg.get("MESH_FILENAME", "mesh.su2")))
+    inl = list(cfg["MARKER_INLET"])
+    res = {}
+    for r in range(rounds):
+        write_cfg(os.path.join(case_dir, "case.cfg"), cfg)
+        rc = run(case_dir, threads=threads, log=log, stop=stop)
+        if rc != 0:
+            raise RuntimeError(f"SU2 Fehlercode {rc} (siehe su2.log)")
+        if stop and stop():
+            break
+        rs = read_csv(os.path.join(case_dir, cfg.get("RESTART_FILENAME", "restart.csv")))
+        worst = 0.0
+        for i in range(0, len(inl), 6):
+            name = inl[i]
+            if name not in targets:
+                continue
+            q = flow_rate(rs, mk[name])
+            res[name] = (q, float(inl[i + 2]))
+            ratio = targets[name] / q if q > 0 else 1.0
+            worst = max(worst, abs(ratio - 1))
+            inl[i + 2] = float(inl[i + 2]) * ratio
+        if log:
+            log(f"Volumenstrom-Regelung Runde {r + 1}: größte Abweichung {100 * worst:.2f} %")
+        if worst <= tol:
+            break
+        cfg = dict(cfg, MARKER_INLET=tuple(inl), RESTART_SOL=True, READ_BINARY_RESTART=False,
+                   SOLUTION_FILENAME=cfg.get("RESTART_FILENAME", "restart.csv"))
+    return res
 
 
 def last_history(case_dir: str) -> dict[str, float]:

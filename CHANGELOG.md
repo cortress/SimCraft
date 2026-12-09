@@ -12,6 +12,19 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - `src/tests/cfd_validate.py`: Rohrströmung Hagen-Poiseuille (3D), Zylinder Schäfer/Turek 2D-1, Kugel Re 100 (3D) –
   alle < 2 %. Noch nicht in der Oberfläche.
 
+**Strömung: Rechenzeit, Phase 1 (Datenmodell) und Phase 2 (Strömungsgebiet)** ([Bericht](docs/cfd/PHASE1_2.md))
+- Rechenzeit gemessen (`src/tests/cfd_bench.py`); schnellste genaue Einstellungen als Vorgabe in `su2.inc_base`.
+- Neue Studien **Aero (Umströmung)** und **Strömung (Durchströmung)** im Menüband und im „+“-Menü.
+- Fluid-Bibliothek `simcraft/fluids.py` (Luft 20/40 °C, Wasser 20/60 °C, Wasser-Glykol, HLP 46).
+- Randbedingungen Einlass (Geschwindigkeit, Volumenstrom l/min, Massenstrom kg/s), Auslass (Druck),
+  reibungsfreie Wand, Symmetrieebene – Menüband *Lasten & Lager › Strömung*.
+- Karte *Strömung*: Fluid, Anströmung, Richtung, Boden, Kanalabstände, Fluidraum, Strömungsart, Reynolds-/Machzahl.
+- Volumenstrom-Regelung (`su2.regulate_inflow`): Einlassgeschwindigkeit wird bis ±0,5 % auf den Sollwert geregelt.
+- `simcraft/cfd/domain.py`: virtueller Windkanal, Hohlraum mit automatisch gesetzten Deckeln, Bauteil als Fluid;
+  Menüband *Gebiet* erzeugt und zeigt es im 3D-Fenster. Speichern in `.simcraft`.
+- Beispielteile `samples/rohrbogen.step`, `samples/koerper.step`; Tests `cfd_domain_test.py`, `gui_flow_smoke.py`.
+- Vernetzen und Rechnen der Strömung in der Oberfläche folgen (Phase 3/4).
+
 ## 0.3.0 – 2026-12-09 · „SimCraft“
 
 **Umbenennung FEMSim → SimCraft**

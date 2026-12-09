@@ -1,0 +1,139 @@
+"""Oberflächentest Strömung (Phase 1/2): Studien Aero/Fluid anlegen, Randbedingungen setzen, Gebiet erzeugen,
+Projekt speichern/laden. Optional Bildschirmfotos.
+Aufruf:  ..\\_tools\\python\\python.exe tests\\gui_flow_smoke.py [Bildordner]"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+
+app = QApplication(sys.argv)
+from simcraft.gui import style  # noqa: E402
+app.setStyle("Fusion")
+app.setPalette(style.palette())
+app.setStyleSheet(style.stylesheet())
+from simcraft.gui.main_window import MainWindow  # noqa: E402
+from simcraft.model import AERO, FLUID  # noqa: E402
+import gmsh  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = sys.argv[1] if len(sys.argv) > 1 else None
+errors = []
+QMessageBox.warning = lambda *a, **k: errors.append(a[2] if len(a) > 2 else a)
+QMessageBox.critical = lambda *a, **k: errors.append(a[2] if len(a) > 2 else a)
+QMessageBox.information = lambda *a, **k: None
+
+w = MainWindow()
+w.resize(1500, 920)
+w.show()
+
+
+def pump(n=20):
+    for _ in range(n):
+        app.processEvents()
+
+
+def wait():
+    loop = QEventLoop()
+    t = QTimer()
+    t.timeout.connect(lambda: (not (w.worker and w.worker.isRunning())) and loop.quit())
+    t.start(100)
+    loop.exec()
+    pump()
+
+
+def shot(name):
+    if OUT:
+        os.makedirs(OUT, exist_ok=True)
+        pump()
+        w.viewer.plotter.render()
+        pump(5)
+        w.grab().save(os.path.join(OUT, name))
+
+
+w._warm.wait()
+
+# ---------------------------------------------------------------- Durchströmung Rohrbogen
+w.load_cad(os.path.join(ROOT, "samples", "rohrbogen.step"))
+wait()
+w.new_study(FLUID)
+assert w.study.kind == FLUID and w.card_flow.isVisibleTo(w) and not w.card_mat.isVisibleTo(w)
+assert not w._bc_btns["inlet"].isHidden() and w._bc_btns["force"].isHidden()
+ends = [f for f in w.geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0]) < 1e-6 or
+        abs(gmsh.model.occ.getCenterOfMass(2, f)[1] - 100) < 1e-6]
+fin = min(ends, key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
+fout = [f for f in ends if f != fin][0]
+w.run_solve()                                     # ohne Einlass -> Hinweis
+assert errors and "Einlass" in str(errors[-1]), errors
+errors.clear()
+w.selection = {fin}
+w.add_bc("inlet")
+b = w.study.bcs[-1]
+b.flow_spec, b.value = "volume", 10.0             # 10 l/min
+w.selection = {fout}
+w.add_bc("outlet")
+w.build_domain()
+wait()
+assert not errors, errors
+dom = w.domains[id(w.study)][0]
+assert {"inlet_0", "outlet_1", "wall"} <= set(dom.groups), dom.groups
+re_txt = w.lbl_flow_info.text()
+print("Fluid:", w.lbl_fluid.text())
+print("Info:", re_txt)
+assert "Re =" in re_txt, re_txt
+import math  # noqa: E402
+u = 10 / 60000 / (math.pi * 0.01 ** 2)
+re_ref = 998.2 * u * 0.02 / 1.002e-3
+re_val = float(re_txt.split("Re = ")[1].split(" ")[0].replace(".", ""))
+assert abs(re_val - re_ref) / re_ref < 0.01, (re_val, re_ref)
+assert any(n.startswith("dom_") for n in w.viewer.plotter.actors)
+w.viewer.view("iso")
+shot("fluid_rohrbogen.png")
+
+# Änderung -> Gebiet als veraltet markiert
+w.flow_w["domain"].setCurrentIndex(1)
+assert "neu erzeugen" in w.lbl_domain.text()
+w.flow_w["domain"].setCurrentIndex(0)
+assert "neu erzeugen" not in w.lbl_domain.text()
+
+# ---------------------------------------------------------------- Projekt speichern / laden
+p = os.path.join(tempfile.gettempdir(), "simcraft_flow_test.simcraft")
+w.project_path = p
+w.save_project()
+n_st = len(w.studies)
+w.open_project(p)
+wait()
+st = [s for s in w.studies if s.kind == FLUID][0]
+assert len(w.studies) == n_st and st.flow.fluid.name.startswith("Wasser") and st.bcs[0].flow_spec == "volume"
+print("Projekt mit Strömungsstudie gespeichert und geladen")
+
+# ---------------------------------------------------------------- Umströmung Körper
+w.load_cad(os.path.join(ROOT, "samples", "koerper.step"))
+wait()
+w.new_study(AERO)
+assert w.flow_w["velocity"].isVisibleTo(w) and not w.flow_w["domain"].isVisibleTo(w)
+w.flow_w["velocity"].setValue(30.0)
+w.flow_w["ground"].setCurrentIndex(1)
+w.run_solve()                                    # erzeugt das Gebiet
+wait()
+assert not errors, errors
+dom = w.domains[id(w.study)][0]
+assert {"inlet", "outlet", "far", "ground", "wall"} <= set(dom.groups), dom.groups
+print("Aero:", w.lbl_flow_info.text())
+assert "Ma = 0.087" in w.lbl_flow_info.text() or "Ma = 0,087" in w.lbl_flow_info.text(), w.lbl_flow_info.text()
+w.viewer.view("iso")
+w.viewer.plotter.reset_camera()
+shot("aero_koerper.png")
+w._set_ribbon(1)
+shot("aero_ribbon_lasten.png")
+w.new_study(1 and "static")
+assert not w.card_flow.isVisibleTo(w) and w.card_mat.isVisibleTo(w)
+assert not any(n.startswith("dom_") for n in w.viewer.plotter.actors)
+print("Fehlerdialoge:", errors or "keine")
+print("STRÖMUNGS-GUI-TEST BESTANDEN" if not errors else "FEHLER")
+w.close()
+sys.exit(1 if errors else 0)

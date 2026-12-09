@@ -123,4 +123,5 @@ _tools\python\     portables Python mit allen Paketen (nicht im Git)
 ```
 
 Einrichtung, Aufbau, Konventionen und Entscheidungen: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) ·
-Änderungen: [CHANGELOG.md](CHANGELOG.md) · geplante Strömungssimulation: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md)
+Änderungen: [CHANGELOG.md](CHANGELOG.md) · Strömungssimulation (in Arbeit, Studien Aero/Strömung mit Gebietsvorschau schon in der Oberfläche):
+[docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md)

@@ -55,6 +55,13 @@ _P = {
     "result": '<rect x="4" y="4" width="5" height="16" rx="1.5"/><path d="M13 7h7M13 12h7M13 17h7"/>',
     "persp": '<path d="M3 5l7 3v8l-7 3z"/><path d="M10 8l11-3v14l-11-3"/><path d="M3 5l18 0M3 19h18" stroke-dasharray="2 2.5"/>',
     "ortho": '<rect x="3" y="7" width="10" height="10" rx="1"/><rect x="11" y="4" width="10" height="10" rx="1"/><path d="M3 7l8-3M13 7l8-3M13 17l8-3"/>',
+    "wind": '<path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h7"/>',
+    "flow": '<path d="M3 8h6c3 0 4 2 6 2s3-1 6-1"/><path d="M3 15h6c3 0 4 2 6 2s3-1 6-1"/><path d="M17 6l3 3-3 3"/>',
+    "inlet": '<path d="M3 12h11"/><path d="M10 8l4 4-4 4"/><path d="M18 4v16"/>',
+    "outlet": '<path d="M6 4v16"/><path d="M10 12h11"/><path d="M17 8l4 4-4 4"/>',
+    "slip": '<path d="M4 18h16"/><path d="M6 14h9"/><path d="M12 11l3 3-3 3"/><path d="M6 8h12"/>',
+    "symmetry": '<path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7L4 12l5 5z"/><path d="M15 7l5 5-5 5z"/>',
+    "domain": '<rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M8 12h5"/><path d="M11 10l2 2-2 2"/><rect x="14" y="10" width="3" height="4" rx="1"/>',
     "menu":'<path d="M4 7h16M4 12h16M4 17h16"/>',
     "link": '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
 }

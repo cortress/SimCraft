@@ -47,7 +47,12 @@ BC_COLORS = {
     "heat_power": (255, 145, 80), "convection": (80, 225, 225),
     "bolt": (200, 140, 255), "bolt2": (235, 200, 255),
     "weld": (60, 230, 200),
+    "inlet": (70, 170, 255), "outlet": (255, 90, 90),
+    "slip_wall": (190, 190, 120), "symmetry": (170, 120, 255),
 }
+# Strömungsgebiet: Farben der Ränder in der Vorschau (RGB) und Deckkraft
+DOMAIN_COLORS = {"inlet": (70, 170, 255), "outlet": (255, 90, 90), "far": (150, 160, 175),
+                 "ground": (110, 120, 110), "wall": (89, 178, 51), "fluid": (70, 170, 255)}
 LEGEND_BG = "#18191C"
 def _colormap():
     """Helle Regenbogen-Skala (blau -> cyan -> gruen -> gelb -> rot) ohne

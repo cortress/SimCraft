@@ -36,7 +36,9 @@ src/simcraft/
   report.py                  PDF-Bericht (Offscreen-pyvista → Bilder, QTextDocument → QPdfWriter)
   project.py                 .simcraft-Datei (ZIP: project.json + cad/), Dateizuordnung HKCU
   settings.py                settings.json neben der EXE, sonst %APPDATA%\SimCraft
-  cfd/su2.py                 Strömung (in Entwicklung): SU2 finden/starten, Konfiguration schreiben, CSV lesen
+  fluids.py                  Fluid-Bibliothek (Luft, Wasser, Glykol, Hydrauliköl; SI-Einheiten)
+  cfd/su2.py                 Strömung: SU2 starten, Konfiguration, CSV/Netz-Marker lesen, Volumenstrom, Regelung
+  cfd/domain.py              Strömungsgebiet: Windkanal (AERO), Hohlraum mit Deckeln / Bauteil als Fluid (FLUID)
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
   gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
   gui/viewer.py              3D-Ansicht (pyvistaqt): Flächenauswahl, Ergebnisse, Animation, Ansichtswürfel, Projektion
@@ -45,6 +47,10 @@ src/simcraft/
 src/tests/validate.py        Validierung gegen Handrechnungen (Pflicht vor jedem Build)
 src/tests/gui_smoke.py       Oberflächentest (lädt CAD, rechnet, prüft Anzeige, PDF, Projektdatei)
 src/tests/cfd_validate.py    Strömung gegen exakte Lösungen/Benchmarks (Rohr, Zylinder, Kugel), < 2 %
+src/tests/cfd_bench.py       Rechenzeit-Messung SU2 (Threads, Vorkonditionierer, Mehrgitter, Konvergenz)
+src/tests/cfd_domain_test.py Strömungsgebiet (Volumen, Stirnflächen, Randgruppen)
+src/tests/gui_flow_smoke.py  Oberflächentest Strömung (Studien, Randbedingungen, Gebiet, Speichern)
+build/make_flow_samples.py   samples/rohrbogen.step, samples/koerper.step
 build/setup.ps1              Entwicklungsumgebung einrichten
 build/build.ps1              validate → PyInstaller → dist\SimCraft → EXE-Selbsttest
 build/release.ps1            ZIP packen, Tag pushen, GitHub-Release mit ZIP anlegen
@@ -77,6 +83,7 @@ cd src
   Analysearten wie Strömung). Aktuell größte Abweichung 1,02 % (Kragbalken-Durchbiegung, Einspannung verhindert Querdehnung).
 - Strömung: `..\_tools\python\python.exe tests\cfd_validate.py` (alle Fälle, ca. 10 min) oder einzeln mit Netzparametern,
   z. B. `rohr=0.35` oder `zylinder=0.0005,0.005`. Ergebnisse und Erkenntnisse: [cfd/PHASE0.md](cfd/PHASE0.md).
+- Strömungsgebiet und Oberfläche: `tests\cfd_domain_test.py`, `tests\gui_flow_smoke.py [Bildordner]`.
 - `gui_smoke.py` **mit `platte_bohrungen.step`** ausführen: `winkel_verschraubt.step` besteht aus getrennten Körpern
   (Spalt), ohne Schrauben ist er statisch unbestimmt und die Rechnung bricht ab – das ist richtig so.
 - Für Oberflächenänderungen zusätzlich Bildschirmfotos prüfen (Fenster per Skript laden, `w.grab().save(...)`).
@@ -126,6 +133,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Phase 0 → GO: SU2 8.6.0 **OpenMP**-Build (kein MPI), gmsh schreibt `.su2` direkt | portabel, alle Kerne, < 2 % in allen Fällen ([PHASE0](cfd/PHASE0.md)) |
 | 2026-12-09 | Strömungs-Auswertung (Durchfluss, Δp) selbst aus Restart-CSV statt SU2-`Avg_Massflow` | SU2-Wert im Rohr unplausibel |
 | 2026-12-09 | Volumenstrom-Einlass wird von SimCraft geregelt (Einlassgeschwindigkeit skalieren) | SU2 inkompressibel hat keinen Massenstrom-Einlass; Randknoten haften |
+| 2026-12-09 | Hohlraum-Öffnungen: Nutzer klickt die ebene Stirnfläche, Deckel = größte innere Kontur | im CAD gibt es an einer Öffnung keine Fläche zum Anklicken |
+| 2026-12-09 | Strömungsgebiet in eigenem gmsh-Modell, Flächen nach BREP-Wiedereinlesen geometrisch zugeordnet | Bauteilmodell bleibt unberührt; Tags nach Booleschen Operationen nicht stabil |
+| 2026-12-09 | Strömungsrichtung zunächst nur entlang ±X/±Y/±Z | einfacher Kanal; Anstellwinkel später |
 
 ## 7. Offene Punkte
 
@@ -133,7 +143,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
-- Strömung: Phase 0 abgeschlossen (GO). Nächster Schritt Phase 1 (Datenmodell, Volumenstrom-Regelung) –
-  [ROADMAP-CFD.md](ROADMAP-CFD.md). Vorher/parallel: Rechenzeit (MPI-Build, Mehrgitter) klären.
+- Strömung: Phase 0–2 abgeschlossen. Nächster Schritt **Phase 3 (Vernetzung des Gebiets, Wandschichten)** –
+  [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE1_2.md](cfd/PHASE1_2.md). *Rechnen* erzeugt bei
+  Strömungsstudien vorerst nur das Gebiet.
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt.
