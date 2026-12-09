@@ -22,9 +22,16 @@ if (-not (Test-Path $zip)) {
 }
 
 if (-not (& $git tag -l $tag)) { & $git tag -a $tag -m "SimCraft $ver" }
+$ErrorActionPreference = "Continue"            # git schreibt Fortschritt nach stderr (PS 5.1 wertet das als Fehler)
 & $git push origin $tag 2>&1 | % { "$_" }
+if ($LASTEXITCODE -ne 0) { throw "Tag-Push fehlgeschlagen" }
+$ErrorActionPreference = "Stop"
 
-$cred = "protocol=https`nhost=github.com`n`n" | & $git credential fill
+# Eingabe als Datei mit reinen LF-Zeilen ohne BOM; die PowerShell-Pipe haengt CRLF/BOM an und git lehnt das ab.
+$cf = Join-Path $env:TEMP "simcraft_cred.txt"
+[IO.File]::WriteAllText($cf, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
+$cred = cmd /c "`"$git`" credential fill < `"$cf`""
+Remove-Item $cf -Force
 $tok = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
 if (-not $tok) { throw "Kein GitHub-Token (einmal 'git push' ausfuehren und anmelden)" }
 $h = @{ Authorization = "Bearer $tok"; 'User-Agent' = 'simcraft-release'; Accept = 'application/vnd.github+json' }
