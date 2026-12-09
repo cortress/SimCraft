@@ -1,0 +1,99 @@
+"""Werkstoffbibliothek. Eingabe/Anzeige in ueblichen Einheiten, intern
+mm-N-s-t: E [MPa], rho [t/mm^3], k [mW/(mm K)] == W/(m K), alpha [1/K].
+
+3D-Druck (FDM): transversal isotrop. In der Layer-Ebene gelten E und
+yield_strength, in Druckrichtung (quer zu den Layern) E_z, die Layer-
+Zugfestigkeit strength_z und die Layer-Schubfestigkeit shear_z.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict, fields
+
+import numpy as np
+
+
+@dataclass
+class Material:
+    name: str
+    E: float              # MPa (bei 3D-Druck: in der Layer-Ebene)
+    nu: float             # -
+    rho: float            # kg/m^3 (Anzeige); intern *1e-12 -> t/mm^3
+    yield_strength: float  # MPa (Streckgrenze bzw. Zugfestigkeit in Layer-Ebene)
+    k: float              # W/(m K)
+    alpha: float          # 1/K
+    cp: float = 0.0       # J/(kg K) (nur Information)
+    printed: bool = False  # 3D-gedruckt (Layer-Auswertung)
+    E_z: float = 0.0      # MPa quer zu den Layern (0 = wie E)
+    strength_z: float = 0.0  # MPa Layer-Zugfestigkeit (Haftung zwischen den Layern)
+    shear_z: float = 0.0     # MPa Layer-Schubfestigkeit
+
+    @property
+    def rho_internal(self) -> float:
+        return self.rho * 1e-12
+
+    @property
+    def Ez(self) -> float:
+        return self.E_z if (self.printed and self.E_z > 0) else self.E
+
+    def D(self, build_axis: int = 2) -> np.ndarray:
+        """Elastizitaetsmatrix (Voigt xx yy zz xy yz zx) im globalen System.
+        build_axis: 0/1/2 = Druckrichtung X/Y/Z (transversal isotrop)."""
+        E = np.full(3, float(self.E))
+        if self.printed:
+            E[build_axis] = self.Ez
+        nu = self.nu
+        S = np.zeros((6, 6))
+        for i in range(3):
+            S[i, i] = 1.0 / E[i]
+            for j in range(3):
+                if i != j:
+                    S[i, j] = -nu / max(E[i], E[j])   # symmetrisch, nu bezogen auf steifere Richtung
+        for v, (a, b) in zip(range(3, 6), ((0, 1), (1, 2), (2, 0))):
+            Eab = min(E[a], E[b])                      # Schub mit Layer-Anteil -> weicher
+            S[v, v] = 2 * (1 + nu) / Eab
+        return np.linalg.inv(S)
+
+    def to_dict(self):
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d):
+        names = {f.name for f in fields(Material)}
+        return Material(**{k: v for k, v in d.items() if k in names})
+
+
+def _p(name, E, Ez, nu, rho, s_xy, s_z, t_z, k, alpha, cp):
+    return Material(name, E, nu, rho, s_xy, k, alpha, cp, printed=True, E_z=Ez, strength_z=s_z, shear_z=t_z)
+
+
+# Richtwerte FDM, 100 % Fuellung, 0,2 mm Schicht, gut getrocknetes Filament.
+# Reale Werte haengen stark von Duese, Temperatur, Kuehlung und Hersteller ab.
+PRINTED = [
+    _p("PLA (3D-Druck)",     3500, 3100, 0.36, 1240, 55, 30, 25, 0.13, 68e-6, 1800),
+    _p("PETG (3D-Druck)",    2000, 1800, 0.38, 1270, 45, 30, 24, 0.20, 60e-6, 1200),
+    _p("PLA-CF (3D-Druck)",  5000, 3000, 0.33, 1290, 50, 22, 18, 0.20, 45e-6, 1500),
+    _p("PETG-CF (3D-Druck)", 4000, 2400, 0.35, 1300, 50, 25, 20, 0.25, 40e-6, 1200),
+    _p("ASA (3D-Druck)",     2100, 1800, 0.35, 1070, 40, 25, 20, 0.17, 95e-6, 1300),
+    _p("ABS (3D-Druck)",     2100, 1800, 0.35, 1040, 38, 22, 18, 0.17, 90e-6, 1400),
+]
+
+SOLID = [
+    Material("Baustahl S235", 210000, 0.30, 7850, 235, 50, 12e-6, 460),
+    Material("Baustahl S355", 210000, 0.30, 7850, 355, 50, 12e-6, 460),
+    Material("Vergütungsstahl 42CrMo4", 210000, 0.30, 7850, 750, 42, 11.5e-6, 460),
+    Material("Edelstahl 1.4301", 200000, 0.29, 7900, 210, 15, 16e-6, 500),
+    Material("Aluminium EN AW-6061 T6", 69000, 0.33, 2700, 240, 167, 23.6e-6, 896),
+    Material("Aluminium EN AW-7075 T6", 71700, 0.33, 2810, 455, 130, 23.4e-6, 960),
+    Material("Aluminium EN AW-5083", 71000, 0.33, 2660, 125, 117, 23.8e-6, 900),
+    Material("Grauguss EN-GJL-250", 110000, 0.26, 7200, 165, 48, 10e-6, 460),
+    Material("Titan Ti-6Al-4V", 114000, 0.34, 4430, 880, 6.7, 8.6e-6, 526),
+    Material("Kupfer Cu-ETP", 117000, 0.34, 8940, 70, 390, 17e-6, 385),
+    Material("Messing CuZn39Pb3", 97000, 0.34, 8470, 250, 120, 20.5e-6, 380),
+    Material("PA6 (Polyamid, gespritzt)", 2800, 0.39, 1140, 70, 0.25, 90e-6, 1700),
+    Material("POM (Polyacetal, gespritzt)", 2900, 0.35, 1410, 65, 0.31, 110e-6, 1500),
+]
+
+LIBRARY: dict[str, Material] = {m.name: m for m in PRINTED + SOLID}
+
+DEFAULT = "Baustahl S235"
+AXES = ("X", "Y", "Z")

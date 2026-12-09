@@ -1,0 +1,18 @@
+# Portables Python und Build-Ergebnisse (zu gross fuer Git; mit build\build.ps1 neu erzeugbar)
+_tools/
+dist/
+build/work/
+build/*.png
+
+# Laufzeit-Daten
+cache/
+src/cache/
+__pycache__/
+*.pyc
+settings.json
+selftest.txt
+
+# Editor / System
+.vscode/
+.idea/
+Thumbs.db
