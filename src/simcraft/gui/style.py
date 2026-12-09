@@ -30,6 +30,9 @@ R_SMALL = 12
 PAD_CARD = 8                     # Abstand Karte -> Kind
 R_INNER = max(4, R_CARD - PAD_CARD)        # 12: konzentrisch zur Karte
 R_INNER2 = max(4, R_INNER - 8)             # 4
+R_PANEL_S = 14                   # Seitenpanels (SolidCraft-Aufbau, kompakter)
+BAR = "#111114"                  # Titelzeile, Reiter, Zeitleiste
+RIBBON = "#151518"               # Menueband
 
 # Farben im 3D-Fenster
 VIEW_BG_BOTTOM = "#0B0B0C"
@@ -50,7 +53,7 @@ def _colormap():
     """Helle Regenbogen-Skala (blau -> cyan -> gruen -> gelb -> rot) ohne
     dunkle Enden, damit niedrige Werte auf dem dunklen Hintergrund lesbar bleiben."""
     from matplotlib.colors import LinearSegmentedColormap
-    return LinearSegmentedColormap.from_list("femsim", [
+    return LinearSegmentedColormap.from_list("simcraft", [
         (0.00, (0.20, 0.40, 1.00)), (0.22, (0.10, 0.75, 1.00)), (0.42, (0.15, 0.88, 0.55)),
         (0.60, (0.75, 0.93, 0.20)), (0.78, (1.00, 0.78, 0.15)), (1.00, (1.00, 0.25, 0.20))])
 
@@ -181,6 +184,57 @@ QSlider::handle:horizontal {{ background: #FFFFFF; width: 14px; height: 14px; ma
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QProgressBar {{ background: rgba(255,255,255,20); border: none; border-radius: 3px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+
+/* ---------- Aufbau wie SolidCraft: Titelzeile, Menueband, Panels, Zeitleiste ---------- */
+QFrame#titlebar {{ background: {BAR}; border-bottom: 1px solid {BORDER}; }}
+QFrame#titlebar QLabel#brand, QFrame#titlebar QLabel#brandAccent {{ font-size: 15px; }}
+QToolButton#titleBtn, QPushButton#titleBtn {{ border: none; border-radius: 8px; padding: 0 8px; min-height: 28px;
+  font-weight: 500; color: {TEXT_NAV}; }}
+QToolButton#titleBtn:hover, QPushButton#titleBtn:hover {{ background: rgba(255,255,255,18); color: {TEXT}; }}
+QLabel#docTab {{ background: rgba(255,255,255,20); border-radius: 8px; padding: 0 12px; min-height: 26px;
+  max-height: 26px; color: {TEXT}; font-weight: 600; }}
+QLabel#version {{ color: {TEXT_DIM}; font-size: 11px; }}
+
+QFrame#ribbonTabs {{ background: {BAR}; }}
+QPushButton#ribbonTab {{ border: none; border-radius: 8px; padding: 0 12px; min-height: 26px; max-height: 26px;
+  color: {TEXT_DIM}; font-weight: 600; font-size: 12.5px; background: transparent; }}
+QPushButton#ribbonTab:hover {{ color: {TEXT}; background: rgba(255,255,255,13); }}
+QPushButton#ribbonTab:checked {{ color: {TEXT}; background: rgba(89,178,51,56); border: none; }}
+QFrame#ribbon {{ background: {RIBBON}; border-top: 1px solid {BORDER}; border-bottom: 1px solid {BORDER}; }}
+QToolButton#ribbonBtn {{ border: none; border-radius: 10px; padding: 4px 6px 3px 6px; min-width: 54px;
+  min-height: 52px; font-size: 11.5px; font-weight: 500; color: {TEXT_NAV}; background: transparent; }}
+QToolButton#ribbonBtn:hover {{ background: rgba(255,255,255,18); color: {TEXT}; }}
+QToolButton#ribbonBtn:pressed, QToolButton#ribbonBtn:checked {{ background: rgba(89,178,51,56); }}
+QToolButton#ribbonBtn:disabled {{ color: rgba(255,255,255,90); }}
+QToolButton#ribbonPrimary {{ border: none; border-radius: 10px; padding: 4px 8px 3px 8px; min-width: 58px;
+  min-height: 52px; font-size: 11.5px; font-weight: 700; color: {BG}; background: #FFFFFF; }}
+QToolButton#ribbonPrimary:hover {{ background: #E9E9E9; }}
+QToolButton#ribbonPrimary:disabled {{ background: rgba(255,255,255,90); }}
+QLabel.groupLabel {{ color: {TEXT_DIM}; font-size: 10.5px; }}
+QFrame.vsep {{ background: {BORDER}; min-width: 1px; max-width: 1px; margin: 6px 4px; }}
+QFrame#ribbon QComboBox {{ min-height: 22px; padding: 2px 8px; }}
+
+QFrame#panel {{ background: {card}; border: 1px solid {BORDER}; border-radius: {R_PANEL_S}px; }}
+QLabel.panelTitle {{ font-size: 13px; font-weight: 700; color: {TEXT}; }}
+QFrame#panelHead {{ border-bottom: 1px solid {BORDER}; background: transparent; }}
+QFrame#section {{ background: transparent; border: none; border-bottom: 1px solid {BORDER}; border-radius: 0; }}
+QFrame#viewport {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 0; }}
+QFrame#viewbar {{ background: {GLASS}; border: 1px solid {BORDER_STRONG}; border-radius: 19px; }}
+QFrame#viewbar QPushButton.round {{ border: none; }}
+QFrame#viewbar QPushButton.round:hover {{ background: rgba(255,255,255,22); }}
+QFrame#timeline {{ background: {BAR}; border-top: 1px solid {BORDER}; }}
+QFrame#timeline QPushButton.round {{ border: none; }}
+QFrame#timeline QPushButton.round:hover {{ background: rgba(255,255,255,22); }}
+QFrame#timeline QPushButton.round:checked {{ background: rgba(89,178,51,70); }}
+QLabel#timeLabel {{ color: {TEXT}; font-weight: 600; min-width: 92px; }}
+QFrame#statusbar {{ background: {BG}; border-top: 1px solid {BORDER}; }}
+QFrame#statusbar QLabel {{ color: {TEXT_DIM}; font-size: 11px; }}
+QFrame#verdict {{ background: rgba(255,255,255,10); border-radius: {R_SMALL}px; }}
+QLabel#verdictBadge {{ font-size: 10.5px; font-weight: 800; }}
+QLabel#verdictHead {{ font-size: 17px; font-weight: 700; color: {TEXT}; }}
+QLabel#verdictText {{ color: {TEXT_BODY}; font-size: 12.5px; }}
+QLabel.findingTitle {{ color: {TEXT}; font-weight: 600; font-size: 12.5px; }}
+QLabel.findingText {{ color: {TEXT_BODY}; font-size: 12px; }}
 
 QMenu {{ background: #18191C; border: 1px solid {BORDER_STRONG}; border-radius: {R_SMALL}px; padding: 6px; }}
 QMenu::item {{ padding: 7px 16px; border-radius: {R_SMALL - 6}px; color: {TEXT_NAV}; }}

@@ -1,5 +1,5 @@
 """Einstellungen portabel neben der EXE (settings.json); falls dort nicht
-beschreibbar, unter %APPDATA%\\FEMSim."""
+beschreibbar, unter %APPDATA%\\SimCraft."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ def _path() -> str:
     d = app_dir()
     if os.access(d, os.W_OK):
         return os.path.join(d, "settings.json")
-    d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FEMSim")
+    d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "SimCraft")
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, "settings.json")
 

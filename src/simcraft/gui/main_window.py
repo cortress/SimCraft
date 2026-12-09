@@ -1,4 +1,4 @@
-"""Hauptfenster der FEMSim-Oberflaeche."""
+"""Hauptfenster der SimCraft-Oberflaeche."""
 from __future__ import annotations
 
 import json
@@ -14,11 +14,15 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton, QHBoxLayout, QVBoxLayout,
     QGridLayout, QComboBox, QListWidget, QListWidgetItem, QDoubleSpinBox, QSpinBox, QCheckBox,
     QLineEdit, QFileDialog, QMessageBox, QMenu, QSplitter, QScrollArea, QTabWidget,
-    QTableWidget, QTableWidgetItem, QPlainTextEdit, QProgressBar, QHeaderView, QSizePolicy,
-    QGraphicsDropShadowEffect, QFormLayout, QButtonGroup,
+    QTableWidget, QTableWidgetItem, QPlainTextEdit, QProgressBar, QHeaderView,
+    QFormLayout, QButtonGroup, QStackedWidget, QSlider, QApplication,
 )
 
+import sys
+
 from .. import __version__
+from .. import interpret
+from .. import project as proj
 from .. import geometry as geom
 from ..cad_import import open_cad, FILE_FILTER, ImportError_, find_solidcraft_cli
 from ..materials import LIBRARY, Material
@@ -66,52 +70,45 @@ class Worker(QThread):
 
 
 # ============================================================== Bausteine
-class GlowHost(QWidget):
-    """Zeichnet einen weichen, mehrschichtigen Panel-Glow um ein Kind-Widget,
-    ohne es (wie QGraphicsEffect) in ein unscharfes Zwischenbild zu rendern."""
-
-    def __init__(self, child: QWidget, radius: int, spread: int = 10):
-        super().__init__()
-        self.radius, self.spread = radius, spread
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(spread, spread // 2, spread, spread)
-        lay.addWidget(child)
-        self.child = child
-
-    def paintEvent(self, e):
-        from PySide6.QtGui import QPainter, QPainterPath
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        g = self.child.geometry()
-        c = QColor(style.WARM_GLOW)
-        for i in range(self.spread, 0, -1):
-            a = int(c.alpha() * (1 - i / (self.spread + 1)) ** 2 * 0.35)
-            p.setBrush(QColor(c.red(), c.green(), c.blue(), a))
-            r = g.adjusted(-i, -i, i, i)
-            path = QPainterPath()
-            path.addRoundedRect(r, self.radius + i, self.radius + i)
-            p.drawPath(path)
-        p.end()
+RIBBON_ICON = QSize(22, 22)
 
 
 def card(title: str | None = None, glow=False) -> tuple[QFrame, QVBoxLayout]:
+    """Abschnitt in einem Seitenpanel (flach, durch Linie getrennt)."""
     f = QFrame()
-    f.setObjectName("card")
+    f.setObjectName("section")
     lay = QVBoxLayout(f)
-    lay.setContentsMargins(style.PAD_CARD + 8, 14, style.PAD_CARD + 8, 14)
+    lay.setContentsMargins(14, 10, 12, 12)
     lay.setSpacing(8)
     if title:
         t = QLabel(title)
         t.setProperty("class", "cardTitle")
         lay.addWidget(t)
-    if glow:
-        sh = QGraphicsDropShadowEffect(f)
-        sh.setBlurRadius(36)
-        sh.setOffset(0, 0)
-        sh.setColor(style.WARM_GLOW)
-        f.setGraphicsEffect(sh)
     return f, lay
+
+
+def panel(title: str, icon_name: str | None = None) -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
+    """Seitenpanel mit Kopfzeile wie der SolidCraft-Browser."""
+    f = QFrame()
+    f.setObjectName("panel")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(1, 1, 1, 1)
+    lay.setSpacing(0)
+    head = QFrame()
+    head.setObjectName("panelHead")
+    hl = QHBoxLayout(head)
+    hl.setContentsMargins(14, 8, 10, 8)
+    hl.setSpacing(8)
+    if icon_name:
+        ic = QLabel()
+        ic.setPixmap(icon(icon_name, "#FFFFFF").pixmap(16, 16))
+        hl.addWidget(ic)
+    t = QLabel(title)
+    t.setProperty("class", "panelTitle")
+    hl.addWidget(t)
+    hl.addStretch(1)
+    lay.addWidget(head)
+    return f, lay, hl
 
 
 def hint(text: str) -> QLabel:
@@ -137,6 +134,45 @@ def button(text, icon_name=None, primary=False, round_=False, tip=None) -> QPush
     return b
 
 
+def ribbon_button(text, icon_name, tip=None, primary=False, checkable=False) -> QToolButton:
+    b = QToolButton()
+    b.setObjectName("ribbonPrimary" if primary else "ribbonBtn")
+    b.setText(text)
+    b.setIcon(icon(icon_name, "#0B0B0C" if primary else "#FFFFFF", 44))
+    b.setIconSize(RIBBON_ICON)
+    b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setCheckable(checkable)
+    b.setFocusPolicy(Qt.NoFocus)
+    if tip:
+        b.setToolTip(tip)
+    return b
+
+
+def ribbon_group(title, *widgets) -> QWidget:
+    g = QWidget()
+    v = QVBoxLayout(g)
+    v.setContentsMargins(2, 2, 2, 0)
+    v.setSpacing(0)
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(2)
+    for w in widgets:
+        row.addWidget(w)
+    v.addLayout(row, 1)
+    lab = QLabel(title)
+    lab.setProperty("class", "groupLabel")
+    lab.setAlignment(Qt.AlignHCenter)
+    v.addWidget(lab)
+    return g
+
+
+def vsep() -> QFrame:
+    s = QFrame()
+    s.setProperty("class", "vsep")
+    return s
+
+
 def dspin(lo, hi, val, dec=3, suffix="", step=1.0) -> QDoubleSpinBox:
     s = QDoubleSpinBox()
     s.setRange(lo, hi)
@@ -146,14 +182,28 @@ def dspin(lo, hi, val, dec=3, suffix="", step=1.0) -> QDoubleSpinBox:
     if suffix:
         s.setSuffix(" " + suffix)
     s.setKeyboardTracking(False)
+    s.setMinimumWidth(56)          # sonst erzwingt der Wertebereich eine breite Seitenleiste
     return s
+
+
+def make_shrinkable(root: QWidget):
+    """Eingabefelder duerfen schmaler werden als ihr Inhalt: die Seitenleiste wird nie abgeschnitten."""
+    for cb in root.findChildren(QComboBox):
+        cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        cb.setMinimumContentsLength(6)
+        cb.setMinimumWidth(60)
+    for w in root.findChildren(QLineEdit) + root.findChildren(QSpinBox) + root.findChildren(QDoubleSpinBox):
+        w.setMinimumWidth(min(w.minimumWidth() or 56, 56))
+    for fl in root.findChildren(QFormLayout):
+        fl.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        fl.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
 
 # ============================================================ Hauptfenster
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"FEMSim {__version__}")
+        self.setWindowTitle(f"SimCraft {__version__}")
         self.resize(1600, 960)
         self.cad_path = ""
         self.geo = None
@@ -166,13 +216,15 @@ class MainWindow(QMainWindow):
         self.selection: set[int] = set()
         self.worker: Worker | None = None
         self.project_path = ""
+        self.assessment = None
+        self._sync = False
         self._t0 = 0.0
         self._build()
         self._refresh_study()
         self._set_status("Bereit – CAD-Datei öffnen")
-        self.log(f"FEMSim {__version__} – {os.cpu_count()} logische Prozessoren verfügbar")
+        self.log(f"SimCraft {__version__} – {os.cpu_count()} logische Prozessoren verfügbar")
         cli = find_solidcraft_cli()
-        self.log(f"SolidCraft-CLI: {cli or 'nicht gefunden (Einstellungen › Pfad setzen)'}")
+        self.log(f"SolidCraft-CLI: {cli or 'nicht gefunden (Datei › Pfad zu SolidCraft)'}")
         # Numba-Kernel im Hintergrund vorkompilieren (beim allerersten Start ~20 s, sonst < 1 s)
         from ..solver import warmup
         self._warm = Worker(lambda log: warmup(log))
@@ -186,82 +238,112 @@ class MainWindow(QMainWindow):
         central.setObjectName("central")
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(12)
-        root.addWidget(GlowHost(self._build_topbar(), radius=30))
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_titlebar())
+        root.addWidget(self._build_ribbon())
 
+        body = QWidget()
+        bl = QHBoxLayout(body)
+        bl.setContentsMargins(8, 8, 8, 8)
         split = QSplitter(Qt.Horizontal)
-        split.setHandleWidth(10)
-        root.addWidget(split, 1)
+        split.setHandleWidth(8)
+        split.setChildrenCollapsible(False)
+        bl.addWidget(split)
         split.addWidget(self._build_left())
 
         center = QWidget()
         cl = QVBoxLayout(center)
         cl.setContentsMargins(0, 0, 0, 0)
-        cl.setSpacing(10)
+        cl.setSpacing(6)
         vf = QFrame()
-        vf.setObjectName("card")
+        vf.setObjectName("viewport")           # eckig: das native 3D-Fenster kann keine runden Ecken
         vl = QVBoxLayout(vf)
         vl.setContentsMargins(1, 1, 1, 1)
         self.viewer = Viewer(vf)
         vl.addWidget(self.viewer.widget)
         self.viewer.face_clicked.connect(self._on_face_clicked)
         self.viewer.probe.connect(lambda s: self.probe_label.setText(s))
+        self.viewer.frame_changed.connect(self._on_anim_frame)
         cl.addWidget(vf, 1)
-        cl.addWidget(self._build_viewbar())
-        cl.addWidget(self._build_resultbar())
+        cl.addWidget(self._build_viewbar(), 0, Qt.AlignHCenter)
         split.addWidget(center)
         split.addWidget(self._build_right())
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
-        split.setSizes([360, 1000, 340])
+        split.setSizes([340, 1000, 340])
+        root.addWidget(body, 1)
+        root.addWidget(self._build_timeline())
+        root.addWidget(self._build_statusbar())
 
         for seq, fn in ((QKeySequence.Open, self.open_cad_dialog), (QKeySequence.Save, self.save_project),
-                        (QKeySequence("F5"), self.run_solve), (QKeySequence("Esc"), self._clear_selection)):
+                        (QKeySequence("F5"), self.run_solve), (QKeySequence("Esc"), self._escape),
+                        (QKeySequence("Space"), self._space),
+                        (QKeySequence("P"), lambda: self._set_projection(not self.viewer.parallel))):
             a = QAction(self)
             a.setShortcut(seq)
-            a.triggered.connect(fn)
+            a.triggered.connect(lambda _=False, fn=fn: fn())
             self.addAction(a)
+        from .. import settings
+        self._set_projection(bool(settings.get("parallel_projection", False)), save=False)
 
-    def _build_topbar(self):
+    def _build_titlebar(self):
         bar = QFrame()
-        bar.setObjectName("topbar")
-        bar.setFixedHeight(60)
+        bar.setObjectName("titlebar")
+        bar.setFixedHeight(44)
         l = QHBoxLayout(bar)
-        l.setContentsMargins(26, 0, 14, 0)   # Pill: seitlich gleicher Abstand wie oben/unten
-        l.setSpacing(8)
-        b1 = QLabel("FEM")
+        l.setContentsMargins(12, 0, 12, 0)
+        l.setSpacing(6)
+        ic = QApplication.windowIcon()
+        if not ic.isNull():
+            logo = QLabel()
+            logo.setPixmap(ic.pixmap(20, 20))
+            l.addWidget(logo)
+        brand = QHBoxLayout()
+        brand.setSpacing(1)
+        b1 = QLabel("Sim")
         b1.setObjectName("brand")
-        b2 = QLabel("Sim")
+        b2 = QLabel("Craft")
         b2.setObjectName("brandAccent")
-        l.addWidget(b1)
-        l.addWidget(b2)
-        l.addSpacing(18)
-        self.btn_open = button("CAD öffnen", "open", tip="STEP, IGES, BREP, SolidCraft (.sc) – Strg+O")
-        self.btn_open.clicked.connect(self.open_cad_dialog)
-        pm = QToolButton()
-        pm.setText("Projekt")
-        pm.setIcon(icon("project"))
-        pm.setIconSize(QSize(16, 16))
-        pm.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        pm.setPopupMode(QToolButton.InstantPopup)
-        pm.setCursor(Qt.PointingHandCursor)
-        m = QMenu(pm)
+        brand.addWidget(b1)
+        brand.addWidget(b2)
+        l.addLayout(brand)
+        l.addSpacing(10)
+        fm = QToolButton()
+        fm.setObjectName("titleBtn")
+        fm.setText("Datei")
+        fm.setPopupMode(QToolButton.InstantPopup)
+        fm.setCursor(Qt.PointingHandCursor)
+        m = QMenu(fm)
+        m.addAction("CAD-Datei öffnen …\tStrg+O", self.open_cad_dialog)
         m.addAction("Projekt öffnen …", self.open_project)
-        m.addAction("Projekt speichern", self.save_project)
+        m.addAction("Projekt speichern\tStrg+S", self.save_project)
         m.addAction("Projekt speichern unter …", lambda: self.save_project(ask=True))
         m.addSeparator()
+        m.addAction("PDF-Bericht erstellen …", self.export_pdf)
+        m.addSeparator()
+        m.addAction(".simcraft-Dateien mit SimCraft öffnen", self.register_file_type)
         m.addAction("Pfad zu SolidCraft festlegen …", self.set_solidcraft_path)
         m.addSeparator()
-        m.addAction("Über FEMSim", self.about)
-        pm.setMenu(m)
-        self.btn_mesh = button("Vernetzen", "mesh")
-        self.btn_mesh.clicked.connect(self.run_mesh)
-        self.btn_solve = button("Rechnen", "play", primary=True, tip="F5")
-        self.btn_solve.clicked.connect(self.run_solve)
-        for w in (self.btn_open, pm, self.btn_mesh, self.btn_solve):
-            l.addWidget(w)
+        m.addAction("Über SimCraft", self.about)
+        fm.setMenu(m)
+        l.addWidget(fm)
+        for nm, fn, tip in (("save", self.save_project, "Projekt speichern (Strg+S)"),
+                            ("open", self.open_project, "Projekt öffnen")):
+            b = QPushButton()
+            b.setObjectName("titleBtn")
+            b.setIcon(icon(nm))
+            b.setIconSize(QSize(16, 16))
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            l.addWidget(b)
+        l.addSpacing(8)
+        self.doc_tab = QLabel("Ohne Titel")
+        self.doc_tab.setObjectName("docTab")
+        l.addWidget(self.doc_tab)
         l.addStretch(1)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
@@ -274,18 +356,235 @@ class MainWindow(QMainWindow):
         cores = QLabel(f"{os.cpu_count()} Threads")
         cores.setProperty("class", "badge")
         l.addWidget(cores)
+        ver = QLabel(f"v{__version__}")
+        ver.setObjectName("version")
+        l.addWidget(ver)
         return bar
 
+    # ---------------------------------------------------------- Menueband
+    def _build_ribbon(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        tabs = QFrame()
+        tabs.setObjectName("ribbonTabs")
+        tl = QHBoxLayout(tabs)
+        tl.setContentsMargins(10, 2, 10, 6)
+        tl.setSpacing(4)
+        rb = QFrame()
+        rb.setObjectName("ribbon")
+        rb.setFixedHeight(84)
+        rl = QHBoxLayout(rb)
+        rl.setContentsMargins(8, 2, 8, 2)
+        self.ribbon_stack = QStackedWidget()
+        rl.addWidget(self.ribbon_stack)
+        self._ribbon_tabs = QButtonGroup(self)
+        pages = (("Studie", self._rib_study()), ("Lasten && Lager", self._rib_loads()),
+                 ("Ergebnisse", self._rib_results()), ("Ansicht", self._rib_view()))
+        for i, (name, page) in enumerate(pages):
+            b = QPushButton(name)
+            b.setObjectName("ribbonTab")
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
+            self._ribbon_tabs.addButton(b, i)
+            tl.addWidget(b)
+            self.ribbon_stack.addWidget(page)
+        tl.addStretch(1)
+        self._ribbon_tabs.idClicked.connect(self.ribbon_stack.setCurrentIndex)
+        self._set_ribbon(0)
+        v.addWidget(tabs)
+        v.addWidget(rb)
+        return w
+
+    def _set_ribbon(self, i):
+        self._ribbon_tabs.button(i).setChecked(True)
+        self.ribbon_stack.setCurrentIndex(i)
+
+    @staticmethod
+    def _ribbon_page(*items):
+        p = QWidget()
+        l = QHBoxLayout(p)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(4)
+        for it in items:
+            l.addWidget(it)
+        l.addStretch(1)
+        return p
+
+    def _rib_study(self):
+        self.btn_open = ribbon_button("CAD öffnen", "open", "STEP, IGES, BREP, SolidCraft (.sc) – Strg+O")
+        self.btn_open.clicked.connect(lambda: self.open_cad_dialog())
+        bp = ribbon_button("Projekt", "project", "SimCraft-Projekt öffnen (.simcraft)")
+        bp.clicked.connect(lambda: self.open_project())
+        bs = ribbon_button("Speichern", "save", "Projekt speichern – Strg+S")
+        bs.clicked.connect(lambda: self.save_project())
+        news = []
+        for k, txt, ic in ((STATIC, "Statik", "static"), (MODAL, "Modal", "modal"), (THERMAL, "Thermik", "thermal")):
+            b = ribbon_button(txt, ic, f"Neue Studie: {STUDY_NAMES[k]}")
+            b.clicked.connect(lambda _=False, k=k: self.new_study(k))
+            news.append(b)
+        bd = ribbon_button("Löschen", "trash", "Aktuelle Studie löschen")
+        bd.clicked.connect(lambda: self.delete_study())
+        self.btn_mesh = ribbon_button("Vernetzen", "mesh", "Netz erzeugen")
+        self.btn_mesh.clicked.connect(lambda: self.run_mesh())
+        self.btn_solve = ribbon_button("Rechnen", "play", "Studie rechnen – F5", primary=True)
+        self.btn_solve.clicked.connect(lambda: self.run_solve())
+        return self._ribbon_page(ribbon_group("Datei", self.btn_open, bp, bs), vsep(),
+                                 ribbon_group("Neue Studie", *news, bd), vsep(),
+                                 ribbon_group("Berechnen", self.btn_mesh, self.btn_solve))
+
+    _BC_SHORT = {"fixed": ("Einspannung", "fixed"), "displacement": ("Lager", "displacement"),
+                 "force": ("Kraft", "force"), "pressure": ("Druck", "pressure"),
+                 "gravity": ("Schwerkraft", "gravity"), "thermal_strain": ("Wärmedehnung", "thermal_strain"),
+                 "temperature": ("Temperatur", "temperature"), "heat_flux": ("Wärmestrom", "heat_flux"),
+                 "heat_power": ("Leistung", "heat_power"), "convection": ("Konvektion", "convection"),
+                 "volume_heat": ("Wärmequelle", "volume_heat"), "bolt": ("Schraube", "bolt"),
+                 "weld": ("Schweißnaht", "weld")}
+
+    def _rib_loads(self):
+        self._bc_btns, self._bc_groups = {}, []
+        items = []
+        for title, kinds in (("Lagerung", ("fixed", "displacement")),
+                             ("Lasten", ("force", "pressure", "gravity", "thermal_strain")),
+                             ("Wärme", ("temperature", "heat_flux", "heat_power", "convection", "volume_heat")),
+                             ("Verbindungen", ("bolt", "weld"))):
+            btns = []
+            for k in kinds:
+                txt, ic = self._BC_SHORT[k]
+                b = ribbon_button(txt, ic, BC_TYPES[k][0])
+                b.clicked.connect(lambda _=False, k=k: self.add_bc(k))
+                self._bc_btns[k] = b
+                btns.append(b)
+            g, s = ribbon_group(title, *btns), vsep()
+            self._bc_groups.append((g, s, kinds))
+            items += [g, s]
+        clr = ribbon_button("Auswahl leeren", "clear", "Flächenauswahl aufheben – Esc")
+        clr.clicked.connect(lambda: self._clear_selection())
+        rm = ribbon_button("Entfernen", "trash", "Markierte Randbedingung löschen")
+        rm.clicked.connect(lambda: self.delete_bc())
+        items.append(ribbon_group("Bearbeiten", clr, rm))
+        return self._ribbon_page(*items)
+
+    def _rib_results(self):
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(4, 4, 4, 0)
+        bl.setSpacing(4)
+        self.cmb_field = QComboBox()
+        self.cmb_field.setMinimumWidth(240)
+        self.cmb_field.setMaxVisibleItems(25)
+        self.cmb_field.currentIndexChanged.connect(lambda _: self._show_result())
+        self.cmb_mode = QComboBox()
+        self.cmb_mode.setMinimumWidth(240)
+        self.cmb_mode.hide()
+        self.cmb_mode.currentIndexChanged.connect(lambda _: self._show_result())
+        bl.addWidget(self.cmb_field)
+        bl.addWidget(self.cmb_mode)
+        bl.addStretch(1)
+        dar = QWidget()
+        g = QGridLayout(dar)
+        g.setContentsMargins(4, 4, 4, 0)
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(4)
+        g.addWidget(QLabel("Verformung"), 0, 0)
+        self.cmb_scale = QComboBox()
+        self.cmb_scale.addItems(["Automatisch", "Unverformt", "1 : 1", "10 ×", "100 ×", "1000 ×"])
+        self.cmb_scale.currentIndexChanged.connect(lambda _: self._show_result())
+        g.addWidget(self.cmb_scale, 0, 1, 1, 2)
+        self.chk_undeformed = QCheckBox("Umriss")
+        self.chk_undeformed.toggled.connect(lambda _: self._show_result())
+        self.chk_banded = QCheckBox("Stufen")
+        self.chk_banded.setChecked(True)
+        self.chk_banded.toggled.connect(lambda _: self._show_result())
+        self.chk_redges = QCheckBox("Netz")
+        self.chk_redges.toggled.connect(lambda _: self._show_result())
+        for i, c in enumerate((self.chk_undeformed, self.chk_banded, self.chk_redges)):
+            g.addWidget(c, 1, i)
+        anim = ribbon_button("Animieren", "anim", "Last von 0 bis zur simulierten Last aufbringen")
+        anim.clicked.connect(lambda: self.btn_anim.toggle())
+        pdf = ribbon_button("PDF-Bericht", "pdf", "Bericht mit Ausgangslage, Ansichten und Fazit")
+        pdf.clicked.connect(lambda: self.export_pdf())
+        shot = ribbon_button("Bild", "camera", "Aktuelle Ansicht als PNG speichern")
+        shot.clicked.connect(lambda: self.save_screenshot())
+        vtu = ribbon_button("VTU", "export", "Ergebnis für ParaView")
+        vtu.clicked.connect(lambda: self.export_vtu())
+        csv = ribbon_button("CSV", "export", "Knotenwerte als Tabelle")
+        csv.clicked.connect(lambda: self.export_csv())
+        page = self._ribbon_page(ribbon_group("Ergebnis", box), vsep(), ribbon_group("Darstellung", dar), vsep(),
+                                 ribbon_group("Animation", anim), vsep(),
+                                 ribbon_group("Bericht und Export", pdf, shot, vtu, csv))
+        self.resultbar = page
+        page.setEnabled(False)
+        return page
+
+    def _rib_view(self):
+        sel = ribbon_button("Ansichten", "cube", "Ansichtsauswahl – Leertaste")
+        sel.clicked.connect(lambda: self._space())
+        views = []
+        for nm, txt in (("iso", "Isometrisch"), ("front", "Vorne"), ("back", "Hinten"), ("left", "Links"),
+                        ("right", "Rechts"), ("top", "Oben"), ("bottom", "Unten")):
+            b = ribbon_button(txt, nm)
+            b.clicked.connect(lambda _=False, n=nm: self.viewer.view(n))
+            views.append(b)
+        fit = ribbon_button("Einpassen", "fit", "Ganzes Modell zeigen")
+        fit.clicked.connect(lambda: self._fit())
+        geo = ribbon_button("Geometrie", "select", "Geometrie und Randbedingungen zeigen")
+        geo.clicked.connect(lambda: self._show_geometry(reset_camera=False))
+        res = ribbon_button("Ergebnis", "result", "Ergebnis zeigen")
+        res.clicked.connect(lambda: self._show_result())
+        edges = ribbon_button("Netzlinien", "edges", "Netzlinien ein/aus")
+        edges.clicked.connect(lambda: (self.chk_mesh_edges if self.viewer.mode == "geometry"
+                                       else self.chk_redges).toggle())
+        self.btn_persp = ribbon_button("Perspektive", "persp", "Perspektivische Darstellung (mit Fluchtpunkt)",
+                                       checkable=True)
+        self.btn_ortho = ribbon_button("Parallel", "ortho", "Parallele (orthografische) Darstellung – maßhaltig, "
+                                       "wie Zeichnungsansichten", checkable=True)
+        self._proj_group = QButtonGroup(self)
+        self._proj_group.setExclusive(True)
+        self._proj_group.addButton(self.btn_persp, 0)
+        self._proj_group.addButton(self.btn_ortho, 1)
+        self.btn_persp.clicked.connect(lambda: self._set_projection(False))
+        self.btn_ortho.clicked.connect(lambda: self._set_projection(True))
+        return self._ribbon_page(ribbon_group("Ausrichtung", sel, *views), vsep(),
+                                 ribbon_group("Zoom", fit), vsep(),
+                                 ribbon_group("Projektion", self.btn_persp, self.btn_ortho), vsep(),
+                                 ribbon_group("Anzeige", geo, res, edges))
+
+    def _set_projection(self, parallel: bool, save=True):
+        self.viewer.set_projection(parallel)
+        for b, on in ((self.btn_persp, not parallel), (self.btn_ortho, parallel)):
+            b.blockSignals(True)
+            b.setChecked(on)
+            b.blockSignals(False)
+        vb = getattr(self, "btn_proj", None)
+        if vb is not None:
+            vb.setIcon(icon("ortho" if parallel else "persp"))
+            vb.setToolTip(("Parallel" if parallel else "Perspektivisch") + " – klicken zum Umschalten (P)")
+        if save:
+            from .. import settings
+            settings.set("parallel_projection", bool(parallel))
+            self.log(f"Projektion: {'parallel' if parallel else 'perspektivisch'}")
+
+    def _fit(self):
+        self.viewer.plotter.reset_camera()
+        self.viewer.plotter.render()
+
+    # ------------------------------------------------------- Seitenpanels
     def _build_left(self):
+        pf, pl, _ = panel("Studie", "project")
+        pf.setMinimumWidth(280)
         sc = QScrollArea()
         sc.setWidgetResizable(True)
-        sc.setMinimumWidth(350)
-        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sc.setFrameShape(QFrame.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 0, 6, 0)
-        lay.setSpacing(12)
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(0)
         sc.setWidget(w)
+        pl.addWidget(sc, 1)
 
         # --- Studie
         c, cl = card("Studie")
@@ -303,7 +602,7 @@ class MainWindow(QMainWindow):
             am.addAction(STUDY_NAMES[k], lambda k=k: self.new_study(k))
         add.clicked.connect(lambda: am.exec(add.mapToGlobal(add.rect().bottomLeft())))
         dele = button("", "trash", round_=True, tip="Studie löschen")
-        dele.clicked.connect(self.delete_study)
+        dele.clicked.connect(lambda: self.delete_study())
         row.addWidget(add)
         row.addWidget(dele)
         cl.addLayout(row)
@@ -313,28 +612,25 @@ class MainWindow(QMainWindow):
 
         # --- Werkstoff
         c, cl = card("Werkstoff")
-        g = QGridLayout()
+        g = QFormLayout()
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(6)
-        g.addWidget(QLabel("Körper"), 0, 0)
         self.cmb_body = QComboBox()
         self.cmb_body.currentIndexChanged.connect(self._refresh_material)
-        g.addWidget(self.cmb_body, 0, 1)
-        g.addWidget(QLabel("Werkstoff"), 1, 0)
+        g.addRow(QLabel("Körper"), self.cmb_body)
         self.cmb_mat = QComboBox()
         self.cmb_mat.setMaxVisibleItems(25)
         self._fill_material_combo()
         self.cmb_mat.activated.connect(self._on_material_chosen)
-        g.addWidget(self.cmb_mat, 1, 1)
-        g.addWidget(QLabel("Druckrichtung"), 2, 0)
-        self.lbl_build = g.itemAtPosition(2, 0).widget()
+        g.addRow(QLabel("Werkstoff"), self.cmb_mat)
+        self.lbl_build = QLabel("Druckrichtung")
         self.cmb_build = QComboBox()
         self.cmb_build.addItems(["X  (Layer in YZ-Ebene)", "Y  (Layer in XZ-Ebene)", "Z  (Layer in XY-Ebene)"])
         self.cmb_build.setCurrentIndex(2)
         self.cmb_build.setToolTip("Aufbaurichtung beim Drucken im Koordinatensystem des CAD-Modells.\n"
                                   "Die Layer liegen senkrecht dazu.")
         self.cmb_build.currentIndexChanged.connect(self._on_build_axis)
-        g.addWidget(self.cmb_build, 2, 1)
+        g.addRow(self.lbl_build, self.cmb_build)
         cl.addLayout(g)
         f = QFormLayout()
         f.setHorizontalSpacing(8)
@@ -378,7 +674,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.btn_add_bc)
         row.addStretch(1)
         rm = button("", "trash", round_=True, tip="Ausgewählte Randbedingung löschen")
-        rm.clicked.connect(self.delete_bc)
+        rm.clicked.connect(lambda: self.delete_bc())
         row.addWidget(rm)
         cl.addLayout(row)
         self.lst_bc = QListWidget()
@@ -428,7 +724,7 @@ class MainWindow(QMainWindow):
         self.sp_fine.setCurrentIndex(1)
         f.addRow(self.chk_auto, self.sp_fine)
         f.addRow(QLabel("Elementgröße"), self.sp_size)
-        f.addRow(QLabel("Elemente je 360° Krümmung"), self.sp_curv)
+        f.addRow(QLabel("Elemente je 360°"), self.sp_curv)
         cl.addLayout(f)
         self.chk_mesh_edges = QCheckBox("Netzlinien anzeigen")
         self.chk_mesh_edges.toggled.connect(lambda _: self._show_geometry(reset_camera=False))
@@ -437,91 +733,59 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.lbl_mesh)
         lay.addWidget(c)
         lay.addStretch(1)
-        return sc
+        make_shrinkable(w)
+        return pf
 
     def _build_viewbar(self):
         bar = QFrame()
-        bar.setObjectName("card")
+        bar.setObjectName("viewbar")
         l = QHBoxLayout(bar)
-        l.setContentsMargins(10, 6, 10, 6)
-        l.setSpacing(6)
-        for name, tip in (("iso", "Isometrisch"), ("front", "Vorne"), ("top", "Oben"), ("fit", "Einpassen")):
+        l.setContentsMargins(8, 3, 8, 3)
+        l.setSpacing(2)
+        for name, tip, fn in (("cube", "Ansichtsauswahl (Leertaste)", self._space),
+                              ("iso", "Isometrisch", lambda: self.viewer.view("iso")),
+                              ("fit", "Einpassen", self._fit),
+                              ("front", "Vorne", lambda: self.viewer.view("front")),
+                              ("top", "Oben", lambda: self.viewer.view("top")),
+                              ("right", "Rechts", lambda: self.viewer.view("right")),
+                              ("persp", "Projektion umschalten (P)",
+                               lambda: self._set_projection(not self.viewer.parallel)),
+                              (None, None, None),
+                              ("select", "Geometrie und Randbedingungen", lambda: self._show_geometry(False)),
+                              ("result", "Ergebnis", lambda: self._show_result()),
+                              ("clear", "Auswahl aufheben (Esc)", self._clear_selection),
+                              ("camera", "Bild speichern", self.save_screenshot)):
+            if name is None:
+                s = QFrame()
+                s.setProperty("class", "vsep")
+                l.addWidget(s)
+                continue
             b = button("", name, round_=True, tip=tip)
-            b.clicked.connect(lambda _=False, n=name: self.viewer.view(n) if n != "fit"
-                              else (self.viewer.plotter.reset_camera(), self.viewer.plotter.render()))
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
             l.addWidget(b)
-        b = button("", "front", round_=True, tip="Rechts")
-        b.clicked.connect(lambda: self.viewer.view("right"))
-        l.addWidget(b)
-        clr = button("Auswahl leeren", "clear", tip="Esc")
-        clr.clicked.connect(self._clear_selection)
-        l.addWidget(clr)
-        self.btn_geo = button("Geometrie", "select", tip="Zur Geometrie / Randbedingungen")
-        self.btn_geo.clicked.connect(lambda: self._show_geometry(reset_camera=False))
-        l.addWidget(self.btn_geo)
-        self.probe_label = QLabel("")
-        self.probe_label.setProperty("class", "hint")
-        l.addWidget(self.probe_label, 1)
-        shot = button("", "camera", round_=True, tip="Bild speichern")
-        shot.clicked.connect(self.save_screenshot)
-        l.addWidget(shot)
-        return bar
-
-    def _build_resultbar(self):
-        bar = QFrame()
-        bar.setObjectName("card")
-        self.resultbar = bar
-        l = QHBoxLayout(bar)
-        l.setContentsMargins(14, 8, 10, 8)
-        l.setSpacing(8)
-        t = QLabel("Ergebnis")
-        t.setProperty("class", "cardTitle")
-        l.addWidget(t)
-        self.cmb_field = QComboBox()
-        self.cmb_field.setMinimumWidth(250)
-        self.cmb_field.currentIndexChanged.connect(lambda _: self._show_result())
-        l.addWidget(self.cmb_field)
-        self.cmb_mode = QComboBox()
-        self.cmb_mode.setMinimumWidth(170)
-        self.cmb_mode.hide()
-        self.cmb_mode.currentIndexChanged.connect(lambda _: self._show_result())
-        l.addWidget(self.cmb_mode)
-        l.addWidget(QLabel("Verformung"))
-        self.cmb_scale = QComboBox()
-        self.cmb_scale.addItems(["Automatisch", "Unverformt", "1 : 1", "10 ×", "100 ×", "1000 ×"])
-        self.cmb_scale.currentIndexChanged.connect(lambda _: self._show_result())
-        l.addWidget(self.cmb_scale)
-        self.chk_undeformed = QCheckBox("Umriss")
-        self.chk_undeformed.toggled.connect(lambda _: self._show_result())
-        l.addWidget(self.chk_undeformed)
-        self.chk_banded = QCheckBox("Stufen")
-        self.chk_banded.setChecked(True)
-        self.chk_banded.toggled.connect(lambda _: self._show_result())
-        l.addWidget(self.chk_banded)
-        self.chk_redges = QCheckBox("Netz")
-        self.chk_redges.toggled.connect(lambda _: self._show_result())
-        l.addWidget(self.chk_redges)
-        l.addStretch(1)
-        self.btn_anim = button("Animieren", "anim")
-        self.btn_anim.setCheckable(True)
-        self.btn_anim.toggled.connect(self._toggle_anim)
-        l.addWidget(self.btn_anim)
-        exp = button("Export", "export", tip="Ergebnis als VTU (ParaView) oder CSV")
-        em = QMenu(exp)
-        em.addAction("VTU für ParaView …", self.export_vtu)
-        em.addAction("Knotenwerte als CSV …", self.export_csv)
-        exp.clicked.connect(lambda: em.exec(exp.mapToGlobal(exp.rect().bottomLeft())))
-        l.addWidget(exp)
-        bar.setEnabled(False)
+            if name == "persp":
+                self.btn_proj = b
         return bar
 
     def _build_right(self):
-        w = QFrame()
-        w.setObjectName("card")
-        w.setMinimumWidth(300)
-        l = QVBoxLayout(w)
-        l.setContentsMargins(12, 12, 12, 12)
+        pf, pl, _ = panel("Auswertung", "result")
+        pf.setMinimumWidth(270)
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setContentsMargins(8, 6, 8, 8)
         tabs = QTabWidget()
+        self.right_tabs = tabs
+        self.assess_area = QScrollArea()
+        self.assess_area.setWidgetResizable(True)
+        self.assess_area.setFrameShape(QFrame.NoFrame)
+        self.assess_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        aw = QWidget()
+        self.assess_lay = QVBoxLayout(aw)
+        self.assess_lay.setContentsMargins(4, 8, 4, 8)
+        self.assess_lay.setSpacing(10)
+        self.assess_area.setWidget(aw)
+        tabs.addTab(self.assess_area, "Bewertung")
         self.tbl_summary = QTableWidget(0, 2)
         self.tbl_summary.horizontalHeader().setVisible(False)
         self.tbl_summary.verticalHeader().setVisible(False)
@@ -531,12 +795,191 @@ class MainWindow(QMainWindow):
         self.tbl_summary.setWordWrap(True)
         self.tbl_summary.setShowGrid(False)
         self.tbl_summary.setAlternatingRowColors(True)
-        tabs.addTab(self.tbl_summary, "Ergebnis")
+        tabs.addTab(self.tbl_summary, "Werte")
         self.txt_log = QPlainTextEdit()
         self.txt_log.setReadOnly(True)
         tabs.addTab(self.txt_log, "Protokoll")
-        l.addWidget(tabs)
-        return w
+        il.addWidget(tabs)
+        pl.addWidget(inner, 1)
+        self._show_assessment(None)
+        return pf
+
+    def _build_timeline(self):
+        bar = QFrame()
+        bar.setObjectName("timeline")
+        bar.setFixedHeight(46)
+        l = QHBoxLayout(bar)
+        l.setContentsMargins(14, 4, 18, 4)
+        l.setSpacing(4)
+        t = QLabel("Animation")
+        t.setProperty("class", "panelTitle")
+        l.addWidget(t)
+        l.addSpacing(10)
+        self.btn_first = button("", "first", round_=True, tip="Unbelastet (0 %)")
+        self.btn_prev = button("", "prev", round_=True, tip="Schritt zurück")
+        self.btn_anim = button("", "play", round_=True, tip="Animation abspielen / anhalten")
+        self.btn_anim.setCheckable(True)
+        self.btn_next = button("", "next", round_=True, tip="Schritt vor")
+        self.btn_last = button("", "last", round_=True, tip="Volle Last (100 %)")
+        for b in (self.btn_first, self.btn_prev, self.btn_anim, self.btn_next, self.btn_last):
+            b.setFocusPolicy(Qt.NoFocus)
+            l.addWidget(b)
+        self.btn_anim.toggled.connect(self._toggle_anim)
+        self.btn_first.clicked.connect(lambda: self._seek(0.0))
+        self.btn_last.clicked.connect(lambda: self._seek(1.0))
+        self.btn_prev.clicked.connect(lambda: self._seek(self.viewer.frame - 0.05))
+        self.btn_next.clicked.connect(lambda: self._seek(self.viewer.frame + 0.05))
+        l.addSpacing(10)
+        self.sld_time = QSlider(Qt.Horizontal)
+        self.sld_time.setRange(0, 100)
+        self.sld_time.setValue(100)
+        self.sld_time.setCursor(Qt.PointingHandCursor)
+        self.sld_time.setFocusPolicy(Qt.NoFocus)
+        self.sld_time.valueChanged.connect(self._on_slider)
+        l.addWidget(self.sld_time, 1)
+        l.addSpacing(10)
+        self.lbl_time = QLabel("Last 100 %")
+        self.lbl_time.setObjectName("timeLabel")
+        l.addWidget(self.lbl_time)
+        self.timeline = bar
+        bar.setEnabled(False)
+        return bar
+
+    def _build_statusbar(self):
+        bar = QFrame()
+        bar.setObjectName("statusbar")
+        bar.setFixedHeight(26)
+        l = QHBoxLayout(bar)
+        l.setContentsMargins(14, 0, 14, 0)
+        self.probe_label = QLabel("")
+        l.addWidget(self.probe_label, 1)
+        l.addWidget(QLabel("Leertaste: Ansichtsauswahl   ·   P: Perspektive/Parallel   ·   F5: Rechnen   ·   "
+                           "Esc: Auswahl aufheben"))
+        return bar
+
+    # ------------------------------------------------------ Bewertung
+    def _show_assessment(self, a):
+        lay = self.assess_lay
+        while lay.count():
+            it = lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        if a is None:
+            lay.addWidget(hint("Noch kein Ergebnis. Nach dem Rechnen steht hier in Klartext, ob das Bauteil "
+                               "hält, knapp ist oder deutlich überdimensioniert."))
+            lay.addStretch(1)
+            return
+        v = QFrame()
+        v.setObjectName("verdict")
+        v.setStyleSheet(f"QFrame#verdict {{ border-left: 4px solid {a.color}; }}")
+        vl = QVBoxLayout(v)
+        vl.setContentsMargins(14, 10, 12, 12)
+        vl.setSpacing(4)
+        b = QLabel(a.badge.upper())
+        b.setObjectName("verdictBadge")
+        b.setStyleSheet(f"color: {a.color};")
+        h = QLabel(a.headline)
+        h.setObjectName("verdictHead")
+        h.setWordWrap(True)
+        t = QLabel(a.conclusion)
+        t.setObjectName("verdictText")
+        t.setWordWrap(True)
+        for w in (b, h, t):
+            vl.addWidget(w)
+        lay.addWidget(v)
+        for f in a.findings:
+            from ..interpret import LEVELS
+            col = LEVELS[f.level][1]
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(2, 0, 0, 0)
+            rl.setSpacing(8)
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color: {col}; font-size: 13px;")
+            dot.setAlignment(Qt.AlignTop)
+            rl.addWidget(dot)
+            col_w = QWidget()
+            cl = QVBoxLayout(col_w)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(1)
+            tt = QLabel(f.title)
+            tt.setProperty("class", "findingTitle")
+            tt.setWordWrap(True)
+            tx = QLabel(f.text)
+            tx.setProperty("class", "findingText")
+            tx.setWordWrap(True)
+            cl.addWidget(tt)
+            cl.addWidget(tx)
+            rl.addWidget(col_w, 1)
+            lay.addWidget(row)
+        pdf = button("PDF-Bericht erstellen", "pdf")
+        pdf.clicked.connect(lambda: self.export_pdf())
+        lay.addWidget(pdf, 0, Qt.AlignLeft)
+        lay.addStretch(1)
+
+    def _bc_nodes(self, r) -> dict:
+        out = {}
+        for b in self.study.bcs:
+            if b.enabled and b.kind in ("fixed", "displacement", "force", "pressure", "bolt"):
+                s = set()
+                for f in list(b.faces) + list(b.faces2):
+                    t = r.mesh.face_tris.get(f)
+                    if t is not None:
+                        s.update(int(x) for x in t.ravel())
+                out[b.label()] = s
+        return out
+
+    # ------------------------------------------------------ Tastatur
+    def _space(self):
+        if self.geo is None:
+            return
+        self.btn_anim.setChecked(False)
+        self.viewer.toggle_view_selector()
+
+    def _escape(self):
+        if self.viewer.view_selector_visible():
+            self.viewer.hide_view_selector()
+        else:
+            self._clear_selection()
+
+    # ------------------------------------------------------ Animation
+    def _toggle_anim(self, on):
+        self.btn_anim.setIcon(icon("pause" if on else "play"))
+        if on:
+            if self.viewer.mode != "result":
+                self._show_result()
+            if not self.viewer.can_animate():
+                self.btn_anim.setChecked(False)
+                return
+            self.viewer.start_animation()
+        else:
+            self.viewer.stop_animation()
+
+    def _seek(self, f):
+        self.btn_anim.setChecked(False)
+        f = min(max(f, 0.0), 1.0)
+        self.viewer.set_frame(f)
+        self._on_anim_frame(f)
+
+    def _on_slider(self, v):
+        if self._sync:
+            return
+        self.btn_anim.setChecked(False)
+        self.viewer.set_frame(v / 100)
+        self._time_label(v / 100)
+
+    def _on_anim_frame(self, f):
+        self._sync = True
+        self.sld_time.setValue(int(round(f * 100)))
+        self._sync = False
+        self._time_label(f)
+
+    def _time_label(self, f):
+        r = self._current_result()
+        if r is not None and r.kind == MODAL:
+            self.lbl_time.setText(f"Ausschlag {np.sin(np.pi * (f - 0.5)) * 100:+.0f} %")
+        else:
+            self.lbl_time.setText(f"Last {f * 100:.0f} %")
 
     # ------------------------------------------------------------- Helfer
     @property
@@ -588,6 +1031,7 @@ class MainWindow(QMainWindow):
             return
         p, _ = QFileDialog.getOpenFileName(self, "CAD-Datei öffnen", os.path.dirname(self.cad_path), FILE_FILTER)
         if p:
+            self.project_path = ""          # neues Modell = neues Projekt
             self.load_cad(p, keep_studies=False)
 
     def load_cad(self, path, keep_studies=False, then=None):
@@ -609,7 +1053,7 @@ class MainWindow(QMainWindow):
             for s in self.studies:
                 s.cad_path = geo.path
             self.selection.clear()
-            self.setWindowTitle(f"FEMSim – {os.path.basename(geo.path)}")
+            self._update_title()
             x0, y0, z0, x1, y1, z1 = geo.bbox
             self.log(f"Geladen: {os.path.basename(geo.path)} – {len(geo.volumes)} Körper, {len(geo.faces)} Flächen, "
                      f"{x1 - x0:.2f} × {y1 - y0:.2f} × {z1 - z0:.2f} mm")
@@ -628,43 +1072,63 @@ class MainWindow(QMainWindow):
             settings.set("solidcraft_cli", p)
             self.log(f"SolidCraft-CLI: {p}")
 
+    def _update_title(self):
+        if self.project_path:
+            name = os.path.basename(self.project_path)
+        elif self.cad_path:
+            name = os.path.basename(self.cad_path)
+        else:
+            name = "Ohne Titel"
+        self.doc_tab.setText(name)
+        self.setWindowTitle(f"SimCraft – {name}")
+
     def save_project(self, ask=False):
-        if not self.project_path or ask:
-            p, _ = QFileDialog.getSaveFileName(self, "Projekt speichern", self.project_path or
-                                               os.path.splitext(self.cad_path)[0] + ".femsim",
-                                               "FEMSim-Projekt (*.femsim)")
+        if not self.cad_path:
+            QMessageBox.information(self, "Nichts zu speichern", "Bitte zuerst eine CAD-Datei öffnen.")
+            return
+        if not self.project_path or ask or not self.project_path.lower().endswith(proj.EXT):
+            start = self.project_path if self.project_path.lower().endswith(proj.EXT) else \
+                os.path.splitext(self.project_path or self.cad_path)[0] + proj.EXT
+            p, _ = QFileDialog.getSaveFileName(self, "Projekt speichern", start, "SimCraft-Projekt (*.simcraft)")
             if not p:
                 return
+            if not p.lower().endswith(proj.EXT):
+                p += proj.EXT
             self.project_path = p
         d = {"version": __version__, "cad_path": self.cad_path,
              "mesh": {"auto": self.chk_auto.isChecked(), "size": self.sp_size.value(),
                       "fine": self.sp_fine.currentIndex(), "curvature": self.sp_curv.value()},
              "studies": [json.loads(s.to_json()) for s in self.studies], "current": self.cur}
-        with open(self.project_path, "w", encoding="utf-8") as f:
-            json.dump(d, f, indent=2, ensure_ascii=False)
-        self.log(f"Projekt gespeichert: {self.project_path}")
+        try:
+            proj.save(self.project_path, d, self.cad_path)
+        except OSError as ex:
+            self._error("Speichern fehlgeschlagen", str(ex))
+            return
+        self.log(f"Projekt gespeichert (mit eingebettetem CAD-Modell): {self.project_path}")
         self._set_status("Projekt gespeichert")
+        self._update_title()
 
     def open_project(self, p=None):
         if self._busy():
             return
         if not p:
-            p, _ = QFileDialog.getOpenFileName(self, "Projekt öffnen", "", "FEMSim-Projekt (*.femsim)")
+            p, _ = QFileDialog.getOpenFileName(self, "Projekt öffnen", os.path.dirname(self.project_path),
+                                               proj.FILTER)
         if not p:
             return
-        with open(p, encoding="utf-8") as f:
-            d = json.load(f)
-        cad = d.get("cad_path", "")
-        if not os.path.isfile(cad):
-            alt = os.path.join(os.path.dirname(p), os.path.basename(cad))
-            if os.path.isfile(alt):
-                cad = alt
-            else:
-                QMessageBox.warning(self, "CAD fehlt", f"CAD-Datei nicht gefunden:\n{cad}\nBitte neu auswählen.")
-                cad, _ = QFileDialog.getOpenFileName(self, "CAD-Datei", "", FILE_FILTER)
-                if not cad:
-                    return
-        self.project_path = p
+        try:
+            d, cad = proj.load(p)
+        except Exception as ex:  # noqa: BLE001
+            self._error("Projekt nicht lesbar", f"{os.path.basename(p)}: {ex}")
+            return
+        if not cad:
+            QMessageBox.warning(self, "CAD fehlt", f"CAD-Datei nicht gefunden:\n{d.get('cad_path', '')}\n"
+                                "Bitte neu auswählen.")
+            cad, _ = QFileDialog.getOpenFileName(self, "CAD-Datei", "", FILE_FILTER)
+            if not cad:
+                return
+        # alte .femsim-Projekte werden beim naechsten Speichern als .simcraft angelegt
+        self.project_path = p if p.lower().endswith(proj.EXT) else ""
         self.studies = [Study.from_json(json.dumps(s)) for s in d["studies"]] or [Study()]
         self.cur = min(d.get("current", 0), len(self.studies) - 1)
         m = d.get("mesh", {})
@@ -674,11 +1138,27 @@ class MainWindow(QMainWindow):
         self.sp_curv.setValue(m.get("curvature", 12))
         self.load_cad(cad, keep_studies=True)
 
+    def register_file_type(self):
+        if not getattr(sys, "frozen", False):
+            QMessageBox.information(self, "Dateityp", "Nur in der fertigen SimCraft.exe verfügbar.")
+            return
+        exe = sys.executable
+        ico = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(exe)), "simcraft.ico")
+        try:
+            proj.register_file_type(exe, ico)
+        except Exception as ex:  # noqa: BLE001
+            self._error("Dateityp", str(ex))
+            return
+        self.log(f".simcraft-Dateien öffnen jetzt mit {exe} (nur für diesen Benutzer)")
+        QMessageBox.information(self, "Dateityp", ".simcraft-Projekte öffnen sich jetzt per Doppelklick mit "
+                                f"SimCraft.\n\n{exe}\n\nWird der Ordner verschoben, einfach erneut ausführen.")
+
     def about(self):
-        QMessageBox.about(self, "Über FEMSim",
-                          f"<b>FEMSim {__version__}</b><br>Lineare FEM: Statik, Modal, stationäre Thermik.<br>"
+        QMessageBox.about(self, "Über SimCraft",
+                          f"<b>SimCraft {__version__}</b><br>Lineare FEM: Statik, Modal, stationäre Thermik.<br>"
                           "Quadratische Tetraeder (Tet10), Löser Intel MKL PARDISO (mehrkernig), "
-                          "Vernetzung gmsh/OpenCASCADE.<br><br>Einheiten: mm, N, MPa, s, °C, W.")
+                          "Vernetzung gmsh/OpenCASCADE.<br><br>Einheiten: mm, N, MPa, s, °C, W.<br>"
+                          "Projekte: .simcraft (enthält das CAD-Modell).")
 
     # ========================================================== Studien
     def new_study(self, kind):
@@ -736,6 +1216,12 @@ class MainWindow(QMainWindow):
                 if k == "bolt":
                     self.menu_bc.addSeparator()
                 self.menu_bc.addAction(name, lambda k=k: self.add_bc(k))
+        for k, b in self._bc_btns.items():
+            b.setVisible(st.kind in BC_TYPES[k][1])
+        for g, s, kinds in self._bc_groups:
+            vis = any(st.kind in BC_TYPES[k][1] for k in kinds)
+            g.setVisible(vis)
+            s.setVisible(vis)
         self._updating = False
         self._refresh_material()
         self._refresh_bc_list()
@@ -744,7 +1230,10 @@ class MainWindow(QMainWindow):
             self._fill_result_ui(r)
         else:
             self.resultbar.setEnabled(False)
+            self.timeline.setEnabled(False)
             self.tbl_summary.setRowCount(0)
+            self.assessment = None
+            self._show_assessment(None)
             if self.viewer.mode == "result":
                 self._show_geometry(reset_camera=False)
 
@@ -1238,30 +1727,36 @@ class MainWindow(QMainWindow):
         self._build_bc_editor(None)
         self._update_face_colors()
 
-    def _update_face_colors(self):
-        if self.viewer.mode != "geometry":
-            return
-        cur = self._current_bc()
+    def _bc_face_colors(self, cur=None, selection=True) -> dict:
+        """Flaeche -> Farbe der Randbedingung (markierte kraeftig, uebrige gedaempft)."""
         colors = {}
+
         def mix(c):
             return tuple(int(0.6 * x + 0.4 * y) for x, y in zip(c, style.FACE_BASE))
+        damp = mix if cur is not None or selection else (lambda c: c)
         for b in self.study.bcs:
             if b.enabled and b.kind in FACE_TYPES and b is not cur:
                 if b.kind == "force" and b.apply == "point":
                     continue
                 c = style.BC_COLORS.get(b.kind, (200, 200, 200))
                 for f in b.faces:
-                    colors[f] = mix(c)
+                    colors[f] = damp(c)
                 for f in b.faces2:
-                    colors[f] = mix(style.BC_COLORS["bolt2"])
+                    colors[f] = damp(style.BC_COLORS["bolt2"])
         if cur is not None and cur.kind in FACE_TYPES and not (cur.kind == "force" and cur.apply == "point"):
             for f in cur.faces:
                 colors[f] = style.BC_COLORS.get(cur.kind, style.FACE_SELECTED)
             for f in cur.faces2:
                 colors[f] = style.BC_COLORS["bolt2"]
-        for f in self.selection:
-            colors[f] = style.FACE_SELECTED
-        self.viewer.set_face_colors(colors)
+        if selection:
+            for f in self.selection:
+                colors[f] = style.FACE_SELECTED
+        return colors
+
+    def _update_face_colors(self):
+        if self.viewer.mode != "geometry":
+            return
+        self.viewer.set_face_colors(self._bc_face_colors(self._current_bc()))
         self._draw_overlays()
 
     # ------------------------------------------------- Symbole + Legende
@@ -1292,21 +1787,16 @@ class MainWindow(QMainWindow):
         u, cnt = np.unique(e, axis=0, return_counts=True)
         return u[cnt == 1]
 
-    def _draw_overlays(self):
-        """Kraftpfeile, Schrauben, Schweissnaehte und Farblegende im Geometrie-Modus."""
+    def _overlay_items(self, cur=None):
+        """Symbole der Randbedingungen: ([(name, mesh, kwargs)], [(name, punkte, texte)], legende)."""
         import pyvista as pv
-        pl = self.viewer.plotter
-        for name in list(pl.actors):
-            if name.startswith("ov_"):
-                pl.remove_actor(name, render=False)
-        if self.viewer.mode != "geometry" or not self.geo:
-            return
+        items, labels, legend = [], [], {}
+        if not self.geo:
+            return items, labels, []
         pts, tris = self._surface()
         if pts is None:
-            return
+            return items, labels, []
         diag = self.geo.diagonal
-        legend = {}
-        cur = self._current_bc()
         for i, b in enumerate(self.study.bcs):
             if not b.enabled:
                 continue
@@ -1318,7 +1808,7 @@ class MainWindow(QMainWindow):
                 if b.apply == "point":
                     anchor = np.asarray(b.point, dtype=float)
                     _, nrm = self._faces_info(pts, tris, b.faces)
-                    pl.add_mesh(pv.Sphere(radius=0.012 * diag, center=anchor), color=rgb, name=f"ov_pt{i}")
+                    items.append((f"ov_pt{i}", pv.Sphere(radius=0.012 * diag, center=anchor), dict(color=rgb)))
                 else:
                     anchor, nrm = self._faces_info(pts, tris, b.faces)
                 if anchor is None:
@@ -1333,14 +1823,14 @@ class MainWindow(QMainWindow):
                     continue
                 d = d / np.linalg.norm(d)
                 L = 0.16 * diag * (1.25 if b is cur else 1.0)
-                pl.add_mesh(pv.Arrow(start=anchor - d * L, direction=d, scale=L, tip_length=0.28,
-                                     tip_radius=0.09, shaft_radius=0.035), color=rgb, name=f"ov_f{i}")
+                items.append((f"ov_f{i}", pv.Arrow(start=anchor - d * L, direction=d, scale=L, tip_length=0.28,
+                                                    tip_radius=0.09, shaft_radius=0.035), dict(color=rgb)))
             elif b.kind == "bolt" and (b.faces or b.faces2):
                 legend.setdefault("Schraube Kopfseite", col)
                 if b.faces2:
                     legend.setdefault("Schraube Mutterseite", style.BC_COLORS["bolt2"])
-                ca, na = self._faces_info(pts, tris, b.faces)
-                cb_, nb = self._faces_info(pts, tris, b.faces2)
+                ca, _ = self._faces_info(pts, tris, b.faces)
+                cb_, _ = self._faces_info(pts, tris, b.faces2)
                 if ca is None or cb_ is None:
                     continue
                 bp = cn.bolt_props(b.bolt_size, b.bolt_grade)
@@ -1349,11 +1839,9 @@ class MainWindow(QMainWindow):
                 if Lb < 1e-9:
                     continue
                 r = max(bp["d"] / 2, 0.004 * diag)
-                pl.add_mesh(pv.Cylinder(center=(ca + cb_) / 2, direction=axis, radius=r, height=Lb + 2 * r),
-                            color=rgb, name=f"ov_b{i}", opacity=0.95)
-                pl.add_point_labels([cb_], [f"{b.bolt_size} {b.bolt_grade}"], font_size=11, text_color="white",
-                                    shape_color=style.LEGEND_BG, shape_opacity=0.85, show_points=False,
-                                    always_visible=True, name=f"ov_bl{i}", shape="rounded_rect", margin=4)
+                items.append((f"ov_b{i}", pv.Cylinder(center=(ca + cb_) / 2, direction=axis, radius=r,
+                                                       height=Lb + 2 * r), dict(color=rgb, opacity=0.95)))
+                labels.append((f"ov_bl{i}", [cb_], [f"{b.bolt_size} {b.bolt_grade}"]))
             elif b.kind == "weld" and len(b.volumes) >= 2:
                 fs = [f for f, vs in self.geo.face_vols.items() if b.volumes[0] in vs and b.volumes[1] in vs]
                 if not fs:
@@ -1363,15 +1851,43 @@ class MainWindow(QMainWindow):
                 e = self._perimeter(pts, t)
                 if e.size:
                     lines = np.hstack([np.full((e.shape[0], 1), 2), e]).ravel()
-                    pl.add_mesh(pv.PolyData(pts, lines=lines), color=rgb, line_width=6,
-                                render_lines_as_tubes=True, name=f"ov_w{i}")
+                    items.append((f"ov_w{i}", pv.PolyData(pts, lines=lines).tube(radius=0.004 * diag),
+                                  dict(color=rgb)))
+        return items, labels, list(legend.items())
+
+    def _draw_overlays(self):
+        """Kraftpfeile, Schrauben, Schweissnaehte und Farblegende im Geometrie-Modus."""
+        pl = self.viewer.plotter
+        for name in list(pl.actors):
+            if name.startswith("ov_"):
+                pl.remove_actor(name, render=False)
+        if self.viewer.mode != "geometry" or not self.geo:
+            return
+        items, labels, legend = self._overlay_items(self._current_bc())
+        for name, m, kw in items:
+            pl.add_mesh(m, name=name, **kw)
+        for name, p, t in labels:
+            pl.add_point_labels(p, t, font_size=11, text_color="white", shape_color=style.LEGEND_BG,
+                                shape_opacity=0.85, show_points=False, always_visible=True, name=name,
+                                shape="rounded_rect", margin=4)
         if self.selection:
-            legend["Auswahl"] = style.FACE_SELECTED
-        self.viewer.set_legend(list(legend.items()))
+            legend.append(("Auswahl", style.FACE_SELECTED))
+        self.viewer.set_legend(legend)
         pl.render()
+
+    def _report_setup(self) -> dict:
+        """Szene der Ausgangslage fuer den PDF-Bericht (ohne Auswahl-Hervorhebung)."""
+        if self.mesh is not None:
+            pts, tris = self.mesh.nodes, {f: tri6_to_tri3(t) for f, t in self.mesh.face_tris.items()}
+        else:
+            pts, tris = self.preview
+        items, _, legend = self._overlay_items()
+        return {"points": pts, "tris": tris, "face_colors": self._bc_face_colors(None, selection=False),
+                "items": [(m, kw) for _, m, kw in items], "legend": legend}
 
     def _show_geometry(self, reset_camera=False):
         self.btn_anim.setChecked(False)
+        self.timeline.setEnabled(False)
         if self.mesh is not None:
             tris = {f: tri6_to_tri3(t) for f, t in self.mesh.face_tris.items()}
             self.viewer.show_faces(self.mesh.nodes, tris, show_edges=self.chk_mesh_edges.isChecked(),
@@ -1572,6 +2088,19 @@ class MainWindow(QMainWindow):
         self.tbl_summary.resizeRowsToContents()
         self.viewer.prepare_result(r.mesh.nodes, r.mesh.face_tris)
         self._show_result(reset_camera=False)
+        # Bewertung in Klartext
+        try:
+            self.assessment = interpret.assess(r, self.study, self.geo.diagonal if self.geo else 1.0,
+                                               self._bc_nodes(r))
+        except Exception as ex:  # noqa: BLE001  - Bewertung darf die Anzeige nie blockieren
+            self.assessment = None
+            self.log(f"Bewertung nicht möglich: {ex}")
+        self._show_assessment(self.assessment)
+        if fresh:
+            self.right_tabs.setCurrentIndex(0)
+            self._set_ribbon(2)
+            if self.assessment:
+                self.log(f"Bewertung: {self.assessment.headline} – {self.assessment.conclusion}")
 
     def _current_result(self) -> Result | None:
         return self.results.get(id(self.study))
@@ -1607,14 +2136,20 @@ class MainWindow(QMainWindow):
         if r.kind == MODAL:
             title += f"\nMode {self.cmb_mode.currentIndex() + 1}: {r.frequencies[self.cmb_mode.currentIndex()]:.4g} Hz"
         clim, cmap = None, None
+        # linear-elastisch: alle Felder wachsen proportional zur Last, der Sicherheitsfaktor mit 1/Last
+        scaling = "linear" if r.kind == STATIC and name != "Temperaturdifferenz" else "none"
         if "Sicherheitsfaktor" in name:       # rot = kritisch, Skala bis 10 begrenzt
             clim = (0.0, float(min(max(vals.max(), 1.0), 10.0)))
             cmap = style.COLORMAP.reversed()
+            scaling = "inverse" if r.kind == STATIC else "none"
         self.viewer.show_result(vals, title, disp=disp, scale=scale,
                                 show_undeformed=self.chk_undeformed.isChecked(),
                                 banded=self.chk_banded.isChecked(), show_edges=self.chk_redges.isChecked(),
-                                reset_camera=reset_camera, clim=clim, cmap=cmap)
+                                reset_camera=reset_camera, clim=clim, cmap=cmap,
+                                scaling=scaling, anim="osc" if r.kind == MODAL else "load")
         self._draw_result_connectors(r)
+        self.timeline.setEnabled(self.viewer.can_animate())
+        self._on_anim_frame(1.0)
         if self.btn_anim.isChecked():
             self.viewer.start_animation()
 
@@ -1650,15 +2185,47 @@ class MainWindow(QMainWindow):
                             always_visible=True, name="rc_labels", shape="rounded_rect", margin=5)
         pl.render()
 
-    def _toggle_anim(self, on):
-        if on:
-            if self.viewer.mode != "result":
-                self._show_result()
-            self.viewer.start_animation()
-        else:
-            self.viewer.stop_animation()
-
     # ============================================================ Export
+    def export_pdf(self, path=None, open_after=True):
+        r = self._current_result()
+        if r is None:
+            QMessageBox.information(self, "PDF-Bericht", "Bitte zuerst die Studie rechnen.")
+            return None
+        if self._busy():
+            return None
+        if not path:
+            base = os.path.splitext(self.project_path or self.cad_path)[0]
+            path, _ = QFileDialog.getSaveFileName(self, "PDF-Bericht speichern", f"{base} - {self.study.name}.pdf",
+                                                  "PDF (*.pdf)")
+            if not path:
+                return None
+        from ..report import build_pdf
+        self.btn_anim.setChecked(False)
+        self._set_status("Erstelle Bericht …", busy=True)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            a = self.assessment or interpret.assess(r, self.study, self.geo.diagonal, self._bc_nodes(r))
+
+            def log(s):
+                self.log(s)
+                QApplication.processEvents()
+            build_pdf(path, study=self.study, result=r, assessment=a, geo=self.geo, setup=self._report_setup(),
+                      cad_name=os.path.basename(self.cad_path), project_name=os.path.basename(self.project_path),
+                      log=log, parallel=self.viewer.parallel)
+            self._set_status("Bericht gespeichert")
+        except Exception as ex:  # noqa: BLE001
+            self._error("PDF-Bericht", f"{type(ex).__name__}: {ex}\n\n{traceback.format_exc()[-1200:]}")
+            return None
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.progress.hide()
+        if open_after:
+            try:
+                os.startfile(path)
+            except OSError:
+                pass
+        return path
+
     def save_screenshot(self):
         p, _ = QFileDialog.getSaveFileName(self, "Bild speichern", "", "PNG (*.png)")
         if p:

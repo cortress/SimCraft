@@ -71,7 +71,7 @@ def _init():
     gmsh.option.setNumber("General.Verbosity", 2)
     gmsh.option.setNumber("General.NumThreads", os.cpu_count() or 1)
     gmsh.option.setString("Geometry.OCCTargetUnit", "MM")  # alles in mm
-    gmsh.model.add("femsim")
+    gmsh.model.add("simcraft")
 
 
 def load_cad(path: str) -> Geometry:

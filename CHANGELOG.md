@@ -1,0 +1,72 @@
+# Änderungen
+
+Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
+bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
+
+## 0.3.0 – 2026-12-09 · „SimCraft“
+
+**Umbenennung FEMSim → SimCraft**
+- Paket `src/femsim` → `src/simcraft`, `femsim_app.py` → `simcraft_app.py`, `build/femsim.spec` → `build/simcraft.spec`,
+  EXE `dist\SimCraft\SimCraft.exe`, App-ID `SimCraft.SimCraft`, Einstellungen unter `%APPDATA%\SimCraft`.
+- GitHub-Repo heißt weiterhin `cortress/FEMSim` (Umbenennen nur auf github.com möglich).
+
+**Projektdatei `.simcraft`** (`src/simcraft/project.py`)
+- ZIP mit `project.json` (Studien, Lasten, Werkstoffe, Netz) und `cad/<datei>` – das CAD ist eingebettet,
+  die Datei allein genügt zum Weitergeben. Beim Öffnen wird das CAD nach `%LOCALAPPDATA%\SimCraft\projekte\<sha1>` entpackt.
+- Speichern atomar (temporäre Datei + `os.replace`). Alte `.femsim`-JSON-Projekte werden weiter gelesen.
+- *Datei › .simcraft-Dateien mit SimCraft öffnen*: Dateizuordnung pro Benutzer (HKCU), nur aus der EXE heraus.
+
+**Bewertung der Ergebnisse** (`src/simcraft/interpret.py`)
+- Stufen: Versagen (rot) · knapp (orange) · sicher (grün) · deutlich überdimensioniert (blau) · Info.
+- Mindestsicherheit je Werkstoffart: duktil 1,5 · Kunststoff 2,0 · spröde/Guss 2,5 · 3D-Druck 2,5;
+  „überdimensioniert“ ab SF ≥ 4 × Mindestsicherheit. Bei Versagen: ab welchem Lastanteil.
+- Zusatzpunkte: ungenutztes Material, Singularitätshinweis (Minimum auf Einspannknoten), Verformung relativ zur
+  Bauteildiagonale (> 2 % Warnung, > 0,5 % Info), Schrauben/Nähte, verklebte Mehrkörper, Layerhaftung.
+- Modal: Starrkörpermoden, 1. Eigenfrequenz gegen 20/120 Hz, effektive Masse < 80 %. Thermik: Gebrauchstemperatur.
+
+**Animation und Zeitleiste**
+- Statik: Lastfaktor 0 → 1 → 0 (statt ±). Felder skalieren mit dem Lastfaktor, Sicherheitsfaktor mit 1/f.
+  Max/Min-Marken nur bei voller Last. Modal schwingt weiter ± (Eigenform hat keine Last).
+- Zeitleiste unten (Anfang, zurück, Play/Pause, vor, Ende, Regler mit Maus ziehbar, „Last x %“).
+
+**Ansichtsauswahl (Leertaste)** wie SolidWorks: Würfel mit 26 Blickrichtungen um das Modell, Hover grün,
+Klick dreht animiert dorthin, Esc/Leertaste schließt.
+
+**Projektion perspektivisch / parallel** (orthografisch): Menüband *Ansicht › Projektion*, Knopf in der Ansichtsleiste,
+Taste **P**. Wird gespeichert, gilt auch für Ansichtsauswahl, Ergebnisse und PDF.
+
+**PDF-Bericht** (`src/simcraft/report.py`, *Ergebnisse › PDF-Bericht*)
+- Titelseite mit Urteil · Ausgangslage (Geometrie, Werkstoffe, Randbedingungen, einfließende Kräfte, Lagerreaktionen,
+  Modellbild mit Lasten) · Von-Mises, Verformung, Sicherheitsfaktor je 7 Ansichten · Ergebniswerte, Schrauben/Nähte ·
+  Bewertung, Fazit, Annahmen und Grenzen. Modal: bis 6 Eigenformen. Thermik: Temperatur, Wärmestrom.
+- Technik: Offscreen-pyvista-Plotter, HTML über `QTextDocument` → `QPdfWriter` (A4, 220 dpi).
+
+**Oberfläche im SolidCraft-Aufbau** (Glow-Farbschema bleibt)
+- Titelzeile mit *Datei*-Menü, Menüband mit Reitern *Studie · Lasten & Lager · Ergebnisse · Ansicht*,
+  links Panel *Studie*, rechts *Bewertung · Werte · Protokoll*, unten Zeitleiste und Statusleiste.
+- Fix: linke Seitenleiste wurde bei schmaler Breite abgeschnitten (Mindestbreite, schrumpfbare Felder, Zeilenumbruch).
+- Fix: Ecken des 3D-Fensters standen über den Rahmen (VTK kann keine runden Ecken → Viewport jetzt eckig).
+
+**Tests**
+- Alle Toleranzen in `validate.py` und im EXE-Selbsttest auf ≤ 2 % (vorher bis 6 %); größte Abweichung 1,02 %.
+- `gui_smoke.py` prüft zusätzlich Bewertung, Zeitleiste, Ansichtsauswahl, PDF (> 50 KB) und `.simcraft` mit CAD.
+
+**Planung:** Strömungssimulation (Aero/Fluid) siehe [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
+
+## 0.2.0 – 2026-12-09
+
+- Schrauben M2–M20, Festigkeitsklassen 4.6 … 12.9, A2-70/A4-80: Timoshenko-Balken mit verteilender Kopplung (RBE3),
+  optionale Vorspannung, Nachweis σv gegen Rp0,2.
+- Schweißnähte (Kehl-/Stumpfnaht) zwischen sich berührenden Körpern, Nachweis nach EN 1993-1-8 (vereinfacht).
+- Kraft an einem Punkt (Klick, Einflussradius), Richtung als Komponenten, Vektor oder Flächennormale; Kraftpfeile.
+- Farblegende der Randbedingungen, Schrauben/Nähte im Ergebnis nach Sicherheitsfaktor eingefärbt.
+- Fenster-/Taskleisten-Icon, hellere Farbskala. Fix: Farbskala verschwand nach erstem Neuzeichnen.
+- Beispiel `samples/winkel_verschraubt.step`.
+
+## 0.1.0 – 2026-12-09
+
+- Erste Version „FEMSim“: linear-statisch, Modalanalyse, stationäre Thermik, Wärmespannung.
+- Quadratische Tetraeder (Tet10), Vernetzung gmsh, Elementmatrizen Numba, Löser PARDISO – alle Kerne.
+- Import STEP/IGES/BREP, SolidCraft `.sc` über `solidcraft-cli`.
+- 3D-Druck-Werkstoffe (PLA, PETG, PLA-CF, PETG-CF, ASA, ABS), transversal isotrop, Layerhaftungs-Kriterium.
+- Portable EXE (PyInstaller), Selbsttest `--selftest`, Glow-Oberfläche (PySide6 + pyvista).

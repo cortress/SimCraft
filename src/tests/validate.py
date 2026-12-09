@@ -6,9 +6,9 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from femsim import geometry as g                       # noqa: E402
-from femsim.model import Study, BC, STATIC, MODAL, THERMAL  # noqa: E402
-from femsim.solver import FEModel, solve                # noqa: E402
+from simcraft import geometry as g                       # noqa: E402
+from simcraft.model import Study, BC, STATIC, MODAL, THERMAL  # noqa: E402
+from simcraft.solver import FEModel, solve                # noqa: E402
 
 L, B, H = 100.0, 10.0, 20.0     # x, y, z
 E, NU, RHO = 210000.0, 0.30, 7.85e-9
@@ -48,9 +48,9 @@ tip = r.fields["Verschiebung Z"][np.isclose(mesh.nodes[:, 0], L)].mean()
 I = B * H ** 3 / 12
 G = E / (2 * (1 + NU))
 d_ref = 100 * L ** 3 / (3 * E * I) + 100 * L / (5 / 6 * G * B * H)
-check("Durchbiegung Spitze [mm] (Timoshenko)", -tip, d_ref, 0.03)
+check("Durchbiegung Spitze [mm] (Timoshenko)", -tip, d_ref, 0.02)
 sel = np.isclose(mesh.nodes[:, 0], L / 2) & np.isclose(mesh.nodes[:, 2], H)
-check("Biegespannung sigma_xx bei L/2 oben [MPa]", r.fields["σxx"][sel].mean(), 100 * (L / 2) * (H / 2) / I, 0.03)
+check("Biegespannung sigma_xx bei L/2 oben [MPa]", r.fields["σxx"][sel].mean(), 100 * (L / 2) * (H / 2) / I, 0.02)
 check("Reaktionskraft Z [N]", list(r.reactions.values())[0][2], 100.0, 1e-6)
 
 # 2) Druck -----------------------------------------------------------------
@@ -80,7 +80,7 @@ r = solve(fe, st)
 Iy = H * B ** 3 / 12
 f_ref = 1.875104 ** 2 / (2 * np.pi) * np.sqrt(E * Iy / (RHO * B * H * L ** 4))
 print("       Frequenzen:", np.round(r.frequencies, 1))
-check("1. Biegeeigenfrequenz [Hz] (Euler-Bernoulli)", r.frequencies[0], f_ref, 0.03)
+check("1. Biegeeigenfrequenz [Hz] (Euler-Bernoulli)", r.frequencies[0], f_ref, 0.02)
 check("Gesamtmasse [kg]", float(r.summary["Gesamtmasse"].split()[0]), 7850 * L * B * H * 1e-9, 1e-3)
 
 print("4b) Frei-frei: 6 Starrkoerpermoden ~0 Hz")
@@ -110,7 +110,7 @@ check("T an x=L [degC]", r.fields["Temperatur"][np.isclose(mesh.nodes[:, 0], L)]
 check("T an x=0 [degC]", r.fields["Temperatur"][np.isclose(mesh.nodes[:, 0], 0)].mean(), T0, 1e-4)
 
 # 6) 3D-Druck: Zugstab quer / parallel zu den Layern -----------------------------
-from femsim.materials import LIBRARY   # noqa: E402
+from simcraft.materials import LIBRARY   # noqa: E402
 pla = LIBRARY["PLA (3D-Druck)"]
 F = 1000.0
 sig = F / (B * H)
@@ -139,7 +139,7 @@ st.bcs = [BC("fixed", faces=x0),
 r = solve(fe, st)
 tip = r.fields["Verschiebung Z"][np.isclose(mesh.nodes[:, 0], L)].mean()
 check("Reaktion Z [N]", list(r.reactions.values())[0][2], 100.0, 1e-6)
-check("Durchbiegung wie Flaechenlast [mm]", -tip, d_ref, 0.04)
+check("Durchbiegung wie Flaechenlast [mm]", -tip, d_ref, 0.02)
 print("7b) Kraft senkrecht zur Flaeche, 100 N")
 st.bcs[1] = BC("force", faces=x1, dir_mode="normal", magnitude=100.0)
 r = solve(fe, st)
@@ -195,16 +195,16 @@ st.bcs = [BC("fixed", faces=bot), BC("force", faces=top, fz=Fz),
           BC("weld", volumes=[va, vb], weld_type="fillet", weld_a=4.0, weld_metal="S235")]
 r = solve(fe3, st)
 c = r.connectors[0]
-check("Naht-Normalkraft [N]", abs(c["N"]), Fz, 0.03)
-check("Nahtspannung sigma_w = F/(a*l) [MPa]", c["sv"], Fz / (4 * 120), 0.03)
+check("Naht-Normalkraft [N]", abs(c["N"]), Fz, 0.02)
+check("Nahtspannung sigma_w = F/(a*l) [MPa]", c["sv"], Fz / (4 * 120), 0.02)
 st.bcs[1] = BC("force", faces=top, fx=Fx)
 r = solve(fe3, st)
 c = r.connectors[0]
 # Biegung: M = Fx*30 (Hebel Oberkante -> Kontaktflaeche), W der Naht als Linie a*(2*b*h/... )
 Iw = 4 * (2 * 30 * 15 ** 2 + 2 * 30 ** 3 / 12)          # um Mittelachse, 4 Seiten a=4
 sig_ref = np.hypot(Fx * 30 * 15 / Iw, Fx / (4 * 120))
-check("Querkraft [N]", c["Q"], Fx, 0.03)
-check("Nahtspannung aus Biegung+Schub [MPa]", c["sv"], sig_ref, 0.06)
+check("Querkraft [N]", c["Q"], Fx, 0.02)
+check("Nahtspannung aus Biegung+Schub [MPa]", c["sv"], sig_ref, 0.02)
 
 print("\nALLE TESTS BESTANDEN" if ok_all else "\nFEHLER IN TESTS")
 sys.exit(0 if ok_all else 1)

@@ -1,0 +1,23 @@
+# SimCraft – Hinweise für Claude
+
+Portable FEM-Software für Windows (früher „FEMSim“), Eigentum des Nutzers. Sprache mit dem Nutzer: **Deutsch**.
+Ausführlich: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) · Verlauf: [CHANGELOG.md](CHANGELOG.md) ·
+nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
+
+## Umgebung
+- Python nur das portable: `_tools\python\python.exe` (fehlt es: `build\setup.ps1`). Kein System-Python verwenden.
+- Git: `_tools\git\cmd\git.exe`, falls kein Git installiert ist. Für Push mit PortableGit `$env:GCM_INTERACTIVE="auto"`.
+- Repo: https://github.com/cortress/FEMSim (privat). Commit-Autor: cortress <cortress@users.noreply.github.com>.
+
+## Regeln
+- `.py`-Dateien **nie** mit PowerShell `Get-Content`/`Set-Content` schreiben (PS 5.1 zerstört UTF-8). Edit-Werkzeug
+  oder Python mit `encoding="utf-8"`.
+- Vor jedem Build/Commit: `src\tests\validate.py` (alle Toleranzen ≤ 2 % – Vorgabe des Nutzers, auch für neue
+  Analysearten) und `src\tests\gui_smoke.py ..\samples\platte_bohrungen.step` (nicht mit `winkel_verschraubt.step`).
+- Nach Modul-Umbenennungen Numba-Cache (`*.nbi`, `*.nbc` unter `src`) löschen.
+- Oberfläche: Glow-Design (Tokens in `gui/style.py`, Akzent `#59B233`), Aufbau wie SolidCraft (Menüband, Panels,
+  Zeitleiste). Änderungen an der Oberfläche mit Bildschirmfotos prüfen.
+- Pushen und Releases nur nach ausdrücklicher Zustimmung des Nutzers. Release: `build\build.ps1`, dann
+  `build\release.ps1 -Notes docs\release-notes\vX.Y.Z.md`.
+- Nach jeder Version `CHANGELOG.md`, `docs/ENTWICKLUNG.md` (Entscheidungen, offene Punkte) und README pflegen,
+  damit auf jedem Rechner der volle Zusammenhang im Repo steht.

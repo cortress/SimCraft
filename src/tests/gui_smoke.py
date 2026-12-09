@@ -10,10 +10,10 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from PySide6.QtCore import QEventLoop, QTimer        # noqa: E402
 
 app = QApplication(sys.argv)
-from femsim.gui import style                         # noqa: E402
+from simcraft.gui import style                         # noqa: E402
 app.setStyleSheet(style.stylesheet())
-from femsim.gui.main_window import MainWindow       # noqa: E402
-from femsim.model import BC, STATIC, MODAL, THERMAL  # noqa: E402
+from simcraft.gui.main_window import MainWindow       # noqa: E402
+from simcraft.model import BC, STATIC, MODAL, THERMAL  # noqa: E402
 
 errors = []
 QMessageBox.critical = staticmethod(lambda *a: errors.append(a[2]))
@@ -115,7 +115,7 @@ for _ in range(20):
 w.btn_anim.setChecked(False)
 
 # Projekt speichern / laden
-p = os.path.join(os.environ.get("TEMP", "."), "femsim_smoke.femsim")
+p = os.path.join(os.environ.get("TEMP", "."), "femsim_smoke.simcraft")
 w.project_path = p
 w.save_project()
 print("Projekt gespeichert:", os.path.getsize(p), "Bytes")
@@ -130,7 +130,7 @@ m = w.mesh
 w.cur = 0
 w.studies = [w.studies[0]]
 w.study.bcs = []
-w.study.default_material = __import__("femsim.materials", fromlist=["LIBRARY"]).LIBRARY["Baustahl S235"]
+w.study.default_material = __import__("simcraft.materials", fromlist=["LIBRARY"]).LIBRARY["Baustahl S235"]
 w._refresh_study()
 
 
@@ -174,6 +174,22 @@ for c in (rc.connectors if rc else []):
     print(f"  {c['name']}: SF {c['sf']:.3g}")
 assert rc and len(rc.connectors) == 3, "Schrauben/Naht fehlen im Ergebnis"
 assert legend_ok, "Farblegende fehlt"
+# Bewertung, Zeitleiste, Ansichtsauswahl, PDF, Projektdatei mit eingebettetem CAD
+assert w.assessment is not None and w.assessment.findings, "Bewertung fehlt"
+print("Bewertung:", w.assessment.headline)
+w._seek(0.3)
+assert w.sld_time.value() == 30 and "30" in w.lbl_time.text()
+w._seek(1.0)
+w._space()
+assert w.viewer.view_selector_visible() and len(w.viewer._sel["dirs"]) == 26, "Ansichtsauswahl"
+w._escape()
+assert not w.viewer.view_selector_visible()
+pdf = w.export_pdf(os.path.join(os.environ.get("TEMP", "."), "simcraft_smoke.pdf"), open_after=False)
+assert pdf and os.path.getsize(pdf) > 50_000, "PDF-Bericht fehlt"
+import zipfile                                   # noqa: E402
+w.project_path = os.path.join(os.environ.get("TEMP", "."), "simcraft_smoke2.simcraft")
+w.save_project()
+assert any(n.startswith("cad/") for n in zipfile.ZipFile(w.project_path).namelist()), "CAD nicht eingebettet"
 print("Fehlerdialoge:", errors or "keine")
 ok = bool(rt and rs and rm is not None and not errors)
 print("GUI-TEST BESTANDEN" if ok else "GUI-TEST FEHLGESCHLAGEN")

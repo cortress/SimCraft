@@ -49,7 +49,7 @@ def solidcraft_to_step(sc_path: str, cli: str | None = None) -> str:
     if not cli:
         raise ImportError_("SolidCraft wurde nicht gefunden. Bitte unter Einstellungen den Pfad zu "
                            "solidcraft-cli.exe angeben oder die Datei in SolidCraft als STEP exportieren.")
-    out_dir = tempfile.mkdtemp(prefix="femsim_sc_")
+    out_dir = tempfile.mkdtemp(prefix="simcraft_sc_")
     out = os.path.join(out_dir, os.path.splitext(os.path.basename(sc_path))[0] + ".step")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     p = subprocess.run([cli, "run", "--in", sc_path, "--out", out, "--quiet"],

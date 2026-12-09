@@ -24,6 +24,7 @@ def _polydata(points, tris):
 class Viewer(QObject):
     face_clicked = Signal(int, bool)        # Flaechen-Tag, Strg gedrueckt
     probe = Signal(str)                     # Wert unter dem Mauszeiger (Ergebnis)
+    frame_changed = Signal(float)           # Animation: Lastfaktor 0..1
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -46,13 +47,16 @@ class Viewer(QObject):
         self.widget.installEventFilter(self)
         self._anim = QTimer(self)
         self._anim.timeout.connect(self._anim_step)
-        self._phase = 0.0
+        self._phase = self.ANIM_FRAMES
+        self._sel = None                    # Ansichtsauswahl (Leertaste)
+        self.parallel = False               # Projektion: False = perspektivisch
 
     # ------------------------------------------------------------ Geometrie
     def show_faces(self, points: np.ndarray, face_tris: dict[int, np.ndarray], show_edges=False,
                    reset_camera=True):
         """face_tris: Flaeche -> Dreiecke (n,3) mit Indizes in points."""
         self.stop_animation()
+        self._sel = None
         self.plotter.clear_actors()
         self.mode = "geometry"
         self._result = None
@@ -126,17 +130,29 @@ class Viewer(QObject):
                                 background_opacity=0.9)
 
     # --------------------------------------------------------------- Picking
+    def _xy(self, pos):
+        dpr = self.widget.devicePixelRatioF()
+        return int(round(pos.x() * dpr)), int(round((self.widget.height() - pos.y()) * dpr)) - 1
+
     def eventFilter(self, obj, ev):
         t = ev.type()
+        if self._sel is not None and t == QEvent.MouseMove and not ev.buttons():
+            self._sel_hover(self._sel_pick(*self._xy(ev.position())))
+            return False
         if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
             self._press = ev.position()
         elif t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton and self._press is not None:
             p0, p1 = self._press, ev.position()
             self._press = None
             if abs(p1.x() - p0.x()) + abs(p1.y() - p0.y()) <= 4:   # Klick, keine Drehung
-                dpr = self.widget.devicePixelRatioF()
-                x = int(round(p1.x() * dpr))
-                y = int(round((self.widget.height() - p1.y()) * dpr)) - 1
+                x, y = self._xy(p1)
+                if self._sel is not None:
+                    g = self._sel_pick(x, y)
+                    d = self._sel["dirs"][g] if g >= 0 else None
+                    self.hide_view_selector()
+                    if d is not None:
+                        self.look_from(d)
+                    return False
                 ctrl = bool(ev.modifiers() & Qt.ControlModifier)
                 self._pick(x, y, ctrl)
         return False
@@ -173,11 +189,15 @@ class Viewer(QObject):
 
     def show_result(self, scalars: np.ndarray, title: str, disp: np.ndarray | None = None,
                     scale: float = 0.0, show_undeformed: bool = False, banded: bool = True,
-                    clim=None, show_edges=False, reset_camera=False, label_extrema=True, cmap=None):
+                    clim=None, show_edges=False, reset_camera=False, label_extrema=True, cmap=None,
+                    scaling="none", anim="load"):
+        """scaling: wie sich der Wert mit dem Lastfaktor aendert ("linear", "inverse", "none");
+        anim: "load" (0 -> volle Last) oder "osc" (Eigenform schwingt)."""
         r = self._result
         if r is None:
             return
         cam = self.plotter.camera_position
+        self._sel = None
         self.plotter.clear_actors()
         try:
             self.plotter.scalar_bars.clear()     # sonst bleibt die Farbskala registriert, aber unsichtbar
@@ -196,6 +216,10 @@ class Viewer(QObject):
         lo, hi = (float(vals.min()), float(vals.max())) if clim is None else clim
         if hi - lo < 1e-30:
             hi = lo + 1e-30
+        if scaling == "linear":          # Farbskala bleibt bei 0 verankert, damit f*Wert sichtbar waechst
+            lo, hi = min(lo, 0.0), max(hi, 0.0)
+        r["clim"], r["scaling"], r["anim"] = (lo, hi), scaling, anim
+        self._phase = self.ANIM_FRAMES               # Anzeige startet bei voller Last / Amplitude
         self.plotter.add_mesh(
             poly, scalars="value", cmap=style.COLORMAP if cmap is None else cmap, clim=(lo, hi), n_colors=12 if banded else 256,
             smooth_shading=True, split_sharp_edges=True, show_edges=show_edges, edge_color="#1a1a1a",
@@ -234,34 +258,214 @@ class Viewer(QObject):
         self.probe.emit(f"{r['title']}: {v:.5g}   an Knoten {node} ({x[0]:.2f}, {x[1]:.2f}, {x[2]:.2f}) mm")
 
     # ------------------------------------------------------------ Animation
+    # Statik: Lastfaktor 0 -> 1 -> 0 (nur zwischen unbelastet und simulierter Last).
+    # Linear: Spannungen/Verschiebungen wachsen proportional, der Sicherheitsfaktor mit 1/f.
+    # Modal: Eigenform schwingt +/- (eine Schwingung hat keine "Last").
+    ANIM_FRAMES = 48                     # Bilder je Halbzyklus
+
+    def can_animate(self) -> bool:
+        r = self._result
+        return bool(r and "poly" in r and r.get("disp") is not None)
+
     def start_animation(self, fps=30):
-        if self._result and self._result.get("disp") is not None:
-            self._phase = 0.0
+        if self.can_animate():
+            if self._result.get("anim") == "load" and self._phase == self.ANIM_FRAMES:
+                self._phase = 0                         # von unbelastet aus starten
             self._anim.start(int(1000 / fps))
 
     def stop_animation(self):
         if self._anim.isActive():
             self._anim.stop()
-            r = self._result
-            if r and "poly" in r and r.get("disp") is not None:
-                r["poly"].points = r["X"] + r["scale"] * r["disp"][r["ids"]]
-                self.plotter.render()
+
+    def is_animating(self) -> bool:
+        return self._anim.isActive()
 
     def _anim_step(self):
+        if not self.can_animate():
+            self._anim.stop()
+            return
+        self._phase = (self._phase + 1) % (2 * self.ANIM_FRAMES)
+        k = self._phase
+        f = k / self.ANIM_FRAMES if k <= self.ANIM_FRAMES else 2 - k / self.ANIM_FRAMES
+        self.set_frame(f)
+        self.frame_changed.emit(f)
+
+    def set_frame(self, f: float):
+        """Animationszustand 0..1 setzen (Zeitleiste)."""
         r = self._result
         if not r or "poly" not in r:
             return
-        self._phase += 2 * np.pi / 40
-        f = np.sin(self._phase)
-        r["poly"].points = r["X"] + (r["scale"] * f) * r["disp"][r["ids"]]
+        f = float(min(max(f, 0.0), 1.0))
+        self._phase = int(round(f * self.ANIM_FRAMES))
+        osc = r.get("anim") == "osc"
+        amp = np.sin(np.pi * (f - 0.5)) if osc else f          # Modal: -1..+1
+        if r.get("disp") is not None and r["scale"]:
+            r["poly"].points = r["X"] + (r["scale"] * amp) * r["disp"][r["ids"]]
+        sc = r.get("scaling", "none")
+        if sc == "linear":
+            r["poly"].point_data["value"] = r["vals"] * f
+        elif sc == "inverse":
+            r["poly"].point_data["value"] = np.minimum(r["vals"] / max(f, 1e-9), r["clim"][1])
+        for nm, act in self.plotter.actors.items():      # Max/Min gelten nur bei voller Last
+            if nm.startswith("extrema"):
+                act.SetVisibility(f > 0.999 or osc)
+        self.plotter.render()
+
+    @property
+    def frame(self) -> float:
+        return self._phase / self.ANIM_FRAMES if self._phase <= self.ANIM_FRAMES else 2 - self._phase / self.ANIM_FRAMES
+
+    # ------------------------------------------------- Ansichtsauswahl (Leertaste)
+    _SEL_LABELS = {(0, -1, 0): "Vorne", (0, 1, 0): "Hinten", (1, 0, 0): "Rechts", (-1, 0, 0): "Links",
+                   (0, 0, 1): "Oben", (0, 0, -1): "Unten"}
+
+    def view_selector_visible(self) -> bool:
+        return self._sel is not None
+
+    def toggle_view_selector(self):
+        if self._sel is None:
+            self.show_view_selector()
+        else:
+            self.hide_view_selector()
+
+    def show_view_selector(self):
+        """Wuerfel mit abgeflachten Kanten/Ecken um das Modell: 26 Blickrichtungen.
+        Klick auf eine Flaeche dreht die Ansicht dorthin (wie die SolidWorks-Ansichtsauswahl)."""
+        from scipy.spatial import ConvexHull
+        main = self._face_actor if self.mode == "geometry" else self._result_actor()
+        if main is None:
+            return
+        self.stop_animation()
+        b = np.array(main.GetBounds()).reshape(3, 2)
+        c = b.mean(1)
+        h = 0.62 * float(np.linalg.norm(b[:, 1] - b[:, 0])) or 1.0
+        a = 0.58                                              # Anteil der ebenen Wuerfelflaeche
+        P = []
+        for perm in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+            for s0 in (-1, 1):
+                for s1 in (-a, a):
+                    for s2 in (-a, a):
+                        v = np.zeros(3)
+                        v[perm[0]], v[perm[1]], v[perm[2]] = s0, s1, s2
+                        P.append(v)
+        P = np.array(P)
+        hull = ConvexHull(P)
+        n = hull.equations[:, :3]
+        # Dreiecke nach Hullflaeche gruppieren (gleiche Normale)
+        keys = np.round(np.sign(np.round(n, 3)) * (np.abs(n) > 1e-3), 0)
+        groups, gid = {}, np.zeros(len(n), dtype=np.int32)
+        for i, k in enumerate(map(tuple, keys.astype(int))):
+            gid[i] = groups.setdefault(k, len(groups))
+        dirs = np.zeros((len(groups), 3))
+        for k, g in groups.items():
+            dirs[g] = np.array(k, float) / np.linalg.norm(k)
+        poly = pv.PolyData(c + h * P, np.hstack([np.full((len(hull.simplices), 1), 3), hull.simplices]).ravel())
+        poly.cell_data["gid"] = gid
+        base = np.tile(np.array([225, 230, 238, 34], np.uint8), (poly.n_cells, 1))   # RGBA je Zelle
+        poly.cell_data["colors"] = base.copy()
+        actor = self.plotter.add_mesh(poly, scalars="colors", rgba=True, lighting=False,
+                                      name="vsel", pickable=True, show_scalar_bar=False)
+        # Kanten zwischen den Gruppen
+        e = np.vstack([hull.simplices[:, [0, 1]], hull.simplices[:, [1, 2]], hull.simplices[:, [2, 0]]])
+        eg = np.concatenate([gid, gid, gid])
+        e.sort(axis=1)
+        key = e[:, 0] * 1000 + e[:, 1]
+        border = []
+        for kk in np.unique(key):
+            if len(set(eg[key == kk])) > 1:
+                border.append(e[key == kk][0])
+        border = np.array(border)
+        self.plotter.add_mesh(pv.PolyData(c + h * P, lines=np.hstack([np.full((len(border), 1), 2), border]).ravel()),
+                              color="#D6DBE2", line_width=1.4, opacity=0.8, name="vsel_edges", pickable=False)
+        lab_pts, lab_txt = [], []
+        for k, txt in self._SEL_LABELS.items():
+            lab_pts.append(c + 1.0 * h * np.array(k, float))
+            lab_txt.append(txt)
+        self.plotter.add_point_labels(np.array(lab_pts), lab_txt, font_size=12, text_color="white",
+                                      shape_color=style.LEGEND_BG, shape_opacity=0.75, show_points=False,
+                                      always_visible=False, name="vsel_labels", shape="rounded_rect", margin=3)
+        self._sel = {"poly": poly, "actor": actor, "dirs": dirs, "base": base, "hover": -1, "center": c, "h": h}
+        self.widget.setMouseTracking(True)
+        self.plotter.reset_camera()            # ganzer Wuerfel sichtbar (wie SolidWorks: herauszoomen)
+        self.plotter.render()
+
+    def hide_view_selector(self):
+        if self._sel is None:
+            return
+        for nm in ("vsel", "vsel_edges", "vsel_labels"):
+            self.plotter.remove_actor(nm, render=False)
+        self._sel = None
+        self.plotter.reset_camera()            # wieder auf das Modell einpassen
+        self.plotter.render()
+
+    def _sel_pick(self, x, y) -> int:
+        s = self._sel
+        self._picker.InitializePickList()
+        self._picker.PickFromListOn()
+        self._picker.AddPickList(s["actor"])
+        if not self._picker.Pick(x, y, 0, self.plotter.renderer):
+            return -1
+        cid = self._picker.GetCellId()
+        return int(s["poly"].cell_data["gid"][cid]) if cid >= 0 else -1
+
+    def _sel_hover(self, g):
+        s = self._sel
+        if s is None or g == s["hover"]:
+            return
+        s["hover"] = g
+        col = s["base"].copy()
+        if g >= 0:
+            col[s["poly"].cell_data["gid"] == g] = (89, 178, 51, 150)
+        s["poly"].cell_data["colors"] = col
+        self.plotter.render()
+
+    def look_from(self, d, animate=True):
+        """Kamera blickt aus Richtung d (Einheitsvektor vom Modell zur Kamera)."""
+        cam = self.plotter.camera
+        fp = np.array(cam.focal_point)
+        dist = float(np.linalg.norm(np.array(cam.position) - fp)) or 1.0
+        d = np.asarray(d, float) / np.linalg.norm(d)
+        up = np.array([0.0, 1.0, 0.0]) if abs(d[2]) > 0.99 else np.array([0.0, 0.0, 1.0])
+        p0, u0 = np.array(cam.position) - fp, np.array(cam.up)
+        steps = 10 if animate else 1
+        for i in range(1, steps + 1):
+            t = i / steps
+            t = t * t * (3 - 2 * t)
+            v = (1 - t) * p0 / dist + t * d
+            v /= np.linalg.norm(v) or 1.0
+            cam.position = fp + v * dist
+            u = (1 - t) * u0 + t * up
+            cam.up = u / (np.linalg.norm(u) or 1.0)
+            if i < steps:
+                self.plotter.render()
+                from PySide6.QtWidgets import QApplication
+                QApplication.processEvents()
+        self.plotter.reset_camera()
         self.plotter.render()
 
     # ----------------------------------------------------------- Kamera
+    # ----------------------------------------------------------- Projektion
+    def set_projection(self, parallel: bool):
+        """Perspektivisch (Fluchtpunkt) oder parallel/orthografisch (masshaltig, wie Zeichnungsansichten)."""
+        self.parallel = bool(parallel)
+        if self.parallel:
+            self.plotter.enable_parallel_projection()     # Massstab wird so gesetzt, dass die Groesse bleibt
+        else:
+            self.plotter.disable_parallel_projection()
+        self.plotter.render()
+
+    def _keep_projection(self):
+        cam = self.plotter.camera
+        if bool(cam.parallel_projection) != self.parallel:
+            cam.parallel_projection = self.parallel
+
     def view(self, name):
+        self.hide_view_selector()
         p = self.plotter
         {"iso": p.view_isometric, "front": p.view_xz, "back": lambda: p.view_xz(negative=True),
          "top": p.view_xy, "bottom": lambda: p.view_xy(negative=True), "right": p.view_yz,
          "left": lambda: p.view_yz(negative=True)}.get(name, p.view_isometric)()
+        self._keep_projection()
         p.reset_camera()
         p.render()
 
@@ -270,6 +474,7 @@ class Viewer(QObject):
 
     def clear(self):
         self.stop_animation()
+        self._sel = None
         self.plotter.clear_actors()
         self._face_poly = None
         self._result = None

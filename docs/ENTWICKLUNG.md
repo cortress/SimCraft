@@ -1,0 +1,128 @@
+# SimCraft – Entwicklerhandbuch
+
+Alles, was man braucht, um auf einem anderen Rechner weiterzuarbeiten: Einrichtung, Aufbau des Codes, Tests,
+Build, Release, Konventionen und die bisher getroffenen Entscheidungen.
+
+## 1. Auf einem neuen Rechner einrichten
+
+```powershell
+git clone https://github.com/cortress/FEMSim.git
+cd FEMSim
+powershell -ExecutionPolicy Bypass -File build\setup.ps1      # portables Python 3.12.8 + Pakete nach _tools\python
+_tools\python\python.exe src\tests\validate.py                # muss "ALLE TESTS BESTANDEN" melden
+_tools\python\python.exe src\simcraft_app.py                  # Programm aus dem Quellcode starten
+```
+
+- `_tools\` (Python, PortableGit, Downloads), `dist\`, `release\` und `cache\` stehen **nicht** im Git (zu groß,
+  jederzeit neu erzeugbar). `setup.ps1` legt `_tools\python` an; Git kann ein normal installiertes sein.
+- Paketversionen sind in `requirements.txt` fest gepinnt – so bleibt das Ergebnis reproduzierbar.
+- Beim ersten Start kompiliert Numba die Rechenkerne (≈ 40 s), danach aus dem Cache.
+
+## 2. Aufbau
+
+```
+src/simcraft_app.py          Einstieg: Startbild, Selbsttest (--selftest), Hauptfenster
+src/simcraft/
+  __init__.py                Version (__version__), Einheitensystem
+  model.py                   Studie, Randbedingungen (BC), Werkstoffzuordnung – Datenklassen, JSON
+  materials.py               Werkstoffbibliothek (Metalle, Kunststoffe, 3D-Druck transversal isotrop)
+  cad_import.py              STEP/IGES/BREP, SolidCraft .sc über solidcraft-cli
+  geometry.py                gmsh/OpenCASCADE: Import, Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
+  elements.py                Numba-Kernel: Tet10-Steifigkeit/Masse/Wärmeleitung, Tri6-Flächenlasten
+  assembly.py                paralleles Assemblieren (Block-CSR), PARDISO-Anbindung
+  connectors.py              Schrauben (Balken + RBE3) und Schweißnähte, Nachweise
+  solver.py                  Statik, Modal (shift-invert), Thermik, Wärmespannung; Ergebnisfelder, Reaktionen
+  interpret.py               Bewertung in Klartext (Versagen/knapp/sicher/überdimensioniert), Fazit
+  report.py                  PDF-Bericht (Offscreen-pyvista → Bilder, QTextDocument → QPdfWriter)
+  project.py                 .simcraft-Datei (ZIP: project.json + cad/), Dateizuordnung HKCU
+  settings.py                settings.json neben der EXE, sonst %APPDATA%\SimCraft
+  selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
+  gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
+  gui/viewer.py              3D-Ansicht (pyvistaqt): Flächenauswahl, Ergebnisse, Animation, Ansichtswürfel, Projektion
+  gui/style.py               Glow-Design als Qt-Stylesheet (alle Farben/Radien als Tokens)
+  gui/icons.py               Outline-Icons als SVG-Strings
+src/tests/validate.py        Validierung gegen Handrechnungen (Pflicht vor jedem Build)
+src/tests/gui_smoke.py       Oberflächentest (lädt CAD, rechnet, prüft Anzeige, PDF, Projektdatei)
+build/setup.ps1              Entwicklungsumgebung einrichten
+build/build.ps1              validate → PyInstaller → dist\SimCraft → EXE-Selbsttest
+build/release.ps1            ZIP packen, Tag pushen, GitHub-Release mit ZIP anlegen
+build/simcraft.spec          PyInstaller-Konfiguration
+build/make_icon.py, make_samples.py   Icon und Beispielteile erzeugen
+samples/                     platte_bohrungen.step, winkel_verschraubt.step
+docs/                        dieses Handbuch, Roadmap Strömung, Release-Notizen
+```
+
+**Einheiten intern:** mm, N, s, t (Tonne), MPa, mJ, mW, K. Eingabe/Anzeige in üblichen Einheiten (kg/m³, W/(m·K) …),
+Umrechnung in `materials.py`.
+
+**Datenfluss:** CAD → `geometry` (Netz + Flächen-IDs) → Studie (`model`) → `solver` (assembliert mit `elements` +
+`assembly`, löst mit PARDISO) → Ergebnis (`fields`, `summary`, `reactions`, `connectors`) → `interpret.assess` →
+Anzeige (`viewer`) / PDF (`report`) / Export (VTU, CSV).
+
+**Rechnen in Threads:** Vernetzen und Lösen laufen in `QThread`-Workern (`main_window`), die Oberfläche bleibt bedienbar.
+Ein Hintergrund-Thread wärmt beim Start die Numba-Kernel auf (`w._warm`).
+
+## 3. Tests
+
+```powershell
+cd src
+..\_tools\python\python.exe tests\validate.py                                    # Handrechnungen, Toleranz ≤ 2 %
+..\_tools\python\python.exe tests\gui_smoke.py ..\samples\platte_bohrungen.step  # Oberfläche komplett
+```
+
+- **Genauigkeitsziel: ≤ 2 % Abweichung für alle Validierungen** (Vorgabe des Nutzers, gilt auch für künftige
+  Analysearten wie Strömung). Aktuell größte Abweichung 1,02 % (Kragbalken-Durchbiegung, Einspannung verhindert Querdehnung).
+- `gui_smoke.py` **mit `platte_bohrungen.step`** ausführen: `winkel_verschraubt.step` besteht aus getrennten Körpern
+  (Spalt), ohne Schrauben ist er statisch unbestimmt und die Rechnung bricht ab – das ist richtig so.
+- Für Oberflächenänderungen zusätzlich Bildschirmfotos prüfen (Fenster per Skript laden, `w.grab().save(...)`).
+
+## 4. Build und Release
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build\build.ps1          # → dist\SimCraft\SimCraft.exe, Selbsttest
+Copy-Item samples dist\SimCraft\ -Recurse -Force
+# Version in src\simcraft\__init__.py erhöht, CHANGELOG.md ergänzt, docs\release-notes\vX.Y.Z.md geschrieben, committet, gepusht:
+powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-notes\vX.Y.Z.md
+```
+
+- Die ZIP ist ≈ 420 MB (VTK, Qt, MKL). GitHub erlaubt bis 2 GB je Release-Datei.
+- `release.ps1` holt das Token aus dem Git Credential Manager (`git credential fill`). Einmal `git push`
+  mit Anmeldung im Browser genügt. Mit PortableGit `GCM_INTERACTIVE=auto` setzen.
+
+## 5. Konventionen und Stolpersteine
+
+- **Python-Dateien nie mit PowerShell `Get-Content`/`Set-Content` bearbeiten** – Windows PowerShell 5.1 zerstört dabei
+  UTF-8 (Umlaute, σ, τ). Editor oder Python mit `encoding="utf-8"` verwenden.
+- Nach dem Umbenennen von Modulen den **Numba-Cache löschen** (`*.nbi`, `*.nbc` unter `src`), sonst
+  `ModuleNotFoundError` aus dem alten Cache.
+- Kommentare/Texte deutsch, Code-Bezeichner englisch. Oberflächentexte mit echten Umlauten.
+- Qt-Beschriftungen mit `&` brauchen `&&` („Lasten && Lager“).
+- VTK-Fenster können keine runden Ecken haben → Viewport-Rahmen eckig lassen.
+- Design: „Glow“ (dunkle Flächen, ein grüner Akzent `#59B233`, weiße Primärknöpfe, konzentrische Radien,
+  Outline-Icons Stroke 1.8). Alle Werte als Tokens in `gui/style.py`. Aufbau der Oberfläche wie SolidCraft.
+- Commit-Nachrichten deutsch: erste Zeile „SimCraft x.y.z: Stichworte“, darunter Aufzählung.
+
+## 6. Entscheidungen (Verlauf)
+
+| Datum | Entscheidung | Grund |
+|---|---|---|
+| 2026-12-09 | Portabler Python-Stack, keine Installation | Programm muss vom Ordner/USB-Stick laufen |
+| 2026-12-09 | Analysen: linear-statisch, modal, stationär thermisch (+ Wärmespannung) | Umfang v0.x |
+| 2026-12-09 | Tet10 (quadratisch), gmsh HXT, Numba, PARDISO | Genauigkeit bei gekrümmten Flächen, alle Kerne |
+| 2026-12-09 | SolidWorks nur über STEP-Export | `.SLDPRT` ist ein geschlossenes Format |
+| 2026-12-09 | SolidCraft `.sc` automatisch über `solidcraft-cli` | eigenes CAD des Nutzers |
+| 2026-12-09 | 3D-Druck transversal isotrop mit Layerhaftungs-Kriterium | FDM-Teile versagen zwischen den Layern |
+| 2026-12-09 | Kein Kontakt: sich berührende Körper werden verklebt | linearer Löser, Kontakt wäre nichtlinear |
+| 2026-12-09 | Umbenennung in **SimCraft**, Oberfläche wie SolidCraft, Glow-Farben bleiben | Wunsch des Nutzers (v0.3.0) |
+| 2026-12-09 | Projektdatei `.simcraft` mit eingebettetem CAD | eine Datei zum Weitergeben |
+| 2026-12-09 | Animation nur 0 → volle Last | realistischer als ± |
+| 2026-12-09 | Alle Validierungen ≤ 2 % | Vorgabe des Nutzers |
+| 2026-12-09 | Strömung: SU2 einbinden statt eigenem Löser (geplant) | siehe [ROADMAP-CFD.md](ROADMAP-CFD.md) |
+
+## 7. Offene Punkte
+
+- Ansichtswürfel nur per Skript und Bildschirmfoto getestet, nicht mit echter Maus.
+- Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
+- Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
+- GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
+- Nächster großer Schritt: Strömungssimulation, Phase 0 (SU2-Machbarkeit) – [ROADMAP-CFD.md](ROADMAP-CFD.md).

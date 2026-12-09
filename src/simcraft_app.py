@@ -1,4 +1,4 @@
-"""Startpunkt von FEMSim (auch fuer die portable EXE)."""
+"""Startpunkt von SimCraft (auch fuer die portable EXE)."""
 import os
 import sys
 
@@ -13,7 +13,7 @@ def _setup_env():
         open(test, "w").close()
         os.remove(test)
     except OSError:
-        cache = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FEMSim", "cache")
+        cache = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SimCraft", "cache")
         os.makedirs(cache, exist_ok=True)
     os.environ.setdefault("NUMBA_CACHE_DIR", cache)
     os.environ.setdefault("NUMBA_NUM_THREADS", str(os.cpu_count() or 1))
@@ -32,27 +32,27 @@ def _setup_env():
 def main():
     base = _setup_env()
     if "--selftest" in sys.argv:
-        from femsim.selftest import run
+        from simcraft.selftest import run
         sys.exit(0 if run(os.path.join(base, "selftest.txt")) else 1)
     from PySide6.QtWidgets import QApplication, QSplashScreen
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QIcon
 
     if sys.platform == "win32":
-        # eigene App-ID: Taskleiste zeigt das FEMSim-Icon statt des Python-Icons
+        # eigene App-ID: Taskleiste zeigt das SimCraft-Icon statt des Python-Icons
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FEMSim.FEMSim")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SimCraft.SimCraft")
         except Exception:
             pass
     app = QApplication(sys.argv)
-    app.setApplicationName("FEMSim")
+    app.setApplicationName("SimCraft")
     for d in (getattr(sys, "_MEIPASS", base), base, os.path.join(base, "..", "build")):
-        ico = os.path.join(d, "femsim.ico")
+        ico = os.path.join(d, "simcraft.ico")
         if os.path.isfile(ico):
             app.setWindowIcon(QIcon(ico))
             break
-    from femsim.gui import style
+    from simcraft.gui import style
     style.load_fonts([base, getattr(sys, "_MEIPASS", base)])
     app.setStyle("Fusion")
     app.setPalette(style.palette())
@@ -66,12 +66,13 @@ def main():
     f = QFont(style.FONT_FAMILY, 34, QFont.Bold)
     p.setFont(f)
     p.setPen(QColor("white"))
-    p.drawText(40, 110, "FEM")
+    p.drawText(40, 110, "Sim")
+    w1 = p.fontMetrics().horizontalAdvance("Sim")
     f2 = QFont(style.FONT_FAMILY, 34, QFont.Light)
     f2.setItalic(True)
     p.setFont(f2)
     p.setPen(QColor(style.ACCENT))
-    p.drawText(150, 110, "Sim")
+    p.drawText(40 + w1 + 4, 110, "Craft")
     p.setFont(QFont(style.FONT_FAMILY, 10))
     p.setPen(QColor(255, 255, 255, 150))
     p.drawText(42, 150, "Lade Löser und Grafik …")
@@ -80,13 +81,13 @@ def main():
     splash.show()
     app.processEvents()
 
-    from femsim.gui.main_window import MainWindow
+    from simcraft.gui.main_window import MainWindow
     w = MainWindow()
     w.show()
     splash.finish(w)
     if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
         a = sys.argv[1]
-        if a.lower().endswith(".femsim"):
+        if a.lower().endswith(".simcraft"):
             w.open_project(a)
         else:
             w.load_cad(a)

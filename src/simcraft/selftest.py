@@ -41,12 +41,12 @@ def run(out_path: str) -> bool:
         I = B * H ** 3 / 12
         G = E / (2 * (1 + nu))
         chk("Durchbiegung", -r.fields["Verschiebung Z"][np.isclose(m.nodes[:, 0], L)].mean(),
-            100 * L ** 3 / (3 * E * I) + 100 * L / (5 / 6 * G * B * H), 0.03)
+            100 * L ** 3 / (3 * E * I) + 100 * L / (5 / 6 * G * B * H), 0.02)
         st = Study(MODAL, n_modes=3)
         st.bcs = [BC("fixed", faces=x0)]
         r = solve(fe, st)
         chk("1. Eigenfrequenz", r.frequencies[0],
-            1.875104 ** 2 / (2 * np.pi) * np.sqrt(E * (H * B ** 3 / 12) / (7.85e-9 * B * H * L ** 4)), 0.03)
+            1.875104 ** 2 / (2 * np.pi) * np.sqrt(E * (H * B ** 3 / 12) / (7.85e-9 * B * H * L ** 4)), 0.02)
         st = Study(THERMAL)
         st.bcs = [BC("temperature", faces=x0, value=100.0), BC("temperature", faces=x1, value=0.0)]
         r = solve(fe, st)

@@ -1,4 +1,4 @@
-# PyInstaller-Spezifikation: portabler Ordner dist\FEMSim\FEMSim.exe
+# PyInstaller-Spezifikation: portabler Ordner dist\SimCraft\SimCraft.exe
 import glob
 import os
 
@@ -14,7 +14,7 @@ mkl_keep = ["mkl_rt.3.dll", "mkl_core.3.dll", "mkl_intel_thread.3.dll", "mkl_seq
 binaries = [(os.path.join(LIBBIN, n), ".") for n in mkl_keep if os.path.isfile(os.path.join(LIBBIN, n))]
 binaries += [(p, ".") for p in glob.glob(os.path.join(PY, "Lib", "gmsh-*.dll"))]
 
-datas = [(os.path.join(SPECPATH, "femsim.ico"), ".")]   # Fenster-/Taskleisten-Icon zur Laufzeit
+datas = [(os.path.join(SPECPATH, "simcraft.ico"), ".")]   # Fenster-/Taskleisten-Icon zur Laufzeit
 fonts = os.path.join(SPECPATH, "..", "fonts")
 if glob.glob(os.path.join(fonts, "*.ttf")):
     datas.append((fonts, "fonts"))
@@ -29,18 +29,18 @@ excl = ["tkinter", "IPython", "jupyter", "notebook", "trame", "trame_client", "t
         "PyQt5", "PyQt6"]
 
 a = Analysis(
-    [os.path.join(SRC, "femsim_app.py")],
+    [os.path.join(SRC, "simcraft_app.py")],
     pathex=[SRC],
     binaries=binaries,
     datas=datas,
     hiddenimports=["pyvistaqt", "qtpy", "vtkmodules.all", "vtkmodules.qt.QVTKRenderWindowInteractor",
                    "scipy.sparse.linalg", "pypardiso", "meshio",
-                   "femsim.gui.main_window", "femsim.solver", "femsim.elements", "femsim.assembly"],
+                   "simcraft.gui.main_window", "simcraft.solver", "simcraft.elements", "simcraft.assembly"],
     excludes=excl,
-    module_collection_mode={"femsim": "py"},   # Quelltext mitliefern -> Numba-Cache funktioniert
+    module_collection_mode={"simcraft": "py"},   # Quelltext mitliefern -> Numba-Cache funktioniert
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="FEMSim", console=False,
-          icon=os.path.join(SPECPATH, "femsim.ico"), upx=False)
-coll = COLLECT(exe, a.binaries, a.datas, name="FEMSim", upx=False)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SimCraft", console=False,
+          icon=os.path.join(SPECPATH, "simcraft.ico"), upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="SimCraft", upx=False)

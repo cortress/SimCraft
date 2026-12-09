@@ -2,6 +2,8 @@
 numpy==2.5.5
 scipy==1.18.1
 numba==0.68.1
+llvmlite==0.50.0
+vtk==9.7.2
 gmsh==4.15.2
 pypardiso==0.4.7
 mkl==2026.2.2

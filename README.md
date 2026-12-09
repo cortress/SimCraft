@@ -1,6 +1,6 @@
-# FEMSim – portable FEM-Simulation
+# SimCraft – portable FEM-Simulation
 
-Lineare Finite-Elemente-Analyse für Windows, **ohne Installation**: Ordner `dist\FEMSim` kopieren und `FEMSim.exe` starten.
+Lineare Finite-Elemente-Analyse für Windows, **ohne Installation**: Ordner `dist\SimCraft` kopieren und `SimCraft.exe` starten.
 
 ## Was es kann
 
@@ -49,27 +49,50 @@ transversal isotrop: in der Layer-Ebene gilt E, quer dazu das kleinere E_z.
 - Die Zusammenfassung schätzt den Layer-Sicherheitsfaktor auch für die anderen beiden Druckrichtungen und empfiehlt ggf. eine bessere.
 - Die Kennwerte schwanken stark mit Drucker, Temperatur, Kühlung und Trocknung. Für verlässliche Ergebnisse eigene Zugproben (liegend und stehend gedruckt) messen und die Werte im Werkstoff-Feld eintragen.
 
+## Bewertung, Animation und PDF-Bericht
+
+- **Bewertung** (rechts, Reiter *Bewertung*): Nach dem Rechnen steht in Klartext, ob das Bauteil **versagt**,
+  **knapp** hält, **sicher** ist oder **deutlich überdimensioniert**. Grundlage ist der kleinste Sicherheitsfaktor gegen
+  die übliche Mindestsicherheit des Werkstoffs (Stahl/Alu 1,5 · Kunststoff 2,0 · Guss und 3D-Druck 2,5), dazu
+  Verformung, Schrauben, Nähte, Layerhaftung und Hinweise auf Spannungsspitzen an Einspannungen (Singularitäten).
+  Modal: Starrkörpermoden und Nähe zu typischen Erregerfrequenzen. Thermik: Dauergebrauchstemperatur des Werkstoffs.
+- **Animation** (Zeitleiste unten): Die Last wächst von 0 bis zur simulierten Last; Verformung, Spannungen und
+  Sicherheitsfaktor laufen mit. Den Regler mit der Maus ziehen, um einen Laststand anzuzeigen. Eigenformen (Modal)
+  schwingen um die Ruhelage.
+- **PDF-Bericht** (*Ergebnisse › PDF-Bericht*): Titelseite mit Urteil, Ausgangslage (Geometrie, Werkstoffe,
+  Randbedingungen, einfließende Kräfte und Lagerreaktionen, Modellbild mit Lasten), Von-Mises-Spannung, Verformung und
+  Sicherheitsfaktor aus 7 Richtungen (isometrisch, vorne, hinten, links, rechts, oben, unten), Ergebniswerte mit
+  Schrauben/Nähten und Fazit mit Annahmen und Grenzen.
+
 ## Bedienung
+
+Aufbau wie SolidCraft: Menüband oben (*Studie*, *Lasten & Lager*, *Ergebnisse*, *Ansicht*), links das Studien-Panel,
+rechts *Bewertung / Werte / Protokoll*, unten die Zeitleiste.
 
 1. **CAD öffnen** (Strg+O) – STEP, IGES oder SolidCraft-Datei.
 2. **Werkstoff** wählen (Bibliothek oder Werte anpassen; bei mehreren Körpern je Körper).
-3. **Flächen anklicken** (grün = ausgewählt) → **Hinzufügen** → Randbedingung. Ist eine Randbedingung in der Liste markiert, ordnet ein Klick Flächen direkt ihr zu bzw. entfernt sie. `Esc` hebt Auswahl auf.
+3. **Flächen anklicken** (grün = ausgewählt) → im Menüband *Lasten & Lager* die Randbedingung wählen. Ist eine Randbedingung in der Liste markiert, ordnet ein Klick Flächen direkt ihr zu bzw. entfernt sie. `Esc` hebt Auswahl auf.
 4. **Rechnen** (F5) – vernetzt automatisch, falls nötig. Netzfeinheit unter *Netz*.
-5. Ergebnis wählen, Verformung skalieren, **Animieren**, ins Modell klicken zeigt den Wert am Knoten.
-6. Weitere Studien mit **+** (Statik, Modal, Thermik) – sie teilen Geometrie, Netz und Werkstoff.
-7. **Projekt › speichern** legt eine `.femsim`-Datei an (Studien, Lasten, Werkstoffe; CAD wird verlinkt).
+5. Ergebnis wählen, Verformung skalieren, Zeitleiste abspielen, ins Modell klicken zeigt den Wert am Knoten.
+6. **Leertaste** öffnet die Ansichtsauswahl wie in SolidWorks: ein Würfel mit 26 Blickrichtungen (Flächen, Kanten,
+   Ecken) um das Modell, Klick dreht die Ansicht dorthin. `Esc` oder Leertaste schließt sie.
+7. Weitere Studien unter *Studie › Neue Studie* (Statik, Modal, Thermik) – sie teilen Geometrie, Netz und Werkstoff.
+8. **Speichern** (Strg+S) legt eine **`.simcraft`-Projektdatei** an: Studien, Lasten, Werkstoffe, Netzeinstellungen
+   **und das CAD-Modell** in einer Datei – zum Weitergeben genügt sie allein. *Datei › .simcraft-Dateien mit SimCraft
+   öffnen* verknüpft den Dateityp (nur für den aktuellen Benutzer, keine Adminrechte). Alte `.femsim`-Projekte lassen
+   sich weiter öffnen.
 
 **Einheiten:** mm, N, MPa, kg/m³, °C, W, W/(m·K), W/(m²·K).
 
 **SolidWorks:** Datei › Speichern unter › *STEP AP214*. Das native `.SLDPRT`-Format ist geschlossen und wird nicht gelesen.
 
-**SolidCraft:** wird automatisch gefunden (`D:\Programme\solidcraft-*`, `C:\Programme`, `PATH`). Sonst *Projekt › Pfad zu SolidCraft festlegen*.
+**SolidCraft:** wird automatisch gefunden (`D:\Programme\solidcraft-*`, `C:\Programme`, `PATH`). Sonst *Datei › Pfad zu SolidCraft festlegen*.
 
 ## Genauigkeit (Selbsttest)
 
-`FEMSim.exe --selftest` rechnet einen Kragbalken und schreibt `selftest.txt`:
+`SimCraft.exe --selftest` rechnet einen Kragbalken und schreibt `selftest.txt`:
 
-| Prüfung | FEMSim | Handrechnung | Abw. |
+| Prüfung | SimCraft | Handrechnung | Abw. |
 |---|---|---|---|
 | Durchbiegung Kragbalken | 0,02432 mm | 0,02455 mm (Timoshenko) | 0,96 % (Einspannung verhindert Querdehnung) |
 | Biegespannung bei L/2 | 7,498 MPa | 7,5 MPa | 0,02 % |
@@ -78,20 +101,26 @@ transversal isotrop: in der Layer-Ebene gilt E, quer dazu das kleinere E_z.
 | Wärmeleitung / Konvektion | exakt | exakt | 0,00 % |
 
 Leistung (i9-11900K, 8 Kerne): 1,07 Mio. Freiheitsgrade statisch in ca. 60 s, davon ca. 45 s PARDISO-Faktorisierung.
-Beim **allerersten** Start kompiliert FEMSim seine Rechenkerne (≈ 40 s, im Hintergrund); danach liegen sie im Ordner `cache` und sind sofort bereit.
+Beim **allerersten** Start kompiliert SimCraft seine Rechenkerne (≈ 40 s, im Hintergrund); danach liegen sie im Ordner `cache` und sind sofort bereit.
 
 ## Grenzen dieser Version
 
 - Nur linear: keine Plastizität, kein Kontakt zwischen Bauteilen, keine großen Verformungen.
 - Mehrere Körper werden verschmolzen (verklebt).
+- Die Bewertung nutzt Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - Lager gelten in globalen X/Y/Z-Richtungen (keine schrägen Gleitlager).
 - Spannungen an scharfen Innenkanten und direkt an Einspannungen sind Singularitäten – dort mit feinerem Netz vergleichen.
 
 ## Entwicklung
 
 ```
-src\femsim\        Quellcode (geometry, elements, assembly, solver, gui …)
+src\simcraft\      Quellcode (geometry, elements, assembly, solver, interpret, report, gui …)
 src\tests\         validate.py (Handrechnungen), gui_smoke.py (Oberflächentest)
-build\build.ps1    erzeugt dist\FEMSim
-_tools\python\     portables Python mit allen Paketen
+build\setup.ps1    richtet _tools\python auf einem neuen Rechner ein
+build\build.ps1    erzeugt dist\SimCraft
+build\release.ps1  GitHub-Release mit ZIP
+_tools\python\     portables Python mit allen Paketen (nicht im Git)
 ```
+
+Einrichtung, Aufbau, Konventionen und Entscheidungen: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) ·
+Änderungen: [CHANGELOG.md](CHANGELOG.md) · geplante Strömungssimulation: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md)
