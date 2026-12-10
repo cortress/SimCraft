@@ -6,6 +6,8 @@ Fälle (einzeln wählbar, Vorgabe alle):
              gegen Hagen-Poiseuille (< 2 %), Massenbilanz – prüft Fluid-Konfiguration und Auswertung
   rohrbogen  Rohrbogen 10 l/min Wasser, turbulent (SST), Netz grob: Konvergenz, Massenbilanz, Δp plausibel
   koerper    Körper 120 mm auf festem Boden, 30 m/s, turbulent (SST), Netz grob: Konvergenz, c_W plausibel
+  boden      Körper über mitlaufendem Boden: Boden ist bewegte Wand mit Anströmgeschwindigkeit
+  rohr_turb  gerades Rohr Re ≈ 10 600 (SST), Netz grob: Δp im ausgebildeten Bereich gegen Blasius (< 8 %)
 Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_run_test.py [fall ...]
 """
 from __future__ import annotations
@@ -159,7 +161,60 @@ def koerper():
     ok("c_W plausibel (stumpfer Körper 0,2 … 1,5)", 0.2 < r.forces["cd"] < 1.5, f"(c_W = {r.forces['cd']:.3g})")
 
 
-CASES = {"kugel": kugel, "rohr": rohr, "rohrbogen": rohrbogen, "koerper": koerper}
+def rohr_turb():
+    D, L, q_lmin = 20.0, 400.0, 10.0                      # Wasser, Re ≈ 10 600 (wie der Rohrbogen)
+    print(f"\nRohr turbulent (SST) Ø{D:.0f} × {L:.0f} mm, {q_lmin} l/min Wasser (Netz grob)")
+    step = cv._write_step("rohr_turb.step", lambda occ: occ.cut([(3, occ.addCylinder(0, 0, 0, L, 0, 0, D / 2 + 2))],
+                                                                [(3, occ.addCylinder(0, 0, 0, L, 0, 0, D / 2))]))
+    geo = geom.load_cad(step)
+    ends = sorted((f for f in geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0] - L / 2) > L / 2 - 1e-6),
+                  key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
+    st = Study(FLUID)
+    st.bcs = [BC("inlet", faces=[ends[0]], value=q_lmin, flow_spec="volume"), BC("outlet", faces=[ends[-1]])]
+    st.flow.iterations = 1500
+    d, dom, m, r = chain("rohr_turb", step, st, "coarse", must_converge=False)
+    ok("turbulent (SST)", r.turbulent, f"(Re = {r.Re:.0f})")
+    check("Massenbilanz", r.openings["inlet_0"]["Q"], r.openings["outlet_1"]["Q"])
+    rs = su2.read_csv(os.path.join(r.case_dir, "restart.csv"))
+    x, y, z, p = rs["x"], rs["y"], rs["z"], rs["Pressure"]
+    h = m.h_wall * 1e-3
+
+    def p_at(x0):
+        s = (np.abs(x - x0) < 0.6 * h) & (np.hypot(y, z) < 0.8 * D / 2e3)
+        return p[s].mean()
+    fl = st.flow.fluid
+    u = q_lmin / 60000 / (math.pi * (D / 2e3) ** 2)
+    Re = u * D * 1e-3 / fl.nu
+    x0, x1 = 0.15, 0.30                                    # ausgebildet: 7,5–15 D hinter dem Einlass
+    dp = p_at(x0) - p_at(x1)
+    dp_bl = 0.3164 * Re ** -0.25 * (x1 - x0) / (D * 1e-3) * 0.5 * fl.rho * u ** 2
+    # Blasius ist eine Messkorrelation (Streuung ±3 %), SST trifft glatte Rohre typisch auf 5 % -> hier 8 %
+    check("Δp ausgebildet gegen Blasius [Pa]", dp, dp_bl, 0.08)
+    return dp / dp_bl
+
+
+def boden():
+    print("\nKörper 120 mm über mitlaufendem Boden, 30 m/s (Netz grob, 60 Iterationen: nur Randbedingung)")
+    p = os.path.join(SAMPLES, "koerper.step")
+    geom.load_cad(p)
+    st = Study(AERO)
+    st.flow.ground, st.flow.velocity, st.flow.iterations = "moving", 30.0, 60
+    d = os.path.join(WORK, "boden")
+    dom = domain.build(p, st, d)
+    m = mesh.build(dom, st, d, "coarse", log=None)
+    cfg, _, _ = run.make_config(st, dom, m)
+    ok("Boden als mitlaufende Wand", cfg.get("SURFACE_MOVEMENT") == "MOVING_WALL" and
+       cfg.get("MARKER_MOVING") == ("ground",) and "ground" in cfg["MARKER_HEATFLUX"])
+    r = run.solve(st, dom, m, log=None)
+    rs = su2.read_csv(os.path.join(r.case_dir, "restart.csv"))
+    gid = np.unique(su2.read_markers(m.su2)["ground"])
+    order = np.argsort(rs["PointID"].astype(np.int64))
+    ux = rs["Velocity_x"][order][gid] if dom.flow_axis == 0 else rs["Velocity_y"][order][gid]
+    check("Bodengeschwindigkeit = Anströmung [m/s]", float(np.median(np.abs(ux))), 30.0, 0.01)
+
+
+CASES = {"kugel": kugel, "rohr": rohr, "rohrbogen": rohrbogen, "koerper": koerper, "boden": boden,
+         "rohr_turb": rohr_turb}
 
 if __name__ == "__main__":
     for n in sys.argv[1:] or list(CASES):

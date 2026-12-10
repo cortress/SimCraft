@@ -79,10 +79,20 @@ Nutzt die Rechnungen aus `cfd_run_test.py rohr kugel`:
 Bildschirmfotos: `cache/shots/fluid_rohrbogen_geschwindigkeit.png`, `fluid_rohrbogen_yplus.png`, `aero_koerper_cp.png`,
 `aero_koerper_geschwindigkeit.png`.
 
+## Nachtrag 2026-12-10 (bisher offene Punkte)
+
+- **Teilchen in der Zeitleiste:** Auf jeder Stromlinie wandern 6 Teilchen mit der echten Geschwindigkeit
+  (`Viewer.set_particles`, Zeit aus `IntegrationTime` der Stromlinien, mm / (m/s) = ms).
+  - Ein Durchlauf der Zeitleiste entspricht der Zeit, in der drei Viertel der Linien durchlaufen sind.
+  - Die Anzeige rechts zeigt „Teilchen t = … s“. Abspielen läuft durchgehend (nicht hin und zurück wie bei der FEM).
+- **Werte antasten:** Ein Klick auf die Schnittebene zeigt den interpolierten Wert, ein Klick auf die Wand den Wert am
+  nächsten Wandknoten, mit Einheit und Position in der Statuszeile.
+- **Verlustbeiwert ζ** = Totaldruckverlust / (½ ρ v²) mit v am (ersten) Einlass, in der Wertetabelle.
+- **Strömungsergebnisse im Projekt:** Gebiet, Netz und Ergebnis jeder Strömungsstudie werden unter `flow/<Studie>/`
+  in die `.simcraft`-Datei gepackt und beim Öffnen geladen. Neu rechnen ist nicht nötig. Nur aktuelle Ergebnisse
+  werden gespeichert; die Netzsignatur muss zur Studie passen.
+- `gui_flow_smoke.py` prüft alles davon. Bild: `cache/shots/fluid_rohrbogen_teilchen.png`.
+
 ## Offen
 
-- Wandernde Partikel in der Zeitleiste (Roadmap Phase 5): noch nicht. Die Zeitleiste ist bei Strömung gesperrt.
-- Werte antasten (Klick ins Feld): bei Strömung noch nicht.
-- Kräfte und Momente je Bauteilfläche, Zeta-Wert für Durchströmung → mit Phase 6 (Bewertung).
-- Ergebnisfelder nach dem Laden eines Projekts: Strömungsergebnisse werden noch nicht im Projekt gespeichert. Nach dem
-  Öffnen muss neu gerechnet werden.
+- Kräfte und Momente je Bauteilfläche → mit Phase 6 (Bewertung).

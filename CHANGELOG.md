@@ -3,6 +3,25 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.5.0 – 2026-12-10
+
+**Turbulente Strömung robust (Phase 4b, [Bericht](docs/cfd/PHASE4B.md))**
+- Der turbulente Rohrbogen (SST) konvergiert jetzt in 600 Iterationen (vorher nach 2000 nicht, Ergebnis
+  unbrauchbar). Massenbilanz 0,5 %, Volumenstrom 0,6 %.
+- Ursache: Die Rekonstruktion 2. Ordnung lief aus dem Anfangsfeld in eine falsche Lösung (Auslass 5× Einlass), obwohl
+  das Residuum gut aussah.
+- Lösung: zweistufiger Start, zuerst 400 Iterationen mit dem strengen Barth-Jespersen-Begrenzer, dann genau mit
+  Venkatakrishnan. Barth-Jespersen allein wäre zu ungenau (Körper: c_W 0,55 statt 0,29).
+- Durchströmung rechnet mit 5 % Turbulenzgrad am Einlass (vorher 1 %, Turbulenz klang im Rohr ab).
+- Gerades Rohr Re 10 600 gegen Blasius: neuer Test `cfd_run_test.py rohr_turb`.
+- Mitlaufender Boden ist jetzt eine bewegte Wand mit Anströmgeschwindigkeit (vorher reibungsfrei angenähert).
+
+**Strömungsergebnisse ([Bericht](docs/cfd/PHASE5.md#nachtrag-2026-12-10-bisher-offene-punkte))**
+- Teilchen wandern in der Zeitleiste mit der echten Geschwindigkeit entlang der Stromlinien.
+- Werte antasten: Klick auf Schnittebene oder Wand zeigt den Wert in der Statuszeile.
+- Verlustbeiwert ζ für Durchströmungen in der Wertetabelle.
+- Strömungsergebnisse werden im Projekt gespeichert; nach dem Öffnen muss nicht neu gerechnet werden.
+
 ## 0.4.0 – 2026-12-09
 
 **STL-Import**

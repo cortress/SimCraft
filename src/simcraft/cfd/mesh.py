@@ -279,7 +279,7 @@ def build(dom: FlowDomain, study: Study, out_dir: str, level: str = "medium", la
     if log:
         log(f"Netz {LEVELS[level][0]}: Wand {h_wall:.3g} mm, außen {h_far:.3g} mm"
             + (f", {spec.n} Schichten ab {spec.first * 1000:.3g} µm" if spec.n else ", ohne Wandschichten"))
-    groups = LAYER_GROUPS + ("ground",) if dom.kind == AERO and study.flow.ground == "fixed" else LAYER_GROUPS
+    groups = LAYER_GROUPS + ("ground",) if dom.kind == AERO and study.flow.ground != "none" else LAYER_GROUPS
     try:
         _mesh(dom, spec, h_wall, h_far, h_wake, res, log, groups)
     except _LayerError as e:

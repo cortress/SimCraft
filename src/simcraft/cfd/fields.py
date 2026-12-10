@@ -232,11 +232,12 @@ def view_box(ff: FlowField) -> tuple | None:
 
 
 def _clip(ff, obj):
+    import pyvista as pv
     box = view_box(ff)
     if box is None or obj is None or not obj.n_points:
         return obj
     out = obj.clip_box(box, invert=False)
-    return out.extract_geometry() if hasattr(out, "extract_geometry") else out
+    return out.extract_surface(algorithm=None) if not isinstance(out, pv.PolyData) else out
 
 
 def slice_plane(ff: FlowField, ax: int, pos: float):
@@ -305,5 +306,5 @@ def streamlines(ff: FlowField, n: int = 160):
         box = view_box(ff)
         if box is not None:
             sl = sl.clip_box(box, invert=False)
-            sl = sl.extract_geometry() if hasattr(sl, "extract_geometry") else sl
+            sl = sl.extract_surface(algorithm=None) if not isinstance(sl, pv.PolyData) else sl
     return sl if sl.n_points else None

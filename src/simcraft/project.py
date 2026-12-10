@@ -21,15 +21,40 @@ def _cache_dir() -> str:
     return d
 
 
-def save(path: str, data: dict, cad_path: str):
-    """data: JSON-faehiges Projekt. Das CAD wird mit in die Datei gepackt."""
+def save(path: str, data: dict, cad_path: str, extra: dict[str, str] | None = None):
+    """data: JSON-faehiges Projekt. Das CAD wird mit in die Datei gepackt.
+    extra: weitere Dateien {Name im Archiv: Pfad} (z. B. Strömungsergebnisse unter flow/<Studie>/)."""
     data = dict(data, format=FORMAT, cad_name=os.path.basename(cad_path) if cad_path else "")
     tmp = path + ".tmp"
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         z.writestr("project.json", json.dumps(data, indent=2, ensure_ascii=False))
         if cad_path and os.path.isfile(cad_path):
             z.write(cad_path, "cad/" + os.path.basename(cad_path))
+        for arc, src in (extra or {}).items():
+            if os.path.isfile(src):
+                z.write(src, arc)
     os.replace(tmp, path)          # erst nach vollstaendigem Schreiben ersetzen
+
+
+def extract(path: str, prefix: str, out_dir: str) -> list[str]:
+    """Packt alle Dateien unter `prefix` (z. B. "flow/0/") nach out_dir aus. -> relative Namen."""
+    if not zipfile.is_zipfile(path):
+        return []
+    out = []
+    with zipfile.ZipFile(path) as z:
+        for n in z.namelist():
+            if n.startswith(prefix) and not n.endswith("/"):
+                rel = n[len(prefix):]
+                dst = os.path.join(out_dir, *rel.split("/"))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with z.open(n) as src, open(dst, "wb") as f:
+                    while True:
+                        b = src.read(1 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                out.append(rel)
+    return out
 
 
 def load(path: str) -> tuple[dict, str]:

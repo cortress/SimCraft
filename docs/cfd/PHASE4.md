@@ -103,7 +103,7 @@ gerade verlängert (`domain._extend_outlets`, haftende Wand mit Schichten). Der 
 Bauteil-Öffnung gemessen (`run._plane_pressure`), nicht am Ende der Verlängerung. So zählt die Reibung der
 Verlängerung nicht zum Druckverlust. Rohr mit Verlängerung: Δp im Kern 1,13 % (vorher 1,26 %).
 
-### Turbulente Durchströmung mit Umlenkung (offen)
+### Turbulente Durchströmung mit Umlenkung (gelöst in [Phase 4b](PHASE4B.md))
 
 Der Rohrbogen mit SST konvergiert auf dem groben Netz trotzdem nicht. Getestet je 300 Iterationen:
 
@@ -148,12 +148,12 @@ Plausibilitätsprüfungen (Konvergenz wird berichtet, nicht verlangt).
 
 ## Offen
 
-- **Turbulente Durchströmung mit Umlenkung (Rohrbogen) konvergiert nicht** – vor Phase 5 untersuchen: SST im
-  geraden Rohr Re 10⁴ gegen Blasius, weniger und dickere Schichten, Green-Gauss-Gradienten, Start aus laminarer Lösung.
+- ~~Turbulente Durchströmung mit Umlenkung (Rohrbogen) konvergiert nicht~~ → gelöst in [Phase 4b](PHASE4B.md)
+  (zweistufiger SST-Start).
 - Turbulente Konvergenz stumpfer Körper: Ein feineres Netz im Nachlauf, ein Start aus der laminaren Lösung oder eine
   instationäre Rechnung (Phase 10) könnten helfen.
 - Ergebnisfelder im 3D-Fenster (Geschwindigkeit, Druck, Schnitte, Stromlinien) → Phase 5.
 - Netzstudie und Bewertung → Phase 6; PDF → Phase 8.
 - Turbulente Validierungsfälle mit Referenz (ebene Platte, NACA 0012 aus NASA TMR) stehen noch aus. Die
   turbulenten Fälle sind bisher nur auf Plausibilität geprüft.
-- Mitlaufender Boden als echte bewegte Wand (`MARKER_MOVING`) statt reibungsfrei.
+- ~~Mitlaufender Boden als echte bewegte Wand~~ → [Phase 4b](PHASE4B.md).

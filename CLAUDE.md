@@ -22,8 +22,8 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
 - Strömung (in Arbeit): Stand und nächste Phase in `docs/ROADMAP-CFD.md`, Phasenberichte in `docs/cfd/`.
   SU2 liegt in `_tools\su2` (setup.ps1). Tests: `src\tests\cfd_validate.py`, < 2 % gegen exakte Lösungen/Benchmarks,
   dazu `cfd_domain_test.py`, `cfd_mesh_test.py` (Netz), `cfd_run_test.py` (Rechnen), `cfd_fields_test.py`
-  (Ergebnisfelder) und `gui_flow_smoke.py` (Strömungsoberfläche). Stand: Phase 0–5 fertig; als Nächstes turbulenten
-  Rohrbogen (SST) zum Konvergieren bringen, dann Phase 6 (Bewertung, Netzstudie).
+  (Ergebnisfelder) und `gui_flow_smoke.py` (Strömungsoberfläche). Stand: Phase 0–5 und 4b fertig; als Nächstes Phase 6
+  (Bewertung, Netzstudie). SST startet zweistufig (`run.START_ITERS`, siehe docs/cfd/PHASE4B.md).
 - `mesh_view.npz` speichert Knoten in mm, SU2 (`restart.csv`, `.su2`) rechnet in m.
 - Nie `import vtk` (lädt alle VTK-Module, sprengt den Build) – gezielt aus `vtkmodules.vtkXxx` importieren. Braucht die
   EXE ein weiteres VTK-Modul: in `build/vtk_modules.txt` eintragen und mit `build\vtk_check.py <test>` prüfen.

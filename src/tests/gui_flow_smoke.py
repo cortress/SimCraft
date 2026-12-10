@@ -146,6 +146,23 @@ assert w.cmb_cut.currentIndex() == 3 and w.chk_stream.isChecked()      # Rohrbog
 acts = set(w.viewer.plotter.actors)
 assert {"flow_cut", "flow_stream", "flow_wall"} <= acts, acts
 shot("fluid_rohrbogen_geschwindigkeit.png")
+# Teilchen-Animation in der Zeitleiste und Werte antasten
+assert w.viewer._particles is not None and w.timeline.isEnabled(), "keine Teilchen"
+assert "flow_particles" in w.viewer.plotter.actors
+p0 = np.array(w.viewer._particles["poly"].points)
+w._seek(0.5)
+p1 = np.array(w.viewer._particles["poly"].points)
+assert np.nanmax(np.abs(p1 - p0)) > 1.0 and "Teilchen t =" in w.lbl_time.text(), w.lbl_time.text()
+shot("fluid_rohrbogen_teilchen.png")
+ffl = w.flow_fields[id(w.study)]
+cut = w.viewer.plotter.actors["flow_cut"].GetMapper().GetInput()
+pc = np.asarray(cut.GetPoints().GetData())[len(np.asarray(cut.GetPoints().GetData())) // 2]
+txt = w._flow_probe_text(ffl, "Geschwindigkeit |v|", "flow_cut", pc)
+assert txt and txt.startswith("Geschwindigkeit |v|:") and "m/s" in txt and "Schnitt" in txt, txt
+txt = w._flow_probe_text(ffl, "Geschwindigkeit |v|", "flow_wall", ffl.X[ffl.wall[0, 0]])
+assert txt and "Wand" in txt, txt
+print("Antasten:", txt)
+assert any("Verlustbeiwert" in w.tbl_summary.item(i, 0).text() for i in range(w.tbl_summary.rowCount()))
 w.cmb_field.setCurrentIndex(names.index("Druck"))
 w.sld_cut.setValue(60)
 pump(10)
@@ -173,7 +190,17 @@ wait()
 st = [s for s in w.studies if s.kind == FLUID][0]
 assert len(w.studies) == n_st and st.flow.fluid.name.startswith("Wasser") and st.bcs[0].flow_spec == "volume"
 assert st.flow.mesh_level == "coarse" and st.flow.layers, (st.flow.mesh_level, st.flow.layers)
-print("Projekt mit Strömungsstudie gespeichert und geladen")
+wait()                                           # Strömungsergebnis wird nach dem CAD geladen
+wait()
+assert not errors, errors
+assert id(st) in w.flow_results and id(st) in w.flow_fields, "Strömungsergebnis nicht aus dem Projekt geladen"
+assert w.flow_results[id(st)][0].iterations == fr.iterations
+w.cur = w.studies.index(st)
+w._refresh_study()
+pump()
+assert "neu vernetzen" not in w.lbl_flow_mesh.text() and w.resultbar.isEnabled()
+assert "flow_cut" in w.viewer.plotter.actors or "flow_wall" in w.viewer.plotter.actors
+print("Projekt mit Strömungsstudie und Ergebnis gespeichert und geladen")
 
 # ---------------------------------------------------------------- Umströmung Körper
 w.load_cad(os.path.join(ROOT, "samples", "koerper.step"))

@@ -6,7 +6,8 @@ Ränder (Marker = Gruppen des Gebiets, siehe domain.py / mesh.py):
   inlet_<i>        FLUID: Geschwindigkeit senkrecht zur Deckelfläche; Volumen-/Massenstrom wird geregelt
   outlet, outlet_<i>  statischer Druck (Überdruck aus der Randbedingung, Aero 0)
   far              reibungsfreie Kanalwand (Symmetrie)
-  ground           fester Boden: haftende Wand; mitlaufender Boden: reibungsfrei (Näherung, keine Grenzschicht)
+  ground           fester Boden: haftende Wand; mitlaufender Boden: haftende Wand, die mit der Anströmung
+                   mitläuft (SU2 MOVING_WALL) – Grenzschicht nur unter dem Bauteil, wo das Fluid langsamer ist
   wall             Bauteil: haftende Wand
   slip_wall_<i>    reibungsfreie Wand · symmetry_<i> Symmetrieebene
 
@@ -76,6 +77,11 @@ class FlowResult:
         with open(path, encoding="utf-8") as f:
             return FlowResult(**json.load(f))
 
+    @property
+    def zeta(self) -> float:
+        """Verlustbeiwert ζ = Totaldruckverlust / Staudruck am Einlass (Fluid)."""
+        return self.dp_total / self.q_ref if self.q_ref > 0 else 0.0
+
     def summary_rows(self) -> list[tuple[str, str]]:
         """Kennwerte als (Name, Wert) für die Wertetabelle."""
         rows = []
@@ -94,6 +100,8 @@ class FlowResult:
         else:
             rows += [("Druckverlust Δp", f"{_g(self.dp)} Pa  ({_g(self.dp / 1e5)} bar)"),
                      ("Totaldruckverlust", f"{_g(self.dp_total)} Pa")]
+            if self.q_ref > 0:
+                rows.append(("Verlustbeiwert ζ", f"{_g(self.zeta)}  (Δp_tot / ½ρv², v am Einlass {_g(self.U)} m/s)"))
             for name, o in self.openings.items():
                 label = ("Einlass " if o["kind"] == "inlet" else "Auslass ") + name.split("_")[-1]
                 rows.append((label, f"{_g(o['Q'] * 60000)} l/min · v = {_g(o['v'])} m/s · p = {_g(o['p'])} Pa"))
@@ -217,7 +225,7 @@ def make_config(study: Study, dom: FlowDomain, fmesh: FlowMesh) -> tuple[dict, d
         elif g == "far" or g.startswith("symmetry_"):
             sym.append(g)
         elif g == "ground":
-            (heat if fs.ground == "fixed" else sym).append(g)
+            heat.append(g)
         elif g.startswith("slip_wall_"):
             euler.append(g)
         else:                                            # wall und Unbekanntes: haftend
@@ -233,6 +241,10 @@ def make_config(study: Study, dom: FlowDomain, fmesh: FlowMesh) -> tuple[dict, d
         cfg["MARKER_EULER"] = tuple(euler)
     if heat:
         cfg["MARKER_HEATFLUX"] = tuple(x for g in heat for x in (g, 0.0))
+    if "ground" in heat and study.kind == AERO and fs.ground == "moving":
+        cfg.update({"SURFACE_MOVEMENT": "MOVING_WALL", "MARKER_MOVING": ("ground",),
+                    "SURFACE_MOTION_ORIGIN": (0.0, 0.0, 0.0), "SURFACE_ROTATION_RATE": (0.0, 0.0, 0.0),
+                    "SURFACE_TRANSLATION_RATE": vel0})
     walls = [g for g in heat if g == "wall"] or heat[:1]
     hist = ["ITER", "RMS_RES"]
     if study.kind == AERO:
@@ -253,13 +265,15 @@ def make_config(study: Study, dom: FlowDomain, fmesh: FlowMesh) -> tuple[dict, d
                     "MUSCL_TURB": False, "TIME_DISCRE_TURB": "EULER_IMPLICIT",
                     # SST ist mit CFL 1000 von Anfang an instabil: adaptiv hochfahren
                     "CFL_NUMBER": 20.0, "CFL_ADAPT": True, "CFL_ADAPT_PARAM": (0.5, 1.2, 10.0, 500.0),
-                    # Wandzellen bei y⁺ ≈ 1 sind extrem flach: MUSCL ohne Limiter divergiert dort in 2–3
-                    # Iterationen (Körper 30 m/s); Venkatakrishnan stabilisiert bei 2. Ordnung. Koeffizient 20
-                    # statt 0,05: schwach begrenzend (0,05 wirkt auch in glatten Bereichen -> 1. Ordnung, große
-                    # numerische Zähigkeit, Residuum bleibt bei 10⁻⁴,³ stehen)
+                    # Wandzellen bei y⁺ ≈ 1 sind extrem flach: MUSCL ohne Begrenzer divergiert dort in 2–3
+                    # Iterationen (Körper 30 m/s); Venkatakrishnan (Koeffizient 20, schwach begrenzend) ist
+                    # genau, braucht aber einen vernünftigen Start – siehe START_ITERS in solve()
                     "SLOPE_LIMITER_FLOW": "VENKATAKRISHNAN", "VENKAT_LIMITER_COEFF": 20.0})
         if study.kind != AERO:
             cfg["CONV_RESIDUAL_MINVAL"] = -4             # SST: −6 braucht > 2000 Iterationen (Rohrbogen)
+            # Innenströmung: 5 % Turbulenzgrad am Einlass (üblich für Rohre). Mit 1 % klingt die Turbulenz im
+            # geraden Rohr nach ~20 D ab, Δp/L fällt auf 80 % von Blasius (PHASE4.md, 4b)
+            cfg["FREESTREAM_TURBULENCEINTENSITY"] = 0.05
     info = {"U": U, "Re": Re, "turbulent": turb, "q_ref": 0.5 * fl.rho * U * U}
     return cfg, targets, info
 
@@ -299,13 +313,48 @@ def _progress_filter(log):
     return on_line
 
 
+# SST-Start: Aus dem homogenen Anfangsfeld läuft Venkatakrishnan beim Rohrbogen in ein unphysikalisches Feld
+# (Auslass 5× Einlass, 6 m/s statt 0,7 m/s – das Residuum sieht dabei gut aus). Barth-Jespersen begrenzt streng und
+# startet robust, rechnet aber zu zäh (Körper: c_W 0,55 statt 0,27–0,30). Daher zwei Stufen: START_ITERS
+# Iterationen Barth-Jespersen, dann Venkatakrishnan ab dieser Lösung (Rohrbogen Massenbilanz 0,4 %, PHASE4.md).
+START_ITERS = 400
+
+
+def _start_stage(case, cfg, iters, log, stop, on_row, threads, on_line):
+    """Stufe 1 (SST): Barth-Jespersen ohne Konvergenzabbruch. -> Konfiguration Stufe 2 (None nach Abbruch)."""
+    c1 = dict(cfg, SLOPE_LIMITER_FLOW="BARTH_JESPERSEN", ITER=iters, CONV_FIELD="RMS_PRESSURE",
+              CONV_RESIDUAL_MINVAL=-30)          # OUTPUT_WRT_FREQ bleibt: Zwischenstand für „Stopp“
+    c1.pop("VENKAT_LIMITER_COEFF", None)
+    for k in [k for k in c1 if k.startswith("CONV_CAUCHY")]:
+        c1.pop(k)
+    if log:
+        log(f"SU2 Stufe 1: {iters} Iterationen robuster Start (Barth-Jespersen)")
+    su2.write_cfg(os.path.join(case, "case.cfg"), c1)
+    rc = su2.run(case, threads=threads, log=on_line, stop=stop, on_history=on_row)
+    if stop and stop():
+        return None                                      # Abbruch: Zwischenstand von Stufe 1 auswerten
+    if rc != 0:
+        raise RuntimeError(f"SU2 Fehlercode {rc} – Details in {os.path.join(case, 'su2.log')}")
+    h = su2.read_csv(os.path.join(case, "history.csv"))
+    os.replace(os.path.join(case, "history.csv"), os.path.join(case, "history_start.csv"))
+    r0 = float(np.max(h["rms[P]"][:5])) if len(h["rms[P]"]) else 0.0
+    c2 = dict(cfg, RESTART_SOL=True, READ_BINARY_RESTART=False, SOLUTION_FILENAME=cfg.get("RESTART_FILENAME",
+              "restart.csv"), ITER=max(100, int(cfg["ITER"]) - len(h["rms[P]"])))
+    if cfg.get("CONV_FIELD") == "REL_RMS_PRESSURE":
+        # relatives Kriterium zählt ab dem Neustart -> absolut auf den Anfang von Stufe 1 beziehen
+        c2.update({"CONV_FIELD": "RMS_PRESSURE", "CONV_RESIDUAL_MINVAL": r0 + float(cfg["CONV_RESIDUAL_MINVAL"])})
+    if log:
+        log("SU2 Stufe 2: genaue Rechnung (Venkatakrishnan) ab der Startlösung")
+    return c2
+
+
 def solve(study: Study, dom: FlowDomain, fmesh: FlowMesh, log=print, progress=None, stop=None,
           threads=None) -> FlowResult:
     """Rechnet die Strömung im Netzordner (Unterordner `solve`) und wertet aus."""
     t0 = time.time()
     case = os.path.join(os.path.dirname(fmesh.su2), "solve")
     os.makedirs(case, exist_ok=True)
-    for f in ("history.csv", "restart.csv", "result.json"):
+    for f in ("history.csv", "history_start.csv", "restart.csv", "result.json"):
         if os.path.exists(os.path.join(case, f)):
             os.remove(os.path.join(case, f))
     cfg, targets, info = make_config(study, dom, fmesh)
@@ -332,7 +381,14 @@ def solve(study: Study, dom: FlowDomain, fmesh: FlowMesh, log=print, progress=No
 
     def stop_any():
         return bool((stop and stop()) or auto["on"])
-    if targets:
+    if info["turbulent"] and int(cfg["ITER"]) > START_ITERS + 100:
+        c2 = _start_stage(case, cfg, START_ITERS, log, stop, on_row, threads, on_line)
+        cfg = c2 or cfg
+    elif info["turbulent"]:                              # kurze Rechnung: nur die robuste Stufe
+        cfg = dict(cfg, SLOPE_LIMITER_FLOW="BARTH_JESPERSEN")
+    if stop and stop():
+        pass
+    elif targets:
         su2.regulate_inflow(case, cfg, targets, threads=threads, log=on_line, stop=stop_any, on_history=on_row)
         if log:
             log(f"Volumenstrom geregelt: {', '.join(targets)}")
@@ -374,6 +430,11 @@ def _plane_pressure(P, p, c0, n, R, L=0.0):
 def evaluate(res: FlowResult, study: Study, dom: FlowDomain, fmesh: FlowMesh, cfg: dict, averaged=False):
     """Kennwerte aus history.csv und restart.csv. averaged: c_W statistisch eingeschwungen (Kräfte gemittelt)."""
     h = su2.read_csv(os.path.join(res.case_dir, "history.csv"))
+    hs = os.path.join(res.case_dir, "history_start.csv")
+    if os.path.exists(hs):                               # SST-Startstufe davor hängen
+        h0 = su2.read_csv(hs)
+        h = {k: np.concatenate([h0[k], v]) if k in h0 else v for k, v in h.items()}
+        h["Inner_Iter"] = np.arange(len(h["Inner_Iter"]))
     res.iterations = int(len(h["Inner_Iter"]))
     res.history = {"iter": h["Inner_Iter"].tolist(), "rms_p": h["rms[P]"].tolist()}
     if "CD" in h:

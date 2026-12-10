@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import os
 import time
 import traceback
@@ -1038,6 +1039,9 @@ class MainWindow(QMainWindow):
         self._time_label(f)
 
     def _time_label(self, f):
+        if self.viewer._particles is not None:
+            self.lbl_time.setText(f"Teilchen t = {f * self.viewer.particle_period / 1000:.3g} s")
+            return
         r = self._current_result()
         if r is not None and r.kind == MODAL:
             self.lbl_time.setText(f"Ausschlag {np.sin(np.pi * (f - 0.5)) * 100:+.0f} %")
@@ -1168,12 +1172,16 @@ class MainWindow(QMainWindow):
              "mesh": {"auto": self.chk_auto.isChecked(), "size": self.sp_size.value(),
                       "fine": self.sp_fine.currentIndex(), "curvature": self.sp_curv.value()},
              "studies": [json.loads(s.to_json()) for s in self.studies], "current": self.cur}
+        extra = self._flow_files_for_project()
         try:
-            proj.save(self.project_path, d, self.cad_path)
+            proj.save(self.project_path, d, self.cad_path, extra)
         except OSError as ex:
             self._error("Speichern fehlgeschlagen", str(ex))
             return
-        self.log(f"Projekt gespeichert (mit eingebettetem CAD-Modell): {self.project_path}")
+        n_flow = len({k.split("/")[1] for k in extra})
+        self.log(f"Projekt gespeichert (mit eingebettetem CAD-Modell"
+                 + (f" und {n_flow} Strömungsergebnis{'sen' if n_flow > 1 else ''}" if n_flow else "")
+                 + f"): {self.project_path}")
         self._set_status("Projekt gespeichert")
         self._update_title()
 
@@ -1205,7 +1213,70 @@ class MainWindow(QMainWindow):
         self.sp_size.setValue(m.get("size", 5.0))
         self.sp_fine.setCurrentIndex(m.get("fine", 1))
         self.sp_curv.setValue(m.get("curvature", 12))
-        self.load_cad(cad, keep_studies=True)
+        self.load_cad(cad, keep_studies=True, then=lambda: self._restore_flow(p))
+
+    # Strömungsergebnisse im Projekt: Gebiet, Netz und Ergebnis je Studie unter flow/<Index>/ – nach dem Öffnen
+    # muss nicht neu gerechnet werden (SU2 braucht dafür Minuten).
+    FLOW_MESH_FILES = ("domain.json", "domain.brep", "mesh.json", "mesh.su2", "mesh_view.npz")
+    FLOW_CASE_FILES = ("restart.csv", "history.csv", "result.json")
+
+    def _flow_files_for_project(self) -> dict[str, str]:
+        extra = {}
+        for i, st in enumerate(self.studies):
+            fr, me, de = (self.flow_results.get(id(st)), self.flow_meshes.get(id(st)), self.domains.get(id(st)))
+            if not st.is_flow or not (fr and me and de) or fr[1] != self._mesh_signature(st):
+                continue
+            mdir, case = os.path.dirname(me[0].su2), fr[0].case_dir
+            for f in self.FLOW_MESH_FILES:
+                extra[f"flow/{i}/{f}"] = os.path.join(mdir, f)
+            for f in self.FLOW_CASE_FILES:
+                extra[f"flow/{i}/solve/{f}"] = os.path.join(case, f)
+        return extra
+
+    def _restore_flow(self, project_path):
+        """Gespeicherte Strömungsergebnisse aus dem Projekt laden (Hintergrund)."""
+        import tempfile
+        from ..cfd import domain as cfd_domain, mesh as cfd_mesh, run as cfd_run, fields as cfd_fields
+        base = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "SimCraft", "cfd")
+        studies = [(i, st) for i, st in enumerate(self.studies) if st.is_flow]
+        if not studies:
+            return
+        sigs = {id(st): (self._domain_signature(st), self._mesh_signature(st)) for _, st in studies}
+
+        def job(log):
+            out = []
+            for i, st in studies:
+                d = os.path.join(base, f"{os.getpid()}_{id(st)}")
+                shutil.rmtree(d, ignore_errors=True)
+                names = proj.extract(project_path, f"flow/{i}/", d)
+                if "solve/result.json" not in names or "mesh.json" not in names:
+                    continue
+                try:
+                    dom = cfd_domain.FlowDomain.load(os.path.join(d, "domain.json"))
+                    dom.brep = os.path.join(d, "domain.brep")
+                    m = cfd_mesh.FlowMesh.load(os.path.join(d, "mesh.json"))
+                    m.su2 = os.path.join(d, "mesh.su2")
+                    r = cfd_run.FlowResult.load(os.path.join(d, "solve", "result.json"))
+                    r.case_dir = os.path.join(d, "solve")
+                    ff = cfd_fields.load(r.case_dir, d, st.kind, st.flow.fluid.rho, st.flow.fluid.mu, r.q_ref, dom)
+                    ff.grid()
+                    out.append((st, dom, cfd_domain.preview(dom), m, self._flow_mesh_view(m, dom), r, ff))
+                    log(f"Strömungsergebnis „{st.name}“ geladen ({r.iterations} Iterationen)")
+                except Exception as ex:  # noqa: BLE001 – dann eben neu rechnen
+                    log(f"Strömungsergebnis „{st.name}“ nicht lesbar: {ex}")
+            return out
+
+        def done(out):
+            for st, dom, prev, m, view, r, ff in out:
+                dsig, msig = sigs[id(st)]
+                self.domains[id(st)] = (dom, prev, dsig)
+                self.flow_meshes[id(st)] = (m, view, msig)
+                self.flow_results[id(st)] = (r, msig)
+                self.flow_fields[id(st)] = ff
+            if out:
+                self._set_status(f"{len(out)} Strömungsergebnis{'se' if len(out) > 1 else ''} geladen")
+                self._refresh_study()
+        self._start(job, (), done, "Lade Strömungsergebnisse …")
 
     def register_file_type(self):
         if not getattr(sys, "frozen", False):
@@ -2693,6 +2764,32 @@ class MainWindow(QMainWindow):
         self._updating = False
         self._show_flow_field(reset_camera=True)
 
+    def _flow_probe_text(self, ff, name, actor, pos):
+        """Wert unter dem Mauszeiger: auf der Schnittebene interpoliert, an der Wand am nächsten Wandknoten."""
+        inf = ff.info(name)
+        if inf is None:
+            return None
+        if actor == "flow_cut":
+            sl = self.viewer.plotter.actors["flow_cut"].GetMapper().GetInput()
+            pts = np.asarray(sl.GetPoints().GetData()) if sl is not None and sl.GetPoints() else None
+            arr = sl.GetPointData().GetArray("value") if pts is not None else None
+            if arr is None or not len(pts):
+                return None
+            k = int(np.argmin(np.linalg.norm(pts - pos, axis=1)))
+            v, where = float(arr.GetValue(k)), "Schnitt"
+        else:
+            if ff.wall is None or not len(ff.wall):
+                return None
+            tree = ff.__dict__.get("_wall_tree")
+            if tree is None:
+                from scipy.spatial import cKDTree
+                ids = np.unique(ff.wall)
+                tree = ff._wall_tree = (cKDTree(ff.X[ids]), ids)
+            _, k = tree[0].query(pos)
+            v, where = float(ff.values[name][tree[1][k]]), "Wand"
+        unit = f" {inf.unit}" if inf.unit else ""
+        return (f"{inf.name}: {v:.4g}{unit}   ({where}, {pos[0]:.2f}, {pos[1]:.2f}, {pos[2]:.2f}) mm")
+
     def _cut_position(self, ff):
         from ..cfd import fields as cfd_fields
         ax = self.cmb_cut.currentIndex() - 1
@@ -2734,6 +2831,7 @@ class MainWindow(QMainWindow):
         self.viewer.set_legend(None)
         self.viewer.mode = "result"
         self.viewer._result = None                     # FEM-Antasten aus
+        self.viewer.flow_probe = lambda act, pos, ff=ff, name=name: self._flow_probe_text(ff, name, act, pos)
         aero = ff.kind == AERO
         edges = self.chk_fedges.isChecked()
         parts = []                                     # (Objekt, farbig?)
@@ -2816,6 +2914,13 @@ class MainWindow(QMainWindow):
                             lighting=False, pickable=False)
         if not shown_bar:                              # z. B. Wandfeld bei Fluid ohne Wand
             colored(wall if wall is not None else sl, "flow_wall")
+        # Zeitleiste: Teilchen wandern entlang der Stromlinien (Zeit aus der Integration, mm / (m/s) = ms)
+        f0 = self.viewer.frame if self.viewer._particles is not None else 0.0
+        self.viewer.set_particles(st_lines)
+        self.timeline.setEnabled(self.viewer.can_animate())
+        if self.viewer._particles is not None:
+            self.viewer.set_frame(f0)
+            self._on_anim_frame(f0)
         title = inf.plot_title
         if ax is not None and inf.where != "wall":
             title += f"\nSchnitt {'XYZ'[ax]} = {pos:.4g} mm"
@@ -2826,6 +2931,8 @@ class MainWindow(QMainWindow):
         else:
             pl.camera_position = cam
         pl.render()
+        if self.btn_anim.isChecked() and self.viewer.can_animate():
+            self.viewer.start_animation()
 
     # ========================================================= Ergebnisse
     def _fill_result_ui(self, r: Result, fresh=False):

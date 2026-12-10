@@ -40,6 +40,8 @@ class Viewer(QObject):
         self._face_of_cell = None
         self._colors_base = None
         self._result = None
+        self.flow_probe = None                   # Strömung: f(Aktorname, Position mm) -> Text oder None
+        self._particles = None                   # Strömung: wandernde Teilchen auf den Stromlinien
         self._picker = vtkCellPicker()
         self._picker.SetTolerance(0.0005)
         self.last_pick = None
@@ -60,6 +62,8 @@ class Viewer(QObject):
         self.plotter.clear_actors()
         self.mode = "geometry"
         self._result = None
+        self.flow_probe = None
+        self._particles = None
         tags = sorted(face_tris)
         tris = np.vstack([face_tris[t] for t in tags])
         cell_face = np.concatenate([np.full(face_tris[t].shape[0], t, dtype=np.int32) for t in tags])
@@ -160,6 +164,22 @@ class Viewer(QObject):
     def _pick(self, x, y, ctrl=False):
         ren = self.plotter.renderer
         self._picker.InitializePickList()
+        if self.mode == "result" and self.flow_probe is not None:
+            acts = {n: self.plotter.actors.get(n) for n in ("flow_cut", "flow_wall")}
+            acts = {n: a for n, a in acts.items() if a is not None and a.GetVisibility()}
+            if not acts:
+                return
+            self._picker.PickFromListOn()
+            for a in acts.values():
+                self._picker.AddPickList(a)
+            if not self._picker.Pick(x, y, 0, ren):
+                return
+            hit = self._picker.GetActor()
+            name = next((n for n, a in acts.items() if a is hit), "")
+            txt = self.flow_probe(name, np.array(self._picker.GetPickPosition()))
+            if txt:
+                self.probe.emit(txt)
+            return
         actor = self._face_actor if self.mode == "geometry" else self._result_actor()
         if actor is None:
             return
@@ -181,6 +201,8 @@ class Viewer(QObject):
         return self.plotter.actors.get("result")
 
     def prepare_result(self, nodes, face_tris6: dict[int, np.ndarray]):
+        self.flow_probe = None
+        self._particles = None
         tris = tri6_to_tri3(np.vstack(list(face_tris6.values())))
         used = np.unique(tris)
         remap = np.full(nodes.shape[0], -1, dtype=np.int64)
@@ -264,8 +286,66 @@ class Viewer(QObject):
     ANIM_FRAMES = 48                     # Bilder je Halbzyklus
 
     def can_animate(self) -> bool:
+        if self._particles is not None:
+            return True
         r = self._result
         return bool(r and "poly" in r and r.get("disp") is not None)
+
+    # Strömung: Teilchen wandern mit der echten Geschwindigkeit entlang der Stromlinien. Ein Durchlauf der
+    # Zeitleiste (0..1) entspricht der Zeit `period` [s]; auf jeder Linie laufen PER_LINE Teilchen im Abstand
+    # period/PER_LINE, sodass das Bild nahtlos weiterläuft.
+    PER_LINE = 6
+
+    def set_particles(self, sl, color="#FFFFFF", size=9.0):
+        """sl: Stromlinien (PolyData mit Punktfeld „IntegrationTime“ [s] oder None)."""
+        import pyvista as pv
+        self._particles = None
+        if sl is None or not sl.n_points or "IntegrationTime" not in sl.point_data:
+            return False
+        t = np.asarray(sl.point_data["IntegrationTime"], dtype=float)
+        P = np.asarray(sl.points, dtype=float)
+        lines, conn, i = [], np.asarray(sl.lines), 0
+        while i < len(conn):
+            n = int(conn[i])
+            ids = conn[i + 1:i + 1 + n]
+            i += n + 1
+            if n < 2:
+                continue
+            tt = np.abs(t[ids] - t[ids[0]])
+            ok = np.r_[True, np.diff(tt) > 0]           # streng steigend für np.interp
+            if ok.sum() >= 2:
+                lines.append((tt[ok], P[ids][ok]))
+        if not lines:
+            return False
+        ends = np.array([ln[0][-1] for ln in lines])
+        period = float(np.percentile(ends, 75))          # die meisten Linien sind in einem Durchlauf durch
+        if not period > 0:
+            return False
+        poly = pv.PolyData(np.zeros((len(lines) * self.PER_LINE, 3)))
+        self._particles = {"lines": lines, "period": period, "poly": poly, "f": 0.0}
+        self._place_particles(0.0)
+        self.plotter.add_mesh(poly, color=color, point_size=size, render_points_as_spheres=True,
+                              name="flow_particles", pickable=False)
+        return True
+
+    @property
+    def particle_period(self) -> float:
+        return self._particles["period"] if self._particles else 0.0
+
+    def _place_particles(self, f):
+        pa = self._particles
+        T, k = pa["period"], self.PER_LINE
+        pts = np.full((len(pa["lines"]) * k, 3), np.nan)
+        off = (f + np.arange(k) / k) % 1.0 * T
+        for j, (tt, P) in enumerate(pa["lines"]):
+            # Teilchen, die das Linienende erreicht haben, starten nach dem Durchlauf wieder vorn
+            tj = off % max(tt[-1], 1e-12) if tt[-1] < T else off
+            vis = tj <= tt[-1]
+            q = np.c_[np.interp(tj, tt, P[:, 0]), np.interp(tj, tt, P[:, 1]), np.interp(tj, tt, P[:, 2])]
+            q[~vis] = P[0]
+            pts[j * k:(j + 1) * k] = q
+        pa["poly"].points = pts
+        pa["f"] = f
 
     def start_animation(self, fps=30):
         if self.can_animate():
@@ -284,6 +364,11 @@ class Viewer(QObject):
         if not self.can_animate():
             self._anim.stop()
             return
+        if self._particles is not None:                   # Strömung: durchlaufend, nicht hin und zurück
+            f = (self._particles["f"] + 1.0 / (4 * self.ANIM_FRAMES)) % 1.0
+            self.set_frame(f)
+            self.frame_changed.emit(f)
+            return
         self._phase = (self._phase + 1) % (2 * self.ANIM_FRAMES)
         k = self._phase
         f = k / self.ANIM_FRAMES if k <= self.ANIM_FRAMES else 2 - k / self.ANIM_FRAMES
@@ -292,6 +377,10 @@ class Viewer(QObject):
 
     def set_frame(self, f: float):
         """Animationszustand 0..1 setzen (Zeitleiste)."""
+        if self._particles is not None:
+            self._place_particles(float(min(max(f, 0.0), 1.0)))
+            self.plotter.render()
+            return
         r = self._result
         if not r or "poly" not in r:
             return
@@ -313,6 +402,8 @@ class Viewer(QObject):
 
     @property
     def frame(self) -> float:
+        if self._particles is not None:
+            return self._particles["f"]
         return self._phase / self.ANIM_FRAMES if self._phase <= self.ANIM_FRAMES else 2 - self._phase / self.ANIM_FRAMES
 
     # ------------------------------------------------- Ansichtsauswahl (Leertaste)
@@ -478,6 +569,8 @@ class Viewer(QObject):
         self.plotter.clear_actors()
         self._face_poly = None
         self._result = None
+        self.flow_probe = None
+        self._particles = None
         self.plotter.render()
 
     def close(self):

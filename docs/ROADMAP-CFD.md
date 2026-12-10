@@ -1,6 +1,6 @@
 # Roadmap: Strömungssimulation (Aero und Fluid)
 
-Stand: 2026-12-09 · Status: **Phase 0–5 abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md), [Phase 4](cfd/PHASE4.md), [Phase 5](cfd/PHASE5.md)) · Nächster Schritt: turbulente Durchströmung robust machen (4b), dann Phase 6 (Bewertung, Netzstudie)
+Stand: 2026-12-10 · Status: **Phase 0–5 und 4b abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md), [Phase 4](cfd/PHASE4.md), [Phase 4b](cfd/PHASE4B.md), [Phase 5](cfd/PHASE5.md)) · Nächster Schritt: Phase 6 (Bewertung, Netzstudie)
 
 | Phase | Status |
 |---|---|
@@ -9,10 +9,11 @@ Stand: 2026-12-09 · Status: **Phase 0–5 abgeschlossen** ([Phase 0](cfd/PHASE0
 | 1 Datenmodell | ✓ 2026-12-09: Studien AERO/FLUID, Fluid-Bibliothek, Strömungs-Randbedingungen, Einstellungen, Re/Ma, Volumenstrom-Regelung ([Bericht](cfd/PHASE1_2.md)) |
 | 2 Strömungsgebiet | ✓ 2026-12-09: Windkanal, Hohlraum mit automatischen Deckeln, Bauteil als Fluid, Vorschau ([Bericht](cfd/PHASE1_2.md)) |
 | 3 Vernetzung | ✓ 2026-12-09: Tetraeder + eigene Prismenschichten (y⁺ ≈ 1, Auslauf in Spalten), Stufen grob/mittel/fein, Schnittanzeige; Rohr < 1,3 %, Kugel mittel 1,44 % / fein 0,41 % über die ganze Kette ([Bericht](cfd/PHASE3.md)) |
-| 4 Rechnen | ✓ 2026-12-09: SU2 aus der Oberfläche (Konfiguration aus der Studie, laminar/SST), Stopp, Live-Verlauf, Kräfte/Δp/Durchfluss; Kugel 1,27 %, Rohr 1,14 % über `run.py`. Offen: turbulente Durchströmung mit Umlenkung konvergiert nicht ([Bericht](cfd/PHASE4.md)) |
-| 4b Turbulenz robust | **nächster Schritt**: Rohrbogen SST zum Konvergieren bringen |
-| 5 Ergebnisse | ✓ 2026-12-09: Druck/c_p, Geschwindigkeit, Totaldruck, Wandschubspannung, y⁺, k; Schnitt mit Regler, Stromlinien; τ_w im Rohr 1,32 % ([Bericht](cfd/PHASE5.md)). Offen: Partikel-Animation, Antasten |
-| 6–10 | offen |
+| 4 Rechnen | ✓ 2026-12-09: SU2 aus der Oberfläche (Konfiguration aus der Studie, laminar/SST), Stopp, Live-Verlauf, Kräfte/Δp/Durchfluss; Kugel 1,27 %, Rohr 1,14 % über `run.py` ([Bericht](cfd/PHASE4.md)) |
+| 4b Turbulenz robust | ✓ 2026-12-10: zweistufiger SST-Start (Barth-Jespersen, dann Venkatakrishnan), 5 % Turbulenzgrad innen, mitlaufender Boden als bewegte Wand; Rohrbogen konvergiert in 600 It., Massenbilanz 0,5 % ([Bericht](cfd/PHASE4B.md)) |
+| 5 Ergebnisse | ✓ 2026-12-09: Druck/c_p, Geschwindigkeit, Totaldruck, Wandschubspannung, y⁺, k; Schnitt mit Regler, Stromlinien; τ_w im Rohr 1,32 %; Teilchen in der Zeitleiste, Antasten, ζ, Ergebnis im Projekt ([Bericht](cfd/PHASE5.md)) |
+| 6 Bewertung | **nächster Schritt** |
+| 7–10 | offen |
 
 ## Ziel
 

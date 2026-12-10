@@ -153,6 +153,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Aero-Abbruch nach Cauchy-Kriterium auf c_W (10⁻⁴), Durchströmung relativer Residuenabfall | −24 % Zeit bei +0,02 % c_W ([PHASE4](cfd/PHASE4.md)) |
 | 2026-12-09 | SST: Venkatakrishnan-Limiter (Koeffizient 20), adaptive CFL; laminar unverändert ohne Limiter | MUSCL ohne Limiter divergiert an y⁺≈1-Zellen; 0,05 macht 1. Ordnung |
 | 2026-12-10 | STL: Oberfläche beim Vernetzen von gmsh neu aufbauen (classifySurfaces mit Reparametrisierung + createGeometry), Flächenstücke per Schwerpunkt den Knickwinkel-Flächen zuordnen | eigene Kantenverfeinerung hängt bei Splitter-Fächern, VTK-Ausdünnen erzeugt Splitter → HXT-Absturz/Delaunay hängt; Reparametrisierung schaffte alle Testfälle in < 1 s (fein: 20 s). Wichtig: STL-Netz vor createGeometry nicht löschen |
+| 2026-12-10 | SST zweistufig: 400 It. Barth-Jespersen, dann Venkatakrishnan 20 (Restart) | Venkatakrishnan allein läuft beim Rohrbogen in ein falsches Feld (Auslass 5× Einlass bei gutem Residuum), Barth-Jespersen allein zu zäh (Körper c_W 0,55 statt 0,29). Rohrbogen jetzt 600 It., Massenbilanz 0,5 % ([cfd/PHASE4B.md](cfd/PHASE4B.md)) |
+| 2026-12-10 | Durchströmung: 5 % Turbulenzgrad am Einlass, Aero 1 % | mit 1 % klingt die Turbulenz im geraden Rohr ab ~20 D ab (Δp/L 80 % von Blasius) |
+| 2026-12-10 | Strömungsergebnisse im Projekt (Gebiet, Netz, Ergebnis unter `flow/<Studie>/`) | SU2 rechnet Minuten; Projekt wird größer (grobes Netz einige MB) |
 | 2026-12-10 | Portable Version: kein `import vtk`, VTK-Modulliste in `build/vtk_modules.txt`; MKL nur AVX2 + def | 1,25 GB → 815 MB; Voraussetzung AVX2-CPU. Ohne mkl_def stürzt PARDISO ab, VML wird nicht gebraucht |
 | 2026-12-09 | Wandschubspannung/y⁺ selbst aus den Prismenschichten (2. Ordnung) statt SU2-Oberflächenausgabe | kein zweiter Ausgabedateityp; exakt im Parabelprofil, τ_w Rohr 1,32 % |
 | 2026-12-09 | Aero-Ergebnis im Ausschnitt um das Bauteil (1 L / 2,5 L / 0,75 L), Start senkrecht auf den Schnitt | ganzer Kanal macht das Bauteil zum Punkt; Iso-Blick verdeckt es |
@@ -166,20 +169,22 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
-- Strömung: Phase 0–4 abgeschlossen. Nächster Schritt **Phase 5 (Ergebnisse im 3D-Fenster)** –
-  [ROADMAP-CFD.md](ROADMAP-CFD.md), Stand in [cfd/PHASE4.md](cfd/PHASE4.md).
-- Turbulente Fälle (SST) sind nur auf Plausibilität geprüft; Referenzfälle (ebene Platte, NACA 0012) fehlen.
-  Stumpfe Körper konvergieren mit SST langsam (siehe PHASE4 „Offen“).
+- Strömung: Phase 0–5 und 4b abgeschlossen. Nächster Schritt **Phase 6 (Bewertung, Netzstudie)** –
+  [ROADMAP-CFD.md](ROADMAP-CFD.md).
+- Turbulent geprüft: gerades Rohr gegen Blasius (Messkorrelation, Toleranz 8 %) und Rohrbogen auf Massenbilanz.
+  Referenzfälle mit genauer Lösung (ebene Platte, NACA 0012) fehlen. Hinter stumpfen Körpern pendelt die stationäre
+  Rechnung; die Kräfte werden gemittelt.
 - Netz: Körper liegen genau auf dem Boden (Spitzwinkel, Schichten laufen dort aus) – evtl. kleiner Abstand in Phase 2.
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
 - Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
 - Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
 
-## 8. Übergabe / Weitermachen (Stand 2026-12-09, Phase 5 fertig)
+## 8. Übergabe / Weitermachen (Stand 2026-12-10, Phase 4b und Rest von Phase 5 fertig)
 
-Letzter Stand: Phase 0–5 der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`, `cfd_domain_test.py`,
-`cfd_mesh_test.py grob --su2`, `cfd_run_test.py rohr kugel`, `cfd_fields_test.py`, `gui_flow_smoke.py`).
+Letzter Stand: Phase 0–5 und 4b der Strömung fertig, alle Tests grün (`validate.py`, `gui_smoke.py`,
+`cfd_domain_test.py`, `cfd_mesh_test.py grob --su2`, `cfd_run_test.py`, `cfd_fields_test.py`, `gui_flow_smoke.py`,
+`stl_test.py`).
 Auf dem anderen Rechner:
 
 ```powershell
@@ -191,14 +196,9 @@ cd src
 ```
 
 Nächste Arbeit, in dieser Reihenfolge:
-0. **Turbulente Durchströmung robust machen:** Der Rohrbogen mit SST konvergiert nicht (Bewertung zeigt „Ergebnis
-   unbrauchbar“). Untersuchungsplan in [cfd/PHASE4.md](cfd/PHASE4.md) („Offen“), Testskript-Vorlage:
-   `cfd_run_test.py rohrbogen`.
-1. **Phase 6 – Bewertung:** Netzstudie (3 Stufen, Richardson), Gültigkeit (Re, y⁺, Konvergenz), Zeta-Wert,
-   Ablösung. Ergebnisfelder dafür in `cfd/fields.py` (y⁺ schon in `FlowResult.y_plus`).
-   Rest aus Phase 5 ([cfd/PHASE5.md](cfd/PHASE5.md) „Offen“): Partikel-Animation, Antasten, Ergebnis im Projekt.
-2. Turbulente Konvergenz stumpfer Körper verbessern (siehe [cfd/PHASE4.md](cfd/PHASE4.md) „Offen“), danach
-   turbulente Referenzfälle (ebene Platte, NACA 0012).
+1. **Phase 6 – Bewertung:** Netzstudie (3 Stufen, Richardson), Gültigkeit (Re, y⁺, Konvergenz), Ablösung, Kräfte
+   je Bauteilfläche. Ergebnisfelder in `cfd/fields.py` (y⁺ in `FlowResult.y_plus`, ζ in `FlowResult.zeta`).
+2. Turbulente Referenzfälle mit genauer Lösung (ebene Platte, NACA 0012 aus NASA TMR).
 
 Wichtige Einstiegspunkte:
 - `simcraft/cfd/domain.py` (`build`, `FlowDomain.groups`)
