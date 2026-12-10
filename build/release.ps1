@@ -15,13 +15,18 @@ $tag = "v$ver"
 $name = "SimCraft-$ver-win64.zip"
 $zip = Join-Path $root "release\$name"
 
+# Numba-Cache (entsteht bei jedem Probestart der EXE, gilt nur für diese CPU) nicht mitpacken
+Remove-Item (Join-Path $root "dist\SimCraft\cache") -Recurse -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path $zip)) {
     New-Item -ItemType Directory -Force (Join-Path $root "release") | Out-Null
     Write-Host "Packe $name ..."
     Compress-Archive (Join-Path $root "dist\SimCraft") $zip -CompressionLevel Optimal
 }
 
-if (-not (& $git tag -l $tag)) { & $git tag -a $tag -m "SimCraft $ver" }
+if (-not (& $git tag -l $tag)) {      # annotierter Tag braucht einen Autor (im Repo ist keiner eingestellt)
+    & $git -c user.name=cortress -c user.email=cortress@users.noreply.github.com tag -a $tag -m "SimCraft $ver"
+    if ($LASTEXITCODE -ne 0) { throw "Tag $tag konnte nicht angelegt werden" }
+}
 $ErrorActionPreference = "Continue"            # git schreibt Fortschritt nach stderr (PS 5.1 wertet das als Fehler)
 & $git push origin $tag 2>&1 | % { "$_" }
 if ($LASTEXITCODE -ne 0) { throw "Tag-Push fehlgeschlagen" }
