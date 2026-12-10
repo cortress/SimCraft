@@ -89,6 +89,9 @@ class _Model:
 
 
 def _import_cad(path):
+    if path.lower().endswith(".stl"):
+        raise ValueError("Strömungsstudien brauchen ein CAD-Modell (STEP, IGES oder BREP). Eine STL-Datei ist nur ein "
+                         "Dreiecksnetz ohne Volumenbeschreibung – bitte das Modell als STEP exportieren.")
     gmsh.model.occ.importShapes(path, highestDimOnly=True)
     gmsh.model.occ.synchronize()
     vols = gmsh.model.getEntities(3)

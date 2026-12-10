@@ -1,11 +1,19 @@
-"""CAD-Import (STEP/IGES/BREP) und Vernetzung mit gmsh/OpenCASCADE.
+"""CAD-Import (STEP/IGES/BREP, STL) und Vernetzung mit gmsh/OpenCASCADE.
 
 Liefert ein quadratisches Tetraedernetz (Tet10) plus die Oberflaechen-
 dreiecke (Tri6) jeder CAD-Flaeche, damit Randbedingungen auf Flaechen
 gesetzt werden koennen.
+
+STL: Beim Laden wird das Dreiecksnetz nach Knickwinkel (40 Grad) in Flaechen eingeteilt
+(gmsh classifySurfaces ohne Reparametrisierung) - das sind die anklickbaren Flaechen.
+Beim Vernetzen parametrisiert gmsh die Oberflaeche neu (classifySurfaces mit Reparametrisierung,
+createGeometry) und vernetzt sie in der gewuenschten Groesse; die dabei entstehenden Flaechenstuecke
+werden den Flaechen wieder zugeordnet. Wichtig: das Netz der STL vor createGeometry nicht loeschen
+(mesh.clear) - daran haengt die Parametrisierung.
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
 
@@ -13,7 +21,12 @@ import numpy as np
 
 import gmsh
 
-CAD_EXTENSIONS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
+OCC_EXTENSIONS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
+STL_EXTENSIONS = (".stl",)
+CAD_EXTENSIONS = OCC_EXTENSIONS + STL_EXTENSIONS
+STL_FEATURE_ANGLE = 40.0      # Grad: Knick zwischen Nachbardreiecken, ab dem eine neue Flaeche beginnt
+
+_stl = None                   # (P, T, L, comps) der zuletzt geladenen STL, sonst None
 
 
 @dataclass
@@ -48,6 +61,8 @@ class Geometry:
     face_area: dict[int, float]
     volume_size: dict[int, float]
     face_vols: dict[int, list[int]] = field(default_factory=dict)
+    kind: str = "cad"                 # "cad" (OpenCASCADE) oder "stl" (Dreiecksnetz)
+    note: str = ""                    # Hinweis zum Import (z. B. STL ausgedünnt)
 
     def touching_pairs(self) -> list[tuple[int, int]]:
         """Koerperpaare mit gemeinsamer Flaeche (fuer Schweissnaehte)."""
@@ -77,9 +92,13 @@ def _init():
 def load_cad(path: str) -> Geometry:
     """Liest eine CAD-Datei. Mehrere Koerper werden verschmolzen
     (fragment), damit sie ein zusammenhaengendes Netz bekommen."""
+    global _stl
     ext = os.path.splitext(path)[1].lower()
     if ext not in CAD_EXTENSIONS:
-        raise ValueError(f"Dateiformat {ext} wird nicht unterstuetzt (STEP, IGES, BREP).")
+        raise ValueError(f"Dateiformat {ext} wird nicht unterstuetzt (STEP, IGES, BREP, STL).")
+    _stl = None
+    if ext in STL_EXTENSIONS:
+        return _load_stl(path)
     _init()
     gmsh.model.occ.importShapes(path, highestDimOnly=True)
     gmsh.model.occ.synchronize()
@@ -108,8 +127,217 @@ def _describe(path: str) -> Geometry:
     return Geometry(path, vols, faces, tuple(bb), face_area, vol_size, face_vols)
 
 
+# ----------------------------------------------------------------------------- STL
+# STL-Oberflaeche: gmsh vernetzt sie neu (Reparametrisierung). Robust auch bei Splitterdreiecken aus CAD-Exporten
+# (Faecher auf Deckeln, lange Streifen) - das eigene Verfeinern der Dreiecke (refine_triangles) haengt/stuerzt
+# dort ab. Verfeinern nur noch als Rueckfall, falls die Neuvernetzung scheitert.
+STL_FINE_TRIS = int(os.environ.get("SIMCRAFT_STL_FINE", 0))
+
+
+def _read_stl(path: str):
+    """STL lesen (ASCII/binaer, gmsh), doppelte Punkte verschmelzen, nach Knickwinkel in Flaechen teilen.
+    Rueckgabe: Punkte (n,3) mm, Dreiecke (m,3), Flaechennummer je Dreieck (m,), Info-Text."""
+    _init()
+    try:
+        gmsh.merge(path)
+    except Exception as ex:  # noqa: BLE001
+        raise ValueError(f"STL-Datei nicht lesbar: {ex}") from ex
+    gmsh.model.mesh.removeDuplicateNodes()
+    tags, coords, _ = gmsh.model.mesh.getNodes()
+    if len(tags) == 0:
+        raise ValueError("Die STL-Datei enthaelt keine Dreiecke.")
+    info = ""
+    gmsh.model.mesh.classifySurfaces(STL_FEATURE_ANGLE * math.pi / 180, True, False, math.pi)
+    tags, coords, _ = gmsh.model.mesh.getNodes()
+    lut = _lookup(tags)
+    T, L = [], []
+    for _, s in gmsh.model.getEntities(2):
+        types, _, enodes = gmsh.model.mesh.getElements(2, s)
+        for t, en in zip(types, enodes):
+            if t == 2:
+                tri = lut[np.asarray(en, dtype=np.int64)].reshape(-1, 3)
+                T.append(tri)
+                L.append(np.full(len(tri), s, dtype=np.int64))
+    if not T:
+        raise ValueError("Die STL-Datei enthaelt keine Dreiecke.")
+    T, L = np.vstack(T), np.concatenate(L)
+    P = coords.reshape(-1, 3)
+    # entartete Dreiecke (Flaeche 0) weglassen
+    a = np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1)
+    keep = a > 1e-12 * max(a.max(), 1e-30)
+    T, L = T[keep], L[keep]
+    used = np.unique(T)
+    remap = np.full(P.shape[0], -1, dtype=np.int64)
+    remap[used] = np.arange(used.size)
+    return P[used].copy(), remap[T], L, info
+
+
+def _stl_edges(T):
+    e = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    key, inv, cnt = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+    return key, inv.ravel(), cnt
+
+
+def _stl_components(T, L):
+    """Zusammenhaengende Schalen (je eine Liste von Flaechennummern)."""
+    labs = np.unique(L)
+    idx = {int(s): i for i, s in enumerate(labs)}
+    parent = list(range(len(labs)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    # Flaechen, die einen Punkt teilen, gehoeren zur selben Schale
+    pts, lab = T.ravel(), np.repeat(L, 3)
+    owner = np.full(T.max() + 1, -1, dtype=np.int64)
+    owner[pts] = lab
+    pairs = np.unique(np.stack([lab, owner[pts]], 1), axis=0)
+    for s, o in pairs[pairs[:, 0] != pairs[:, 1]]:
+        a, b = find(idx[int(s)]), find(idx[int(o)])
+        if a != b:
+            parent[a] = b
+    groups = {}
+    for s in labs:
+        groups.setdefault(find(idx[int(s)]), []).append(int(s))
+    return list(groups.values())
+
+
+def _stl_volume(P, T):
+    """Eingeschlossenes Volumen (Gauss), Vorzeichen zeigt die Orientierung."""
+    return float(np.einsum("ij,ij->i", P[T[:, 0]], np.cross(P[T[:, 1]], P[T[:, 2]])).sum() / 6.0)
+
+
+def refine_triangles(P, T, L, h: float, max_tris: int = 3_000_000):
+    """Konforme Verfeinerung: jede Kante > h wird halbiert (Rot-Gruen-Muster), bis alle Kanten <= h sind.
+    Ebene Flaechen bleiben eben, Flaechennummern (L) werden vererbt."""
+    for _ in range(40):
+        key, inv, _ = _stl_edges(T)
+        ln = np.linalg.norm(P[key[:, 0]] - P[key[:, 1]], axis=1)
+        split = ln > h
+        if not split.any() or len(T) > max_tris:
+            break
+        mid = np.full(len(key), -1, dtype=np.int64)
+        mid[split] = np.arange(int(split.sum())) + P.shape[0]
+        P = np.vstack([P, 0.5 * (P[key[split, 0]] + P[key[split, 1]])])
+        n = len(T)
+        m = mid[inv].reshape(3, n).T            # Mittelpunkt der Kanten 0-1, 1-2, 2-0
+        s = m >= 0
+        cnt = s.sum(1)
+        a, b, c = T[:, 0], T[:, 1], T[:, 2]
+        m01, m12, m20 = m[:, 0], m[:, 1], m[:, 2]
+        out, lab = [T[cnt == 0]], [L[cnt == 0]]
+        k = cnt == 3
+        for tri in ((a, m01, m20), (m01, b, m12), (m20, m12, c), (m01, m12, m20)):
+            out.append(np.stack([x[k] for x in tri], 1))
+            lab.append(L[k])
+        for j, (p, q, r, mm) in enumerate(((a, b, c, m01), (b, c, a, m12), (c, a, b, m20))):
+            k = (cnt == 1) & s[:, j]
+            out += [np.stack([p[k], mm[k], r[k]], 1), np.stack([mm[k], q[k], r[k]], 1)]
+            lab += [L[k], L[k]]
+        for j, (p, q, r, mpq, mqr) in enumerate(((a, b, c, m01, m12), (b, c, a, m12, m20), (c, a, b, m20, m01))):
+            k = (cnt == 2) & ~s[:, (j + 2) % 3]    # Kante r-p bleibt ganz
+            out += [np.stack([p[k], mpq[k], r[k]], 1), np.stack([mpq[k], q[k], mqr[k]], 1),
+                    np.stack([mpq[k], mqr[k], r[k]], 1)]
+            lab += [L[k]] * 3
+        T, L = np.vstack(out), np.concatenate(lab)
+    return P, T, L
+
+
+def _build_stl_model(P, T, L, comps):
+    """Diskretes gmsh-Modell: eine Flaeche je Flaechennummer, ein Volumen je geschlossener Schale."""
+    _init()
+    labs = [int(s) for s in np.unique(L)]
+    for s in labs:
+        gmsh.model.addDiscreteEntity(2, s)
+    gmsh.model.mesh.addNodes(2, labs[0], np.arange(1, P.shape[0] + 1), P.ravel())
+    for s in labs:
+        gmsh.model.mesh.addElementsByType(s, 2, [], (T[L == s] + 1).ravel())
+    gmsh.model.mesh.createTopology()
+    for comp in comps:
+        sl = gmsh.model.geo.addSurfaceLoop(comp)
+        gmsh.model.geo.addVolume([sl])
+    gmsh.model.geo.synchronize()
+
+
+def _write_stl(path, P, T):
+    """Binaere STL schreiben (fuer die Neuvernetzung feiner STL)."""
+    rec = np.zeros(len(T), dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    rec["v"] = P[T]
+    with open(path, "wb") as f:
+        f.write(b"SimCraft".ljust(80, b" "))
+        f.write(np.uint32(len(T)).tobytes())
+        f.write(rec.tobytes())
+
+
+def _build_stl_remesh(P, T, L, comps):
+    """Feine STL: gmsh parametrisiert die Flaechenstuecke neu (classifySurfaces + createGeometry) und vernetzt die
+    Oberflaeche selbst. Das ist bei feinen, gleichmaessigen STL robust (Verfeinern der Dreiecke wuerde ein riesiges
+    Netz ergeben, Ausduennen erzeugt Splitter, an denen der Vernetzer abstuerzt). gmsh teilt dabei Flaechen in
+    Stuecke; Rueckgabe: Stueck -> Flaechennummer der Geometrie."""
+    import tempfile
+    from scipy.spatial import cKDTree
+    tmp = os.path.join(tempfile.mkdtemp(prefix="simcraft_stl_"), "fein.stl")
+    _write_stl(tmp, P, T)
+    _init()
+    gmsh.merge(tmp)
+    gmsh.model.mesh.removeDuplicateNodes()
+    gmsh.model.mesh.classifySurfaces(STL_FEATURE_ANGLE * math.pi / 180, True, True, math.pi)
+    tree = cKDTree(P[T].mean(axis=1))
+    tags, coords, _ = gmsh.model.mesh.getNodes()
+    lut, X = _lookup(tags), coords.reshape(-1, 3)
+    patch = {}
+    for _, s in gmsh.model.getEntities(2):
+        types, _, enodes = gmsh.model.mesh.getElements(2, s)
+        tri = np.vstack([lut[np.asarray(e, dtype=np.int64)].reshape(-1, 3) for t, e in zip(types, enodes) if t == 2])
+        lab = L[tree.query(X[tri].mean(axis=1))[1]]
+        patch[s] = int(np.bincount(lab).argmax())
+    gmsh.model.mesh.createGeometry()
+    for comp in comps:
+        sl = gmsh.model.geo.addSurfaceLoop([s for s, lab in patch.items() if lab in comp])
+        gmsh.model.geo.addVolume([sl])
+    gmsh.model.geo.synchronize()
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return patch
+
+
+def _load_stl(path: str) -> Geometry:
+    global _stl
+    P, T, L, info = _read_stl(path)
+    info = f"{len(T):,} Dreiecke, Oberfläche wird beim Vernetzen neu aufgebaut".replace(",", ".")
+    _, _, cnt = _stl_edges(T)
+    if (cnt != 2).any():
+        n_open, n_multi = int((cnt == 1).sum()), int((cnt > 2).sum())
+        raise ValueError(
+            "Die STL-Datei ist kein geschlossener Volumenkoerper "
+            f"({n_open} offene Kanten, {n_multi} Kanten mit mehr als zwei Dreiecken).\n\n"
+            "Bitte das Netz im CAD- oder Slicer-Programm reparieren (Loecher schliessen, "
+            "Ueberschneidungen entfernen) oder das Modell als STEP exportieren.")
+    comps = _stl_components(T, L)
+    _stl = (P, T, L, comps)
+    _build_stl_model(P, T, L, comps)
+    vols = [t for _, t in gmsh.model.getEntities(3)]
+    faces = [int(s) for s in np.unique(L)]
+    tri_area = 0.5 * np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1)
+    face_area = {s: float(tri_area[L == s].sum()) for s in faces}
+    vol_size, face_vols = {}, {}
+    for v, comp in zip(vols, comps):
+        m = np.isin(L, comp)
+        vol_size[v] = abs(_stl_volume(P, T[m]))
+        for s in comp:
+            face_vols[s] = [v]
+    lo, hi = P.min(0), P.max(0)
+    return Geometry(path, vols, faces, (*lo, *hi), face_area, vol_size, face_vols, kind="stl", note=info)
+
+
 def make_box(lx, ly, lz) -> Geometry:
     """Testgeometrie ohne Datei."""
+    global _stl
+    _stl = None
     _init()
     gmsh.model.occ.addBox(0, 0, 0, lx, ly, lz)
     gmsh.model.occ.synchronize()
@@ -122,6 +350,9 @@ def export_step(path: str):
 
 def face_triangulation(face_tags=None, size=None):
     """Grobe Visualisierungs-Triangulierung jeder Flaeche (vor dem Vernetzen)."""
+    if _stl is not None:                      # STL: die Dreiecke der Datei selbst
+        P, T, L, _ = _stl
+        return P.copy(), {int(s): T[L == s] for s in np.unique(L) if face_tags is None or int(s) in face_tags}
     gmsh.model.mesh.clear()
     if size:
         gmsh.option.setNumber("Mesh.MeshSizeMax", size)
@@ -157,23 +388,51 @@ def generate_mesh(size: float, size_min: float | None = None,
 
     size: maximale Elementkantenlaenge [mm]; curvature: Elemente pro 2*pi
     an gekruemmten Flaechen (0 = aus).
+    STL: Oberflaeche neu vernetzt (Rueckfall: Dreiecke der Datei verfeinert), Mittelknoten gerade.
     """
-    gmsh.model.mesh.clear()
-    gmsh.option.setNumber("Mesh.MeshSizeMax", size)
-    gmsh.option.setNumber("Mesh.MeshSizeMin", size_min if size_min else size / 20)
-    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature)
-    gmsh.option.setNumber("Mesh.Algorithm", 6)       # Frontal-Delaunay 2D
-    gmsh.option.setNumber("Mesh.Algorithm3D", 10)    # HXT, parallel
-    gmsh.option.setNumber("Mesh.ElementOrder", 2)
-    gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)  # Mittelknoten auf CAD-Flaeche
-    gmsh.option.setNumber("Mesh.HighOrderOptimize", 1)
-    gmsh.option.setNumber("Mesh.Optimize", 1)
-    if progress:
-        progress("Flaechennetz ...")
-    gmsh.model.mesh.generate(2)
-    if progress:
-        progress("Volumennetz (alle Kerne) ...")
-    gmsh.model.mesh.generate(3)
+    stl = _stl is not None
+    patch = None                                   # feine STL: gmsh-Flächenstück -> Fläche der Geometrie
+    if stl:
+        P, T, L, comps = _stl
+        if len(T) > STL_FINE_TRIS:
+            if progress:
+                progress("STL-Oberfläche neu aufbauen ...")
+            try:
+                patch = _build_stl_remesh(P, T, L, comps)
+            except Exception:  # noqa: BLE001  -> Rückfall: Dreiecke der Datei verfeinern
+                patch = None
+        if patch is None:
+            if progress:
+                progress("STL-Oberfläche verfeinern ...")
+            P, T, L = refine_triangles(P, T, L, size)
+            _build_stl_model(P, T, L, comps)
+    else:
+        gmsh.model.mesh.clear()
+
+    def opts(alg3d=10):
+        gmsh.option.setNumber("Mesh.MeshSizeMax", size)
+        gmsh.option.setNumber("Mesh.MeshSizeMin", size_min if size_min else size / 20)
+        gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 0 if stl else curvature)
+        gmsh.option.setNumber("Mesh.Algorithm", 6)       # Frontal-Delaunay 2D
+        gmsh.option.setNumber("Mesh.Algorithm3D", alg3d)  # 10 = HXT, parallel; 1 = Delaunay
+        gmsh.option.setNumber("Mesh.ElementOrder", 2)
+        gmsh.option.setNumber("Mesh.SecondOrderLinear", 1 if stl else 0)  # Mittelknoten auf CAD-Flaeche
+        gmsh.option.setNumber("Mesh.HighOrderOptimize", 0 if stl else 1)
+        gmsh.option.setNumber("Mesh.Optimize", 1)
+    opts()
+    try:
+        if progress:
+            progress("Flaechennetz ...")
+        gmsh.model.mesh.generate(2)
+        if progress:
+            progress("Volumennetz (alle Kerne) ...")
+        gmsh.model.mesh.generate(3)
+    except Exception as ex:  # noqa: BLE001
+        if not stl:
+            raise
+        raise ValueError("Die STL-Oberfläche lässt sich nicht mit Tetraedern füllen (vermutlich überschneiden sich "
+                         "Dreiecke). Bitte das Netz reparieren oder das Modell als STEP exportieren.\n\n"
+                         f"gmsh: {ex}") from ex
     if progress:
         progress("Quadratische Elemente ...")
     # setOrder wird bei ElementOrder=2 automatisch ausgefuehrt
@@ -220,6 +479,14 @@ def generate_mesh(size: float, size_min: float | None = None,
             face_vols[f] = [int(v) for v in up]
         except Exception:
             face_vols[f] = []
+    if patch is not None:                          # Flächenstücke wieder zu den Flächen der Geometrie
+        merged, fv = {}, {}
+        for f, tri in face_tris.items():
+            merged.setdefault(patch.get(f, f), []).append(tri)
+        for f in faces:
+            fv[patch.get(f, f)] = face_vols.get(f, [])
+        face_tris = {f: np.vstack(t) for f, t in merged.items()}
+        faces, face_vols = sorted(face_tris), fv
     return Mesh(nodes, tets, tet_vol, face_tris, vols, faces, face_vols)
 
 

@@ -3,7 +3,38 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
-## Unveröffentlicht
+## 0.4.0 – 2026-12-09
+
+**STL-Import**
+- STL-Dateien (ASCII und binär) lassen sich wie STEP öffnen und mit FEM rechnen.
+- Flächen werden nach Knickwinkel (40°) erkannt: Ebenen, Bohrungen und Rundungen sind einzeln anklickbar.
+- Beim Vernetzen baut gmsh die STL-Oberfläche neu auf (Reparametrisierung) und vernetzt sie in der gewählten
+  Netzgröße. Die dabei entstehenden Flächenstücke werden den Flächen wieder zugeordnet.
+  - Robust bei Splitterdreiecken aus CAD-Exporten (Fächer auf Deckeln, lange Streifen) und bei sehr feinen STL
+    (270.000 Dreiecke → ca. 32.000 Elemente in 20 s).
+  - Verworfen: eigene Verfeinerung der STL-Dreiecke (hängt bei Fächern) und Ausdünnen mit VTK (erzeugt Splitter,
+    an denen der Vernetzer abstürzt). Die Verfeinerung bleibt als Rückfall.
+- Offene STL (Löcher, Mehrfachkanten) werden mit klarer Meldung abgelehnt. Maße werden als mm gelesen.
+- Strömungsstudien brauchen weiterhin STEP (Meldung bei STL).
+- Genauigkeit (`src/tests/stl_test.py`):
+  - Kragbalken aus 12 Dreiecken 0,96 % zu Timoshenko.
+  - Platte mit Bohrungen, STL gegen STEP: Durchbiegung 0,08 %, Spannung 0,62 %; feine STL 0,09 %.
+  - Zylinder mit Splitter-Fächern: Stauchung 0,36 % zur Handrechnung.
+- Der Selbsttest der EXE (`--selftest`) rechnet jetzt auch einen STL-Zylinder.
+- Beispiel `samples/platte_bohrungen.stl`.
+
+**Schlankere portable Version (1,25 GB → 815 MB entpackt, inkl. Strömungslöser)**
+- `import vtk` lud alle ~170 VTK-Module; jetzt gezielte Importe (VTK 243 → 160 MB).
+  - Erlaubte Module stehen in `build/vtk_modules.txt`.
+  - `build/vtk_check.py` lässt Tests mit genau diesen Modulen laufen. Fehlende Module (pyvista lädt viele erst beim
+    Benutzen) fallen so vor dem Build auf, nicht erst in der EXE.
+- Intel MKL nur mit AVX2-Kernen (`MKL_ENABLE_INSTRUCTIONS=AVX2`), ohne AVX-512/AVX10/SSE4 und VML (500 → 220 MB).
+  Voraussetzung: Prozessor mit AVX2 (Intel ab 2013, AMD ab 2015).
+- Ohne Qt Quick/QML/PDF/Netzwerk, Software-OpenGL, fremde Übersetzungen, unbenutzte SciPy-Teile, AVIF-Codec und
+  matplotlib-Schriften.
+- Der Strömungslöser `SU2_CFD.exe` liegt jetzt im Build (`su2\`), dazu die Beispielmodelle unter `samples\`.
+
+**Strömung Phase 0–5** (Einzelheiten unten)
 
 **Strömungssimulation, Phase 0 (Machbarkeit) – GO für SU2** ([Bericht](docs/cfd/PHASE0.md))
 - SU2 8.6.0 (OpenMP-Build) portabel in `_tools\su2`, `build/setup.ps1` lädt es automatisch.

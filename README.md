@@ -1,13 +1,14 @@
 # SimCraft – portable FEM-Simulation
 
 Lineare Finite-Elemente-Analyse für Windows, **ohne Installation**: Ordner `dist\SimCraft` kopieren und `SimCraft.exe` starten.
+Voraussetzung: Windows 10/11 64 Bit, Prozessor mit AVX2 (Intel ab 2013, AMD ab 2015).
 
 ## Was es kann
 
 | Bereich | Umfang |
 |---|---|
 | Analysen | Linear-statisch · Modalanalyse (Eigenfrequenzen, effektive Massen) · stationäre Thermik · Wärmespannung (Temperaturfeld aus Thermik → Statik) |
-| Import | STEP (`.step/.stp`), IGES, BREP · **SolidCraft `.sc`** (automatisch über `solidcraft-cli`) · SolidWorks: als STEP exportieren |
+| Import | STEP (`.step/.stp`), IGES, BREP · **STL** (ASCII/binär, Maße in mm; Flächen nach Knickwinkel) · **SolidCraft `.sc`** (automatisch über `solidcraft-cli`) · SolidWorks: als STEP exportieren |
 | Elemente | Quadratische Tetraeder (Tet10), gekrümmte Kanten folgen der CAD-Fläche |
 | Lasten / RB | Feste Einspannung, Lager je Richtung (auch vorgegebene Verschiebung), Kraft, Druck, Schwerkraft, Wärmedehnung, Temperatur, Wärmestromdichte, Wärmeleistung, Konvektion, Volumen-Wärmequelle |
 | Ergebnisse | Verschiebung, Von-Mises, Hauptspannungen, Spannungskomponenten, Sicherheitsfaktor, Reaktionskräfte, Temperatur, Wärmestrom, Energiebilanz; Animation; Export VTU (ParaView) und CSV |
@@ -85,6 +86,10 @@ rechts *Bewertung / Werte / Protokoll*, unten die Zeitleiste.
 **Einheiten:** mm, N, MPa, kg/m³, °C, W, W/(m·K), W/(m²·K).
 
 **SolidWorks:** Datei › Speichern unter › *STEP AP214*. Das native `.SLDPRT`-Format ist geschlossen und wird nicht gelesen.
+
+**STL:** Das Dreiecksnetz muss geschlossen sein (wasserdicht). Flächen erkennt SimCraft am Knickwinkel (40°); eine
+Rundung, die ohne Kante in eine Ebene übergeht, wird mit ihr zu einer Fläche. Maße werden als mm gelesen. Für
+Strömungsstudien bitte STEP verwenden.
 
 **SolidCraft:** wird automatisch gefunden (`D:\Programme\solidcraft-*`, `C:\Programme`, `PATH`). Sonst *Datei › Pfad zu SolidCraft festlegen*.
 

@@ -27,7 +27,7 @@ src/simcraft/
   model.py                   Studie, Randbedingungen (BC), Werkstoffzuordnung – Datenklassen, JSON
   materials.py               Werkstoffbibliothek (Metalle, Kunststoffe, 3D-Druck transversal isotrop)
   cad_import.py              STEP/IGES/BREP, SolidCraft .sc über solidcraft-cli
-  geometry.py                gmsh/OpenCASCADE: Import, Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
+  geometry.py                gmsh/OpenCASCADE: Import (auch STL), Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
   elements.py                Numba-Kernel: Tet10-Steifigkeit/Masse/Wärmeleitung, Tri6-Flächenlasten
   assembly.py                paralleles Assemblieren (Block-CSR), PARDISO-Anbindung
   connectors.py              Schrauben (Balken + RBE3) und Schweißnähte, Nachweise
@@ -56,6 +56,8 @@ src/tests/cfd_domain_test.py Strömungsgebiet (Volumen, Stirnflächen, Randgrupp
 src/tests/cfd_mesh_test.py   Strömungsnetz (y⁺-Rechner, Volumen, Zellen positiv, Schichten, Marker, SU2 liest)
 src/tests/cfd_run_test.py    Strömung rechnen über run.py (Kugel, Rohr < 2 %; Rohrbogen, Körper turbulent plausibel)
 src/tests/cfd_fields_test.py Ergebnisfelder (τ_w Rohr < 2 %, c_p Kugel, Schnitt, Stromlinien; braucht cfd_run_test)
+src/tests/stl_test.py        STL-Import: STL gegen STEP/Handrechnung < 2 %, feine STL, Splitter-Zylinder, Fehlerfälle
+build/vtk_modules.txt        VTK-Module der portablen Version; build/vtk_check.py sperrt alle anderen beim Testlauf
 src/tests/gui_flow_smoke.py  Oberflächentest Strömung (Studien, Randbedingungen, Gebiet, Netz, Speichern)
 build/make_flow_samples.py   samples/rohrbogen.step, samples/koerper.step
 build/setup.ps1              Entwicklungsumgebung einrichten
@@ -150,6 +152,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Netz-Nachweis < 2 % ab Stufe „mittel“; „grob“ ist zum Ausprobieren | Kugel grob 2,37 %, mittel 1,44 % |
 | 2026-12-09 | Aero-Abbruch nach Cauchy-Kriterium auf c_W (10⁻⁴), Durchströmung relativer Residuenabfall | −24 % Zeit bei +0,02 % c_W ([PHASE4](cfd/PHASE4.md)) |
 | 2026-12-09 | SST: Venkatakrishnan-Limiter (Koeffizient 20), adaptive CFL; laminar unverändert ohne Limiter | MUSCL ohne Limiter divergiert an y⁺≈1-Zellen; 0,05 macht 1. Ordnung |
+| 2026-12-10 | STL: Oberfläche beim Vernetzen von gmsh neu aufbauen (classifySurfaces mit Reparametrisierung + createGeometry), Flächenstücke per Schwerpunkt den Knickwinkel-Flächen zuordnen | eigene Kantenverfeinerung hängt bei Splitter-Fächern, VTK-Ausdünnen erzeugt Splitter → HXT-Absturz/Delaunay hängt; Reparametrisierung schaffte alle Testfälle in < 1 s (fein: 20 s). Wichtig: STL-Netz vor createGeometry nicht löschen |
+| 2026-12-10 | Portable Version: kein `import vtk`, VTK-Modulliste in `build/vtk_modules.txt`; MKL nur AVX2 + def | 1,25 GB → 815 MB; Voraussetzung AVX2-CPU. Ohne mkl_def stürzt PARDISO ab, VML wird nicht gebraucht |
 | 2026-12-09 | Wandschubspannung/y⁺ selbst aus den Prismenschichten (2. Ordnung) statt SU2-Oberflächenausgabe | kein zweiter Ausgabedateityp; exakt im Parabelprofil, τ_w Rohr 1,32 % |
 | 2026-12-09 | Aero-Ergebnis im Ausschnitt um das Bauteil (1 L / 2,5 L / 0,75 L), Start senkrecht auf den Schnitt | ganzer Kanal macht das Bauteil zum Punkt; Iso-Blick verdeckt es |
 | 2026-12-09 | Auslässe um 5 D_h verlängern, Druck an der Bauteil-Öffnung messen | Rückströmung am Druckauslass hinter Bögen machte SU2 instabil |

@@ -18,6 +18,8 @@ def _setup_env():
     os.environ.setdefault("NUMBA_CACHE_DIR", cache)
     os.environ.setdefault("NUMBA_NUM_THREADS", str(os.cpu_count() or 1))
     if getattr(sys, "frozen", False):
+        # Die portable Version liefert die MKL-Kerne nur bis AVX2 mit (Größe); MKL darf keine anderen suchen.
+        os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX2")
         # MKL (PARDISO) im EXE-Ordner finden
         internal = getattr(sys, "_MEIPASS", base)
         for cand in ("mkl_rt.2.dll", "mkl_rt.dll", "mkl_rt.3.dll"):

@@ -14,8 +14,8 @@ from .geometry import CAD_EXTENSIONS, load_cad, Geometry
 SOLIDCRAFT_EXT = (".sc",)
 SOLIDWORKS_EXT = (".sldprt", ".sldasm", ".slddrw")
 
-FILE_FILTER = ("CAD-Dateien (*.step *.stp *.iges *.igs *.brep *.sc *.sldprt *.sldasm);;"
-               "STEP (*.step *.stp);;IGES (*.iges *.igs);;SolidCraft (*.sc);;Alle Dateien (*.*)")
+FILE_FILTER = ("CAD-Dateien (*.step *.stp *.iges *.igs *.brep *.stl *.sc *.sldprt *.sldasm);;"
+               "STEP (*.step *.stp);;STL-Netz (*.stl);;IGES (*.iges *.igs);;SolidCraft (*.sc);;Alle Dateien (*.*)")
 
 
 class ImportError_(RuntimeError):
@@ -77,4 +77,7 @@ def open_cad(path: str, log=print) -> tuple[Geometry, str]:
         raise ImportError_(f"Dateityp {ext} wird nicht unterstützt.")
     geo = load_cad(src)
     geo.path = path
+    if geo.kind == "stl":
+        log(f"STL: {len(geo.faces)} Flächen nach Knickwinkel erkannt; Maße werden als mm gelesen"
+            + (f"; {geo.note}" if geo.note else "") + ". Strömungsstudien brauchen STEP.")
     return geo, src

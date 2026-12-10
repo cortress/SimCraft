@@ -3043,10 +3043,10 @@ class MainWindow(QMainWindow):
         if not p:
             return
         import pyvista as pv
-        import vtk
+        from vtkmodules.vtkCommonDataModel import VTK_QUADRATIC_TETRA   # nicht „import vtk“: lädt alle VTK-Module
         m = r.mesh
         cells = np.hstack([np.full((m.n_elements, 1), 10), m.tets[:, [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]]]).ravel()
-        grid = pv.UnstructuredGrid(cells, np.full(m.n_elements, vtk.VTK_QUADRATIC_TETRA, dtype=np.uint8), m.nodes)
+        grid = pv.UnstructuredGrid(cells, np.full(m.n_elements, VTK_QUADRATIC_TETRA, dtype=np.uint8), m.nodes)
         for k, v in r.fields.items():
             grid.point_data[k] = v
         for j, md in enumerate(r.modes):

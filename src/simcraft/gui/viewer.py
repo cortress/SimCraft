@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 import pyvista as pv
-import vtk
 from pyvistaqt import QtInteractor
+from vtkmodules.vtkRenderingCore import vtkCellPicker   # nicht „import vtk“: lädt alle VTK-Module (Build-Größe)
 from PySide6.QtCore import Signal, QTimer, QObject, QEvent, Qt
 
 from . import style
@@ -40,7 +40,7 @@ class Viewer(QObject):
         self._face_of_cell = None
         self._colors_base = None
         self._result = None
-        self._picker = vtk.vtkCellPicker()
+        self._picker = vtkCellPicker()
         self._picker.SetTolerance(0.0005)
         self.last_pick = None
         self._press = None
