@@ -136,6 +136,25 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
                              f"An rund {idle * 100:.0f} % der Netzknoten liegt die Sicherheit über dem Sechsfachen "
                              "des Nötigen. Dort kann Material eingespart werden (Taschen, Rippen statt Vollmaterial, "
                              "beim 3D-Druck weniger Füllung)."))
+    # Temperaturlast: Werkstoffwerte gelten nur unterhalb der Gebrauchstemperatur
+    t_hi = getattr(res, "t_max", None)
+    if t_hi is not None:
+        for v, m in mats.items():
+            lim = service_temp(m)
+            if lim is None:
+                continue
+            who = f"Körper {v} ({m.name})" if len(mats) > 1 else m.name
+            soft = m.printed or _material_kind(m) == "plastic"
+            if t_hi > lim:
+                F.append(Finding("crit", "Werkstoff zu heiß",
+                                 f"Die Temperaturlast erreicht {_fmt(t_hi)} °C, {who} ist nur bis etwa {lim} °C "
+                                 "einsetzbar. " + ("Der Kunststoff erweicht: Steifigkeit und Festigkeit fallen stark ab, "
+                                                   "die Rechnung mit Raumtemperatur-Werten ist dann zu optimistisch."
+                                                   if soft else "Festigkeit und Steifigkeit sinken deutlich.")))
+            elif soft and t_hi > 0.85 * lim:
+                F.append(Finding("warn", "Nahe der Temperaturgrenze",
+                                 f"{_fmt(t_hi)} °C bei {who} (Grenze etwa {lim} °C). Kunststoffe werden schon vorher "
+                                 "merklich weicher; Verformungen sind dann größer als berechnet."))
     # Spannungsspitze an Lasteinleitung/Einspannung -> Singularitaet moeglich
     hot = [name for name, nodes in bc_nodes.items() if i in nodes]
     if hot and sf_min < 4 * req:

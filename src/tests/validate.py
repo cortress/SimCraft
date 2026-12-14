@@ -192,6 +192,53 @@ r = solve(fe_p, st)
 ux = r.fields["Verschiebung X"][np.isclose(mesh_p.nodes[:, 0], Lp)].mean()
 check("Längung [mm] = F L/(E A)", ux, F * Lp / (pla.E * Bp * Hp), 1e-4)
 
+print("6e) Gedruckter Stab (Hülle/Füllung): freie Wärmedehnung 20 -> 60 °C")
+st = Study(STATIC)
+st.default_material, st.build_axis, st.printing = pla, 2, ps
+st.bcs = [BC("displacement", faces=faces_at(mesh_p, 0, 0.0), ux=0.0, uy=None, uz=None),
+          BC("displacement", faces=faces_at(mesh_p, 1, 0.0), ux=None, uy=0.0, uz=None),
+          BC("displacement", faces=faces_at(mesh_p, 2, 0.0), ux=None, uy=None, uz=0.0),
+          BC("thermal_strain", value=60.0, value2=20.0)]
+r = solve(fe_p, st)
+ux = r.fields["Verschiebung X"][np.isclose(mesh_p.nodes[:, 0], Lp)].mean()
+check("Längung [mm] = alpha dT L", ux, pla.alpha * 40 * Lp, 1e-4)
+vm = r.fields["Von-Mises-Spannung"].max()
+ok_all &= vm < 1e-6
+print(f"  [{'OK ' if vm < 1e-6 else 'XX '}] keine Scheinspannung an der Grenze Hülle/Füllung: max. Von-Mises {vm:.1e} MPa")
+
+print("6f) Gedruckte Platte 40 x 40 x 12: Wärmeleitung quer zu den Layern (Bodenlagen, Füllung, Decklagen in Reihe)")
+from simcraft.materials import infill_conductivity   # noqa: E402
+g.make_box(40.0, 40.0, Hp)
+mesh_t = g.generate_mesh(1.5)
+st = Study(THERMAL)
+st.default_material, st.build_axis, st.printing = pla, 2, ps
+st.bcs = [BC("temperature", faces=faces_at(mesh_t, 2, 0.0), value=100.0),
+          BC("temperature", faces=faces_at(mesh_t, 2, Hp), value=0.0)]
+r = solve(FEModel(mesh_t, log=lambda s: None), st)
+kc = infill_conductivity(pla.k, 0.15)
+R1 = (ps.top + ps.bottom) / 1000 / pla.k + (Hp - ps.top - ps.bottom) / 1000 / kc
+cen = (np.abs(mesh_t.nodes[:, 0] - 20) < 6) & (np.abs(mesh_t.nodes[:, 1] - 20) < 6)   # weit weg von den Wänden
+check("Wärmestromdichte Mitte [W/m²] = dT / Summe(t/k)", r.fields["Wärmestromdichte |q|"][cen].mean(), 100 / R1, 0.02)
+
+print("6g) Gedruckter Stab fest-frei: erste Längseigenfrequenz (1D-Stab mit massiven Endwänden)")
+st = Study(MODAL, n_modes=8)
+st.default_material, st.build_axis, st.printing = pla, 2, ps
+st.bcs = [BC("fixed", faces=faces_at(mesh_p, 0, 0.0))]
+r = solve(fe_p, st)
+f_ax = r.frequencies[int(np.argmax(r.eff_mass[:, 0]))]
+import scipy.linalg as sl   # noqa: E402
+n1 = 1200
+xs = (np.arange(n1) + 0.5) * Lp / n1
+cap = (xs < ps.wall) | (xs > Lp - ps.wall)
+EA1 = np.where(cap, pla.E * Bp * Hp, EA)
+mA1 = pla.rho * 1e-12 * np.where(cap, Bp * Hp, A_skin + 0.15 * A_core)
+K1, M1 = np.zeros((n1 + 1, n1 + 1)), np.zeros((n1 + 1, n1 + 1))
+for e in range(n1):
+    K1[e:e + 2, e:e + 2] += EA1[e] / (Lp / n1) * np.array([[1, -1], [-1, 1]])
+    M1[e:e + 2, e:e + 2] += mA1[e] * Lp / n1 / 6 * np.array([[2, 1], [1, 2]])
+f_ref = np.sqrt(sl.eigh(K1[1:, 1:], M1[1:, 1:], eigvals_only=True, subset_by_index=[0, 0])[0]) / (2 * np.pi)
+check("Längseigenfrequenz [Hz]", f_ax, f_ref, 0.02)
+
 # 7) Punktlast und Kraftrichtung ---------------------------------------------------
 print("7) Punktlast Mitte Stirnflaeche, Betrag 100 N, Richtung (0,0,-1)")
 st = Study(STATIC)

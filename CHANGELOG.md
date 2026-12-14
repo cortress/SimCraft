@@ -16,6 +16,15 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - Geprüft mit einem Bambu-Teil des Nutzers (ABS, 400 Schichten, 104 × 104 × 80 mm): Außenwand 0,21 mm von der
   Oberfläche (= halbe Linienbreite 0,42), Masse 105,4 g gegen 106,9 g laut G-Code (Überlappung zählt nicht doppelt).
 - Langer G-Code-Dateiname verbreitert das Panel nicht mehr.
+- **3D-Druck in allen Analysearten geprüft:**
+  - Wärmedehnung: Die Last wird an den Grenzen Hülle/Füllung je Integrationspunkt gerechnet wie die Steifigkeit.
+    Vorher erzeugte freie Wärmedehnung Scheinspannungen (16 MPa bei 40 K an einem PLA-Stab, jetzt 0).
+  - Wärmeleitung: Hülle und Füllung in Reihe je Integrationspunkt. Die Füllung leitet jetzt auch über die Luft in
+    den Zellen (vorher nur Kunststoff × Fülldichte, bei 15 % halb so viel wie richtig).
+  - Statik mit Temperaturlast: Bewertung warnt, wenn die Bauteiltemperatur die Gebrauchsgrenze des Werkstoffs
+    erreicht (PLA etwa 50 °C, ABS 80 °C); Zusammenfassung zeigt „Bauteiltemperatur max.“.
+  - Neue Prüffälle in `validate.py`: 6e freie Wärmedehnung (0,00 %, keine Scheinspannung), 6f Wärmeleitung quer
+    durch eine gedruckte Platte (0,6 %), 6g Längseigenfrequenz eines gedruckten Stabs (0,8 %).
 
 ## 0.6.0 – 2026-12-14
 

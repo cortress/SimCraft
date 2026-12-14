@@ -194,6 +194,39 @@ def tet10_stiffness_qp_batch(nodes, tets, Dm, miq, qp, qw, out):
 
 
 @njit(parallel=True, cache=True)
+def tet10_scalar_qp_batch(nodes, tets, coefq, qp, qw, out):
+    """Wärmeleitung mit Leitfähigkeit je Integrationspunkt (coefq: (ne, nq)) – 3D-Druck, Grenze Hülle/Füllung."""
+    n = tets.shape[0]
+    for e in prange(n):
+        X = nodes[tets[e]]
+        K = np.zeros((10, 10))
+        for q in range(qp.shape[0]):
+            dN = tet10_dN(qp[q])
+            J = X.T @ dN
+            det = np.linalg.det(J)
+            dNx = dN @ np.linalg.inv(J)
+            K += (dNx @ dNx.T) * (coefq[e, q] * det * qw[q])
+        out[e] = K
+
+
+@njit(parallel=True, cache=True)
+def tet10_thermal_strain_load_qp(nodes, tets, Dm, miq, alpha, dT, qp, qw):
+    """Wie tet10_thermal_strain_load, Werkstoff je Integrationspunkt (passend zu tet10_stiffness_qp_batch)."""
+    n = tets.shape[0]
+    out = np.zeros((n, 30))
+    for e in prange(n):
+        X = nodes[tets[e]]
+        Te = dT[tets[e]]
+        for q in range(qp.shape[0]):
+            det, dNx = _jac(X, tet10_dN(qp[q]))
+            t = tet10_N(qp[q]) @ Te
+            eps = np.zeros(6)
+            eps[0] = eps[1] = eps[2] = alpha[e] * t
+            out[e] += (_B(dNx).T @ (Dm[miq[e, q]] @ eps)) * (det * qw[q])
+    return out
+
+
+@njit(parallel=True, cache=True)
 def tet10_scalar_batch(nodes, tets, coef, kind, qp, qw, out):
     """kind 0: Waermeleitung coef*int(gradN.gradN); kind 1: Masse coef*int(N N)."""
     n = tets.shape[0]

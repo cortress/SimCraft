@@ -32,6 +32,7 @@ class Result:
     reactions: dict[str, np.ndarray] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
     connectors: list[dict] = field(default_factory=list)          # Schrauben/Naehte mit Nachweis
+    t_max: float | None = None                                     # Statik: höchste Bauteiltemperatur der Temperaturlast
 
 
 class FEModel:
@@ -62,7 +63,7 @@ class FEModel:
 
         ps = getattr(study, "printing", None)
         skin_vol = core_vol = 0.0
-        mixed_el, mixed_mi = [], []          # Elemente mit Werkstoff je Integrationspunkt (Grenze Hülle/Füllung)
+        mixed_el, mixed_mi, mixed_k = [], [], []   # Elemente mit Werkstoff je Integrationspunkt (Grenze Hülle/Füllung)
         frac_all = np.ones(vt.size)          # Hüllanteil (nicht gedruckt: 1 = massiv)
         infill_all = np.full(vt.size, 100.0)
         gc_info = None
@@ -110,6 +111,9 @@ class FEModel:
                     lut = np.array([mix_index(int(c // 1000), int(c % 1000)) for c in uc], dtype=np.int64)
                     mixed_el.append(sel[mixed])
                     mixed_mi.append(lut[inv.reshape(combo.shape)])
+                    klut = np.array([(c // 1000) / 10 * m.k + (1 - (c // 1000) / 10) * inf_mat(int(c % 1000)).k
+                                     for c in uc])
+                    mixed_k.append(klut[inv.reshape(combo.shape)])
                 frac = np.round(frac_x * LEVELS) / LEVELS
                 vols = self.tet_volumes[sel]
                 skin_vol += float(frac_x @ vols)
@@ -138,6 +142,7 @@ class FEModel:
         if mixed_el:
             props["mixed"] = np.concatenate(mixed_el)
             props["mixed_mi"] = np.ascontiguousarray(np.concatenate(mixed_mi), dtype=np.int64)
+            props["mixed_k"] = np.ascontiguousarray(np.concatenate(mixed_k))
         self.print_info = None
         self.print_fields = None
         if skin_vol + core_vol > 0:
@@ -237,9 +242,19 @@ class FEModel:
 
     def conductivity(self, p):
         nodes, tets = self.mesh.nodes, self.mesh.tets
+        mixed = mk = None
+        if "mixed" in p:
+            order = np.argsort(p["mixed"])
+            mixed, mk = p["mixed"][order], p["mixed_k"][order]
         def kern(s, e):
             out = np.empty((e - s, 10, 10))
             el.tet10_scalar_batch(nodes, tets[s:e], p["k"][s:e], 0, el.TET4_P, el.TET4_W, out)
+            if mixed is not None:      # 3D-Druck: Hülle/Füllung in Reihe richtig erfassen
+                a, b = np.searchsorted(mixed, [s, e])
+                if b > a:
+                    sub = np.empty((b - a, 10, 10))
+                    el.tet10_scalar_qp_batch(nodes, tets[mixed[a:b]], mk[a:b], el.TETM_P, el.TETM_W, sub)
+                    out[mixed[a:b] - s] = sub
             return out
         return self.asm.assemble(kern, 1)
 
@@ -314,6 +329,8 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
 
     f = np.zeros(n)
     dT = None
+    b_th = None
+    T_hi = None
     for b in study.bcs:
         if not b.enabled:
             continue
@@ -335,6 +352,7 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
                 if g:
                     np.add.at(f, 3 * mesh.tets.ravel() + c, (fv * (g * 1000.0)).ravel())
         elif b.kind == "thermal_strain":
+            b_th = b
             if b.source == "thermal":
                 if thermal is None or "Temperatur" not in thermal.fields:
                     raise SolverError("Temperaturlast aus Thermik: zuerst die thermische Studie rechnen.")
@@ -346,6 +364,12 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
     if dT is not None:
         fth = el.tet10_thermal_strain_load(mesh.nodes, mesh.tets, p["Dm"], p["mi"], p["alpha"], dT,
                                            el.TET4_P, el.TET4_W)
+        if "mixed" in p:     # gleiche Werkstoffverteilung wie in der Steifigkeit, sonst Scheinspannungen
+            mx = p["mixed"]
+            fth[mx] = el.tet10_thermal_strain_load_qp(mesh.nodes, mesh.tets[mx], p["Dm"], p["mixed_mi"],
+                                                      p["alpha"][mx], dT, el.TETM_P, el.TETM_W)
+        T_hi = float((dT + (b_th.value2 if b_th is not None else 0.0)).max())
+        res.t_max = T_hi
         np.add.at(f, (3 * mesh.tets[:, :, None] + np.arange(3)).reshape(mesh.n_elements, 30).ravel(),
                   fth.ravel())
 
@@ -421,6 +445,8 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
         _layer_evaluation(res, mesh, p, s, vm, fy_node, study.build_axis)
     for k, v in res.reactions.items():
         res.summary[f"Reaktion {k}"] = "({:.4g}, {:.4g}, {:.4g}) N".format(*v)
+    if res.t_max is not None:
+        res.summary["Bauteiltemperatur max."] = f"{res.t_max:.4g} °C"
     for B in bolts:
         _bolt_evaluation(res, B, u)
     for b in study.bcs:
@@ -913,6 +939,10 @@ def warmup(log=None):
     dT = np.zeros(10)
     el.tet10_thermal_strain_load(nodes, tets, p["Dm"], p["mi"], p["alpha"], dT, el.TET4_P, el.TET4_W)
     el.tet10_nodal_stress(nodes, tets, np.zeros(30), p["Dm"], p["mi"], p["alpha"], dT, False, el.TET_NODE_P)
+    miq = np.zeros((1, len(el.TETM_W)), dtype=np.int64)          # 3D-Druck: Werkstoff je Integrationspunkt
+    el.tet10_stiffness_qp_batch(nodes, tets, p["Dm"], miq, el.TETM_P, el.TETM_W, np.empty((1, 30, 30)))
+    el.tet10_scalar_qp_batch(nodes, tets, np.ones((1, len(el.TETM_W))), el.TETM_P, el.TETM_W, np.empty((1, 10, 10)))
+    el.tet10_thermal_strain_load_qp(nodes, tets, p["Dm"], miq, p["alpha"], dT, el.TETM_P, el.TETM_W)
     el.tet10_nodal_gradient(nodes, tets, dT, el.TET_NODE_P)
     el.tet10_min_jacobian(nodes, tets, el.TET_NODE_P)
     if log:

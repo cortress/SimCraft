@@ -166,6 +166,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | 3D-Druck: Wärmedehnungslast und Wärmeleitung der Mischelemente je Integrationspunkt | gleiche Werkstoffverteilung wie die Steifigkeit, sonst Scheinspannungen; Hülle/Füllung quer zu den Layern in Reihe |
+| 2026-12-14 | Füllung leitet Wärme: (1−r)·k_Luft + r·(2+r)/3·k | Lemlich-Faktor 2/3 für Wandstrukturen; Luft 0,026 W/(m K) ist bei Kunststoff nicht vernachlässigbar. Näherung, nicht gemessen |
 | 2026-12-14 | G-Code: Druckrichtung automatisch (24 Lagen), exakter Punkt-Dreieck-Abstand, ein KD-Baum über Dreiecksschwerpunkte | Nutzerteil war mit X nach oben gedruckt; Stichproben-Abstand bei großen Teilen zu grob |
 | 2026-12-14 | G-Code: alle Elemente mit massiven Bahnen an 64 Punkten prüfen | echte Bahnen lassen Lücken (~10 %); 11-Punkte-Vorsieben hielt sie für voll |
 | 2026-12-14 | G-Code: Hülle = Punkt liegt in einer massiven Bahn (Quader), kein Dichteraster | 0,2-mm-Raster verschmierte die Bahnen über die Bauteiloberfläche, 7 % Hülle fehlten; exakt jetzt 1,3 % |
@@ -196,6 +198,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Netz: Körper liegen genau auf dem Boden (Spitzwinkel, Schichten laufen dort aus) – evtl. kleiner Abstand in Phase 2.
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
+- 3D-Druck und Temperatur: Werkstoffwerte gelten bei Raumtemperatur, temperaturabhängiger E-Modul fehlt (nur Warnung
+  über der Gebrauchstemperatur). Wärmeleitung und Wärmedehnung isotrop (quer zu den Layern in Wirklichkeit etwas
+  anders); Spannungsrückrechnung in Mischelementen mit dem Elementmittel.
+- STL des Nutzers (Bambu-Teil) lässt sich mit 2,5 mm nicht vernetzen, mit 2,0 mm schon (gmsh „unable to find“).
 - Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
 - **Sprinkler rechnet nicht verlässlich:** Mit großem Umgebungsraum (114 mm um einen 0,5-mm-Schlitz) bleibt das Residuum stehen, die Massenbilanz bleibt offen (alle Begrenzer, 1. Ordnung, ILU getestet). Nächste Ansätze: kleiner Umgebungsraum nur um den Austritt, Bernoulli-Abschätzung K = Q/√p mit C_d · A_Schlitz als Prüfwert ([cfd/DUESEN.md](cfd/DUESEN.md)).
 - Düsen: Schichten in den engsten Spalten (Klasse ≥ 2) fallen bei Schnitt an kleinen Rundungen weg (Tetraeder dort). Ursache: Schichtoberflächen schneiden sich, gmsh meldet den Punkt nur auf stdout.

@@ -131,13 +131,23 @@ class PrintSettings:
         return PrintSettings(**{k: v for k, v in (d or {}).items() if k in names})
 
 
+K_AIR = 0.026          # W/(m K), ruhende Luft in den Füllzellen (Zellen ~mm: keine Konvektion)
+
+
+def infill_conductivity(k: float, r: float) -> float:
+    """Wärmeleitung des Füllkerns: Wände (Lemlich: 2/3 für Wandschaum, in Druckrichtung durchgehend) parallel zur Luft.
+    r·(2+r)/3 geht bei 100 % auf massiv. Luft ist bei Kunststoff nicht vernachlässigbar (0,026 vs. 0,13–0,2)."""
+    return (1.0 - r) * K_AIR + r * (2.0 + r) / 3.0 * k
+
+
 def infill_material(m: "Material", ps: PrintSettings) -> "Material":
-    """Werkstoff des Füllkerns (homogenisiert): Steifigkeit, Festigkeit, Dichte und Wärmeleitung abgemindert."""
+    """Werkstoff des Füllkerns (homogenisiert): Steifigkeit, Festigkeit, Dichte und Wärmeleitung abgemindert.
+    Die Wärmedehnung bleibt (Gitter aus demselben Werkstoff dehnt sich frei gleich)."""
     fe_xy, fe_z, fs_xy, fs_z = infill_factors(ps.pattern, ps.infill)
     r = min(max(ps.infill / 100.0, 0.0), 1.0)
     return Material(m.name + " (Füllung)", m.E * fe_xy, m.nu, m.rho * r, m.yield_strength * fs_xy,
-                    m.k * r, m.alpha, m.cp, printed=True, E_z=m.Ez * fe_z, strength_z=m.strength_z * fs_z,
-                    shear_z=m.shear_z * fs_z)
+                    infill_conductivity(m.k, r), m.alpha, m.cp, printed=True, E_z=m.Ez * fe_z,
+                    strength_z=m.strength_z * fs_z, shear_z=m.shear_z * fs_z)
 
 
 def _p(name, E, Ez, nu, rho, s_xy, s_z, t_z, k, alpha, cp):
