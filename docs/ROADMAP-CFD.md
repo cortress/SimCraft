@@ -1,6 +1,6 @@
 # Roadmap: Strömungssimulation (Aero und Fluid)
 
-Stand: 2026-12-10 · Status: **Phase 0–5 und 4b abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md), [Phase 4](cfd/PHASE4.md), [Phase 4b](cfd/PHASE4B.md), [Phase 5](cfd/PHASE5.md)) · Nächster Schritt: Phase 6 (Bewertung, Netzstudie)
+Stand: 2026-12-10 · Status: **Phase 0–5 und 4b abgeschlossen** ([Phase 0](cfd/PHASE0.md), [Rechenzeit, Phase 1 und 2](cfd/PHASE1_2.md), [Phase 3](cfd/PHASE3.md), [Phase 4](cfd/PHASE4.md), [Phase 4b](cfd/PHASE4B.md), [Phase 5](cfd/PHASE5.md), [Düsen](cfd/DUESEN.md)) · Nächster Schritt: Phase 6 (Bewertung, Netzstudie)
 
 | Phase | Status |
 |---|---|
@@ -12,6 +12,7 @@ Stand: 2026-12-10 · Status: **Phase 0–5 und 4b abgeschlossen** ([Phase 0](cfd
 | 4 Rechnen | ✓ 2026-12-09: SU2 aus der Oberfläche (Konfiguration aus der Studie, laminar/SST), Stopp, Live-Verlauf, Kräfte/Δp/Durchfluss; Kugel 1,27 %, Rohr 1,14 % über `run.py` ([Bericht](cfd/PHASE4.md)) |
 | 4b Turbulenz robust | ✓ 2026-12-10: zweistufiger SST-Start (Barth-Jespersen, dann Venkatakrishnan), 5 % Turbulenzgrad innen, mitlaufender Boden als bewegte Wand; Rohrbogen konvergiert in 600 It., Massenbilanz 0,5 % ([Bericht](cfd/PHASE4B.md)) |
 | 5 Ergebnisse | ✓ 2026-12-09: Druck/c_p, Geschwindigkeit, Totaldruck, Wandschubspannung, y⁺, k; Schnitt mit Regler, Stromlinien; τ_w im Rohr 1,32 %; Teilchen in der Zeitleiste, Antasten, ζ, Ergebnis im Projekt ([Bericht](cfd/PHASE5.md)) |
+| Düsen, Empfehlungen | ✓ 2026-12-10: Austritt ins Freie (Umgebungsraum, Fernfeld), Spaltanalyse mit Darcy-Abschätzung, Netz je Fläche nach Spalt, K-Faktor/ζ an der engsten Öffnung, Empfehlungen mit Übernehmen ([Bericht](cfd/DUESEN.md)) |
 | 6 Bewertung | **nächster Schritt** |
 | 7–10 | offen |
 

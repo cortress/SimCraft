@@ -56,6 +56,8 @@ def main():
             break
     from simcraft.gui import style
     style.load_fonts([base, getattr(sys, "_MEIPASS", base)])
+    from simcraft import settings as _settings
+    style.set_theme(_settings.get("theme", "dark"))
     app.setStyle("Fusion")
     app.setPalette(style.palette())
     app.setFont(style.app_font())
@@ -67,7 +69,7 @@ def main():
     p.setRenderHint(QPainter.Antialiasing)
     f = QFont(style.FONT_FAMILY, 34, QFont.Bold)
     p.setFont(f)
-    p.setPen(QColor("white"))
+    p.setPen(QColor(style.TEXT))
     p.drawText(40, 110, "Sim")
     w1 = p.fontMetrics().horizontalAdvance("Sim")
     f2 = QFont(style.FONT_FAMILY, 34, QFont.Light)
@@ -76,7 +78,7 @@ def main():
     p.setPen(QColor(style.ACCENT))
     p.drawText(40 + w1 + 4, 110, "Craft")
     p.setFont(QFont(style.FONT_FAMILY, 10))
-    p.setPen(QColor(255, 255, 255, 150))
+    p.setPen(style.fg(150))
     p.drawText(42, 150, "Lade Löser und Grafik …")
     p.end()
     splash = QSplashScreen(pm, Qt.WindowStaysOnTopHint)

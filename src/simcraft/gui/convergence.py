@@ -12,8 +12,6 @@ from . import style
 
 C_RES = QColor(style.ACCENT)
 C_CD = QColor(229, 160, 61)
-C_GRID = QColor(255, 255, 255, 22)
-C_TEXT = QColor(255, 255, 255, 160)
 
 
 class ConvergencePlot(QWidget):
@@ -48,13 +46,13 @@ class ConvergencePlot(QWidget):
         p.setFont(f)
         w, h = self.width(), self.height()
         r = QRectF(38, 22, w - 38 - (44 if self.cd else 10), h - 22 - 22)
-        p.setPen(C_TEXT)
+        p.setPen(style.fg(160))
         p.drawText(QRectF(0, 2, w, 16), Qt.AlignLeft | Qt.AlignVCenter, "  Residuum Druck (log)")
         if self.cd:
             p.setPen(C_CD)
             p.drawText(QRectF(0, 2, w - 6, 16), Qt.AlignRight | Qt.AlignVCenter, f"c_W = {self.cd[-1]:.4f}")
         if len(self.it) < 2:
-            p.setPen(C_TEXT)
+            p.setPen(style.fg(160))
             p.drawText(r, Qt.AlignCenter, "Verlauf erscheint beim Rechnen")
             return
         x0, x1 = self.it[0], max(self.it[-1], self.it[0] + 1)
@@ -68,15 +66,15 @@ class ConvergencePlot(QWidget):
 
         def Y(v, lo, hi):
             return r.bottom() - (v - lo) / (hi - lo) * r.height()
-        p.setPen(QPen(C_GRID, 1))
+        p.setPen(QPen(style.fg(22), 1))
         step = max(1, (y1 - y0) // 5)
         for v in range(y0, y1 + 1, step):
             y = Y(v, y0, y1)
             p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
-            p.setPen(C_TEXT)
+            p.setPen(style.fg(160))
             p.drawText(QRectF(0, y - 7, r.left() - 4, 14), Qt.AlignRight | Qt.AlignVCenter, f"{v}")
-            p.setPen(QPen(C_GRID, 1))
-        p.setPen(C_TEXT)
+            p.setPen(QPen(style.fg(22), 1))
+        p.setPen(style.fg(160))
         p.drawText(QRectF(r.left(), r.bottom() + 3, r.width(), 16), Qt.AlignLeft, f"{x0}")
         p.drawText(QRectF(r.left(), r.bottom() + 3, r.width(), 16), Qt.AlignRight, f"Iteration {self.it[-1]}")
         self._line(p, [X(i) for i in self.it], [Y(v, y0, y1) for v in self.res], C_RES)

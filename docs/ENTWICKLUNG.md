@@ -46,7 +46,7 @@ src/simcraft/
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
   gui/main_window.py         Hauptfenster: Titelzeile, Menüband, Panels, Zeitleiste, Worker-Threads
   gui/viewer.py              3D-Ansicht (pyvistaqt): Flächenauswahl, Ergebnisse, Animation, Ansichtswürfel, Projektion
-  gui/style.py               Glow-Design als Qt-Stylesheet (alle Farben/Radien als Tokens)
+  gui/style.py               Glow-Design als Qt-Stylesheet (alle Farben/Radien als Tokens, Themen dark/light)
   gui/icons.py               Outline-Icons als SVG-Strings
 src/tests/validate.py        Validierung gegen Handrechnungen (Pflicht vor jedem Build)
 src/tests/gui_smoke.py       Oberflächentest (lädt CAD, rechnet, prüft Anzeige, PDF, Projektdatei)
@@ -123,6 +123,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - VTK-Fenster können keine runden Ecken haben → Viewport-Rahmen eckig lassen.
 - Design: „Glow“ (dunkle Flächen, ein grüner Akzent `#59B233`, weiße Primärknöpfe, konzentrische Radien,
   Outline-Icons Stroke 1.8). Alle Werte als Tokens in `gui/style.py`. Aufbau der Oberfläche wie SolidCraft.
+- Helles Thema: `style.THEMES["light"]`, `style.set_theme()` setzt die Modulwerte um. Andere Module lesen Farben
+  deshalb immer als `style.X` zur Laufzeit (nie `from .style import X`), Vordergrund mit Deckkraft über
+  `style.fg(alpha)`. Icons mit `icons.set_icon()` setzen, damit `refresh_icons()` sie beim Umschalten neu zeichnet.
+  Einstellung `theme` in settings.json.
 - Commit-Nachrichten deutsch: erste Zeile „SimCraft x.y.z: Stichworte“, darunter Aufzählung.
 
 ## 6. Entscheidungen (Verlauf)
@@ -154,6 +158,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | SST: Venkatakrishnan-Limiter (Koeffizient 20), adaptive CFL; laminar unverändert ohne Limiter | MUSCL ohne Limiter divergiert an y⁺≈1-Zellen; 0,05 macht 1. Ordnung |
 | 2026-12-10 | STL: Oberfläche beim Vernetzen von gmsh neu aufbauen (classifySurfaces mit Reparametrisierung + createGeometry), Flächenstücke per Schwerpunkt den Knickwinkel-Flächen zuordnen | eigene Kantenverfeinerung hängt bei Splitter-Fächern, VTK-Ausdünnen erzeugt Splitter → HXT-Absturz/Delaunay hängt; Reparametrisierung schaffte alle Testfälle in < 1 s (fein: 20 s). Wichtig: STL-Netz vor createGeometry nicht löschen |
 | 2026-12-10 | SST zweistufig: 400 It. Barth-Jespersen, dann Venkatakrishnan 20 (Restart) | Venkatakrishnan allein läuft beim Rohrbogen in ein falsches Feld (Auslass 5× Einlass bei gutem Residuum), Barth-Jespersen allein zu zäh (Körper c_W 0,55 statt 0,29). Rohrbogen jetzt 600 It., Massenbilanz 0,5 % ([cfd/PHASE4B.md](cfd/PHASE4B.md)) |
+| 2026-12-10 | Austritt ins Freie: Umgebungsquader, Stopfen 3 × Einlassradius stromauf, Rand als SU2-Fernfeld mit 1 % der Einlassgeschwindigkeit | gewölbte Austritte (Sprinkler-Schlitz) lassen sich nicht deckeln; Druckauslass am Umgebungsrand divergierte (Rückströmung). Fernfeld divergiert nicht, konvergiert beim Sprinkler aber auch nicht (Massenbilanz offen) – Stand: Versuch ([cfd/DUESEN.md](cfd/DUESEN.md)) |
+| 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
+| 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-10 | gmsh `AbortOnError=1` um `generate(3)` | nach einer HXT-Ausnahme vernetzt gmsh im Prozess sonst nichts mehr |
 | 2026-12-10 | Durchströmung: 5 % Turbulenzgrad am Einlass, Aero 1 % | mit 1 % klingt die Turbulenz im geraden Rohr ab ~20 D ab (Δp/L 80 % von Blasius) |
 | 2026-12-10 | Strömungsergebnisse im Projekt (Gebiet, Netz, Ergebnis unter `flow/<Studie>/`) | SU2 rechnet Minuten; Projekt wird größer (grobes Netz einige MB) |
 | 2026-12-10 | Portable Version: kein `import vtk`, VTK-Modulliste in `build/vtk_modules.txt`; MKL nur AVX2 + def | 1,25 GB → 815 MB; Voraussetzung AVX2-CPU. Ohne mkl_def stürzt PARDISO ab, VML wird nicht gebraucht |
@@ -178,6 +186,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
 - Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
+- **Sprinkler rechnet nicht verlässlich:** Mit großem Umgebungsraum (114 mm um einen 0,5-mm-Schlitz) bleibt das Residuum stehen, die Massenbilanz bleibt offen (alle Begrenzer, 1. Ordnung, ILU getestet). Nächste Ansätze: kleiner Umgebungsraum nur um den Austritt, Bernoulli-Abschätzung K = Q/√p mit C_d · A_Schlitz als Prüfwert ([cfd/DUESEN.md](cfd/DUESEN.md)).
+- Düsen: Schichten in den engsten Spalten (Klasse ≥ 2) fallen bei Schnitt an kleinen Rundungen weg (Tetraeder dort). Ursache: Schichtoberflächen schneiden sich, gmsh meldet den Punkt nur auf stdout.
 - Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
 
 ## 8. Übergabe / Weitermachen (Stand 2026-12-10, Phase 4b und Rest von Phase 5 fertig)
@@ -203,6 +213,7 @@ Nächste Arbeit, in dieser Reihenfolge:
 Wichtige Einstiegspunkte:
 - `simcraft/cfd/domain.py` (`build`, `FlowDomain.groups`)
 - `simcraft/cfd/mesh.py` (`build`, `FlowMesh`, `layer_spec`, `mesh_sizes`)
+- `simcraft/cfd/advice.py` (`recommend`, `apply`: Empfehlungen; Bericht [cfd/DUESEN.md](cfd/DUESEN.md))
 - `simcraft/cfd/run.py` (`make_config`, `solve`, `evaluate`, `FlowResult`, `assess`)
 - `simcraft/cfd/su2.py` (`inc_base`, `run` mit `on_history`/`stop`, `regulate_inflow`, `flow_rate`)
 - `gui/main_window.py` (`build_domain`, `build_flow_mesh`, `run_flow`, `stop_flow`, `_show_flow_result`)

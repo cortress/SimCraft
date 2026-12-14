@@ -8,6 +8,9 @@ Fälle (einzeln wählbar, Vorgabe alle):
   koerper    Körper 120 mm auf festem Boden, 30 m/s, turbulent (SST), Netz grob: Konvergenz, c_W plausibel
   boden      Körper über mitlaufendem Boden: Boden ist bewegte Wand mit Anströmgeschwindigkeit
   rohr_turb  gerades Rohr Re ≈ 10 600 (SST), Netz grob: Δp im ausgebildeten Bereich gegen Blasius (< 8 %)
+  duese      Düse Ø20 -> Ø8 mit Auslass (nur Gebiet + Netz): Wandschichten für die Mundgeschwindigkeit
+  duese_frei dieselbe Düse mit Austritt ins Freie (SST): Umgebungsraum, Massenbilanz, Strahl gegen Q/A_Mund,
+             K-Faktor, Außenflächen ohne Verfeinerung
 Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_run_test.py [fall ...]
 """
 from __future__ import annotations
@@ -213,8 +216,65 @@ def boden():
     check("Bodengeschwindigkeit = Anströmung [m/s]", float(np.median(np.abs(ux))), 30.0, 0.01)
 
 
+def _duese_step():
+    def shape(occ):
+        def body(w):
+            a = occ.addCylinder(0, 0, 0, 40, 0, 0, 10 + w)
+            b = occ.addCone(40, 0, 0, 30, 0, 0, 10 + w, 4 + w)
+            c = occ.addCylinder(70, 0, 0, 20, 0, 0, 4 + w)
+            out, _ = occ.fuse([(3, a)], [(3, b), (3, c)])
+            return out
+        occ.cut(body(2.0), body(0.0))
+    step = cv._write_step("duese.step", shape)
+    geo = geom.load_cad(step)
+    ends = sorted((f for f in geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0] - 45) > 45 - 1e-6),
+                  key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
+    return step, ends[0], ends[-1]
+
+
+def duese():
+    print("\nDüse Ø20 -> Ø8, 10 l/min, mit Auslass: Gebiet + Netz")
+    step, fin, fout = _duese_step()
+    st = Study(FLUID)
+    st.bcs = [BC("inlet", faces=[fin], value=10.0, flow_spec="volume"), BC("outlet", faces=[fout])]
+    d = os.path.join(WORK, "duese")
+    dom = domain.build(step, st, d)
+    v = mesh.opening_velocities(st, dom)
+    q = 10 / 60000
+    check("v Einlass = Q/A", v["inlet_0"], q / (math.pi * 0.01 ** 2))
+    check("v Auslass = Q/A", v["outlet_1"], q / (math.pi * 0.004 ** 2))
+    m = mesh.build(dom, st, d, "coarse", log=None)
+    print(f"     {m.summary()}")
+    check("Wandschichten für Mundgeschwindigkeit", m.U_wall, q / (math.pi * 0.004 ** 2))
+    ok("Spaltweiten bestimmt (Bohrung ≈ Ø)", dom.face_gaps and 7.0 < dom.min_gap < 8.5, f"(min {dom.min_gap:.2f} mm)")
+    st.flow.v_wall = 12.0
+    check("Vorgabe v_wall gewinnt", mesh.wall_velocity(st, dom, 0.5), 12.0)
+
+
+def duese_frei():
+    print("\nDüse Ø20 -> Ø8, 10 l/min Wasser, Austritt ins Freie (SST, Netz grob)")
+    step, fin, _ = _duese_step()
+    st = Study(FLUID)
+    st.bcs = [BC("inlet", faces=[fin], value=10.0, flow_spec="volume")]
+    st.flow.free_outlet = True
+    st.flow.iterations = 2000
+    d, dom, m, r = chain("duese_frei", step, st, "coarse", must_converge=False)
+    ok("Umgebungsrand als Auslass", "outlet_free" in dom.groups and "outlet_free" in r.openings)
+    ok("kaum durchströmte Außenflächen erkannt", len(dom.quiet_faces) >= 1, f"({len(dom.quiet_faces)} Flächen)")
+    q = 10 / 60000
+    check("Zufluss = 10 l/min", r.openings["inlet_0"]["Q"], q)
+    check("Massenbilanz (Umgebung)", r.openings["outlet_free"]["Q"], q, 0.03)
+    nz = r.nozzle()
+    A_m = math.pi * 0.004 ** 2
+    cd = nz["A_eff"] / A_m
+    ok("Ausflusszahl A_eff/A_Mund 0,85 … 1,02 (gerundete Düse)", 0.85 <= cd <= 1.02, f"({cd:.3f})")
+    check("K-Faktor = Q/√p", nz["K"], q * 60000 / math.sqrt(nz["p"] / 1e5), 1e-9)
+    rows = dict(r.summary_rows())
+    ok("Kennwerte K-Faktor und Strahl in der Tabelle", "K-Faktor" in rows and "Strahl" in rows)
+
+
 CASES = {"kugel": kugel, "rohr": rohr, "rohrbogen": rohrbogen, "koerper": koerper, "boden": boden,
-         "rohr_turb": rohr_turb}
+         "rohr_turb": rohr_turb, "duese": duese, "duese_frei": duese_frei}
 
 if __name__ == "__main__":
     for n in sys.argv[1:] or list(CASES):

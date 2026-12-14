@@ -69,6 +69,7 @@ transversal isotrop: in der Layer-Ebene gilt E, quer dazu das kleinere E_z.
 
 Aufbau wie SolidCraft: Menüband oben (*Studie*, *Lasten & Lager*, *Ergebnisse*, *Ansicht*), links das Studien-Panel,
 rechts *Bewertung / Werte / Protokoll*, unten die Zeitleiste.
+Hell oder dunkel: *Ansicht › Design* (die Wahl bleibt gespeichert).
 
 1. **CAD öffnen** (Strg+O) – STEP, IGES oder SolidCraft-Datei.
 2. **Werkstoff** wählen (Bibliothek oder Werte anpassen; bei mehreren Körpern je Körper).
@@ -130,5 +131,5 @@ _tools\python\     portables Python mit allen Paketen (nicht im Git)
 Einrichtung, Aufbau, Konventionen und Entscheidungen: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) ·
 Änderungen: [CHANGELOG.md](CHANGELOG.md) · Strömungssimulation (in Arbeit; die Studien Aero/Strömung rechnen schon aus der Oberfläche – Kräfte, c_W, Druckverlust, ζ, Durchfluss,
 Druck/Geschwindigkeit auf Schnittebenen, Stromlinien mit wandernden Teilchen, Wandschubspannung und y⁺; laminar
-und turbulent mit SST):
+und turbulent mit SST; Düsen und Sprinkler mit Austritt ins Freie, K-Faktor; Empfehlungen zum Übernehmen):
 [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md)

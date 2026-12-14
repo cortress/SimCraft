@@ -3,7 +3,12 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
-## 0.5.0 – 2026-12-10
+## 0.5.0 – 2026-12-14
+
+**Helles Design**
+- Schalter „Hell/Dunkel“ im Menüband unter Ansicht › Design. Die Wahl wird gespeichert und gilt beim nächsten Start.
+- Umgeschaltet werden Oberfläche, Icons, 3D-Fenster (Hintergrund, Beschriftungen, Kanten, Stromlinien) und
+  Verlaufsdiagramm, ohne Neustart.
 
 **Turbulente Strömung robust (Phase 4b, [Bericht](docs/cfd/PHASE4B.md))**
 - Der turbulente Rohrbogen (SST) konvergiert jetzt in 600 Iterationen (vorher nach 2000 nicht, Ergebnis
@@ -15,6 +20,17 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - Durchströmung rechnet mit 5 % Turbulenzgrad am Einlass (vorher 1 %, Turbulenz klang im Rohr ab).
 - Gerades Rohr Re 10 600 gegen Blasius: neuer Test `cfd_run_test.py rohr_turb`.
 - Mitlaufender Boden ist jetzt eine bewegte Wand mit Anströmgeschwindigkeit (vorher reibungsfrei angenähert).
+
+**Düsen und Sprinkler, Empfehlungen ([Bericht](docs/cfd/DUESEN.md))**
+- „Austritt ins Freie“ (Versuch, noch nicht verlässlich, siehe Bericht): Für Düsen und Sprinkler, deren Austritt auf gewölbten Flächen liegt, braucht es keinen
+  Auslass mehr. SimCraft legt einen Umgebungsraum um das Bauteil, der Strahl tritt dort aus.
+- Neue Kennwerte: K-Faktor, Strahlgeschwindigkeit, wirksamer Querschnitt und ζ bezogen auf die engste Öffnung.
+- Das Netz wird je Fläche nach dem engsten durchströmten Spalt verfeinert. Kaum durchströmte Spalte (Gewinde, Rändel)
+  und Passungsspalte zwischen Teilen bleiben grob, das spart Zellen (Sprinkler 0,9 Mio. statt 16,5 Mio.).
+- Die erste Wandzelle richtet sich nach der höchsten Geschwindigkeit, nicht mehr nach dem Einlass. Wo sich Schichten in
+  engen Spalten schneiden, wird dort ohne Schichten vernetzt statt überall.
+- Empfehlungen in der Karte Strömung: Vorschläge aus Bauteil, Studie, Netz und Ergebnis (Strömungsart, Iterationen,
+  Netzstufe, Wandschichten, Austritt ins Freie …), mit einem Klick übernehmen. Dazu allgemeine Hinweise.
 
 **Strömungsergebnisse ([Bericht](docs/cfd/PHASE5.md#nachtrag-2026-12-10-bisher-offene-punkte))**
 - Teilchen wandern in der Zeitleiste mit der echten Geschwindigkeit entlang der Stromlinien.

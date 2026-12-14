@@ -66,6 +66,7 @@ class FlowResult:
     y_plus: list = field(default_factory=list)      # [Mittel, Max] an der Bauteilwand (erste Schicht)
     averaged: int = 0                    # Kräfte über so viele Iterationen gemittelt (0 = Endwert)
     cd_band: float = 0.0                 # Schwankung von c_W im Mittelungsfenster [± %]
+    rho: float = 0.0                     # Dichte [kg/m³]
     warnings: list = field(default_factory=list)
 
     def save(self, path=None):
@@ -81,6 +82,44 @@ class FlowResult:
     def zeta(self) -> float:
         """Verlustbeiwert ζ = Totaldruckverlust / Staudruck am Einlass (Fluid)."""
         return self.dp_total / self.q_ref if self.q_ref > 0 else 0.0
+
+    @property
+    def narrowest(self) -> tuple[str, float] | None:
+        """(Marker, v) der schnellsten Öffnung, wenn sie deutlich schneller ist als der Einlass (Düse, Verengung).
+        Der Umgebungsraum (Austritt ins Freie) zählt nicht."""
+        o = [(g, x["v"]) for g, x in self.openings.items() if g != "outlet_free" and x.get("v", 0) > 0]
+        if not o or not self.rho:
+            return None
+        g, v = max(o, key=lambda t: t[1])
+        return (g, v) if v > 1.05 * self.U else None
+
+    @property
+    def zeta_narrow(self) -> float:
+        """ζ bezogen auf die schnellste (engste) Öffnung – üblicher Bezug bei Düsen und Verengungen."""
+        n = self.narrowest
+        return self.dp_total / (0.5 * self.rho * n[1] ** 2) if n else 0.0
+
+    @property
+    def free_jet(self) -> bool:
+        return "outlet_free" in self.openings
+
+    def nozzle(self) -> dict:
+        """Düsenkennwerte bei Austritt ins Freie: K-Faktor Q/√p [l/min/√bar] mit p = statischer Einlassüberdruck
+        gegen Umgebung, Strahlgeschwindigkeit √(2 Δp_tot/ρ), wirksamer Querschnitt A_eff = Q / v_Strahl."""
+        if not self.free_jet or not self.rho:
+            return {}
+        q = sum(o["Q"] for o in self.openings.values() if o["kind"] == "inlet")
+        p_in = sum(o["p"] * o["area"] for o in self.openings.values() if o["kind"] == "inlet") / \
+            max(sum(o["area"] for o in self.openings.values() if o["kind"] == "inlet"), 1e-30)
+        p_amb = self.openings["outlet_free"]["p"]
+        dp = p_in - p_amb
+        out = {"Q": q, "p": dp}
+        if dp > 0:
+            out["K"] = q * 60000 / math.sqrt(dp / 1e5)
+        if self.dp_total > 0:
+            vj = math.sqrt(2 * self.dp_total / self.rho)
+            out |= {"v_jet": vj, "A_eff": q / vj}
+        return out
 
     def summary_rows(self) -> list[tuple[str, str]]:
         """Kennwerte als (Name, Wert) für die Wertetabelle."""
@@ -102,7 +141,21 @@ class FlowResult:
                      ("Totaldruckverlust", f"{_g(self.dp_total)} Pa")]
             if self.q_ref > 0:
                 rows.append(("Verlustbeiwert ζ", f"{_g(self.zeta)}  (Δp_tot / ½ρv², v am Einlass {_g(self.U)} m/s)"))
+            n = self.narrowest
+            if n:
+                rows.append(("ζ engste Öffnung", f"{_g(self.zeta_narrow)}  (v = {_g(n[1])} m/s an "
+                             f"{'Auslass' if n[0].startswith('outlet') else 'Einlass'} {n[0].split('_')[-1]})"))
+            nz = self.nozzle()
+            if nz.get("K"):
+                rows.append(("K-Faktor", f"{_g(nz['K'])} l/min/√bar  (Q = K·√p, p = {_g(nz['p'] / 1e5)} bar)"))
+            if nz.get("v_jet"):
+                d = math.sqrt(4 * nz["A_eff"] / math.pi) * 1000
+                rows.append(("Strahl", f"v ≈ {_g(nz['v_jet'])} m/s (aus Δp_tot) · wirksamer Querschnitt "
+                             f"{_g(nz['A_eff'] * 1e6)} mm² (≙ Ø {_g(d)} mm)"))
             for name, o in self.openings.items():
+                if name == "outlet_free":
+                    rows.append(("Umgebung (Austritt)", f"{_g(o['Q'] * 60000)} l/min · p = {_g(o['p'])} Pa"))
+                    continue
                 label = ("Einlass " if o["kind"] == "inlet" else "Auslass ") + name.split("_")[-1]
                 rows.append((label, f"{_g(o['Q'] * 60000)} l/min · v = {_g(o['v'])} m/s · p = {_g(o['p'])} Pa"))
         rows.append(("Größte Geschwindigkeit", f"{_g(self.v_max)} m/s"))
@@ -133,10 +186,17 @@ def assess(res: FlowResult) -> FlowVerdict:
                f"{_g(F['drag'])} N und ein Auftrieb von {_g(F['lift'])} N (Stirnfläche {_g(res.ref_area * 1e4)} cm²).")
     else:
         q = sum(o["Q"] for o in res.openings.values() if o["kind"] == "inlet")
-        head = f"Druckverlust {_g(res.dp)} Pa bei {_g(q * 60000)} l/min"
-        txt = (f"Zwischen Ein- und Auslass fällt der statische Druck um {_g(res.dp)} Pa "
-               f"({_g(res.dp / 1e5)} bar), der Totaldruck um {_g(res.dp_total)} Pa. "
-               f"Größte Geschwindigkeit {_g(res.v_max)} m/s.")
+        nz = res.nozzle()
+        if nz.get("K"):
+            head = f"{_g(nz['p'] / 1e5)} bar Vordruck bei {_g(q * 60000)} l/min · K = {_g(nz['K'])}"
+            txt = (f"Für {_g(q * 60000)} l/min braucht die Düse am Einlass {_g(nz['p'])} Pa ({_g(nz['p'] / 1e5)} bar) "
+                   f"Überdruck gegen die Umgebung (K-Faktor {_g(nz['K'])} l/min/√bar). Größte Geschwindigkeit "
+                   f"{_g(res.v_max)} m/s.")
+        else:
+            head = f"Druckverlust {_g(res.dp)} Pa bei {_g(q * 60000)} l/min"
+            txt = (f"Zwischen Ein- und Auslass fällt der statische Druck um {_g(res.dp)} Pa "
+                   f"({_g(res.dp / 1e5)} bar), der Totaldruck um {_g(res.dp_total)} Pa. "
+                   f"Größte Geschwindigkeit {_g(res.v_max)} m/s.")
     if res.stopped:
         f.append(Finding("warn", "Abgebrochen", "Die Rechnung wurde vorzeitig beendet – Werte sind vorläufig."))
     elif res.converged:
@@ -206,7 +266,7 @@ def make_config(study: Study, dom: FlowDomain, fmesh: FlowMesh) -> tuple[dict, d
     cfg["OUTPUT_WRT_FREQ"] = 100                         # Zwischenstand für „Stopp“
     cfg["SCREEN_WRT_FREQ_INNER"] = 1
     inlets, targets, outlets = [], {}, []
-    sym, euler, heat = [], [], []
+    sym, euler, heat, free = [], [], [], []
     for g in sorted(groups):
         if g == "inlet":
             inlets += [g, 0.0, float(U), *[float(x) for x in d]]
@@ -218,7 +278,11 @@ def make_config(study: Study, dom: FlowDomain, fmesh: FlowMesh) -> tuple[dict, d
             inlets += [g, 0.0, float(v), *[float(x) for x in n]]
             if b.flow_spec != "velocity":
                 targets[g] = q
-        elif g == "outlet":
+        elif g == "outlet_free":
+            # Umgebung (Austritt ins Freie): Fernfeld mit fast ruhender Luft/Flüssigkeit, 0 Pa. Ein Druckauslass
+            # divergiert dort (Sprinkler: der Strahl saugt über den ganzen Rand an, Rückströmung schaukelt sich auf)
+            free.append(g)
+        elif g == "outlet":                              # Aero-Auslass: 0 Pa
             outlets += [g, 0.0]
         elif g.startswith("outlet_"):
             outlets += [g, float(study.bcs[int(g.split("_")[1])].value)]
@@ -232,9 +296,14 @@ def make_config(study: Study, dom: FlowDomain, fmesh: FlowMesh) -> tuple[dict, d
             heat.append(g)
     if study.kind != AERO and inlets:
         # Start mit der (ersten) Einlassgeschwindigkeit: SST leitet k, ω des Anfangsfelds aus |v| ab (0 -> NaN)
-        cfg["INC_VELOCITY_INIT"] = tuple(float(inlets[2]) * float(x) for x in inlets[3:6])
-    cfg.update({"INC_INLET_TYPE": ("VELOCITY_INLET",) * (len(inlets) // 6), "MARKER_INLET": tuple(inlets),
-                "INC_OUTLET_TYPE": ("PRESSURE_OUTLET",) * (len(outlets) // 2), "MARKER_OUTLET": tuple(outlets)})
+        # Mit Umgebungsraum ist die Startgeschwindigkeit zugleich die Fernfeldströmung: nur FREE_AMBIENT davon
+        f = FREE_AMBIENT if free else 1.0
+        cfg["INC_VELOCITY_INIT"] = tuple(f * float(inlets[2]) * float(x) for x in inlets[3:6])
+    cfg.update({"INC_INLET_TYPE": ("VELOCITY_INLET",) * (len(inlets) // 6), "MARKER_INLET": tuple(inlets)})
+    if outlets:
+        cfg.update({"INC_OUTLET_TYPE": ("PRESSURE_OUTLET",) * (len(outlets) // 2), "MARKER_OUTLET": tuple(outlets)})
+    if free:
+        cfg["MARKER_FAR"] = tuple(free)
     if sym:
         cfg["MARKER_SYM"] = tuple(sym)
     if euler:
@@ -318,6 +387,7 @@ def _progress_filter(log):
 # startet robust, rechnet aber zu zäh (Körper: c_W 0,55 statt 0,27–0,30). Daher zwei Stufen: START_ITERS
 # Iterationen Barth-Jespersen, dann Venkatakrishnan ab dieser Lösung (Rohrbogen Massenbilanz 0,4 %, PHASE4.md).
 START_ITERS = 400
+FREE_AMBIENT = 0.01                                   # Umgebungsströmung am Fernfeld: Anteil der Einlassgeschw.
 
 
 def _start_stage(case, cfg, iters, log, stop, on_row, threads, on_line):
@@ -447,6 +517,7 @@ def evaluate(res: FlowResult, study: Study, dom: FlowDomain, fmesh: FlowMesh, cf
     if not math.isfinite(float(h["rms[P]"][-1])):
         raise RuntimeError("SU2 ist divergiert (Residuen unendlich). Netz feiner wählen oder Geschwindigkeit prüfen.")
     rho = study.flow.fluid.rho
+    res.rho = rho
     rp = os.path.join(res.case_dir, "restart.csv")
     rs = None
     if os.path.exists(rp):

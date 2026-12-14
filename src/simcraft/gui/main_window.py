@@ -34,7 +34,7 @@ from .. import connectors as cn
 from ..solver import FEModel, solve, SolverError, Result
 from .. import elements as el
 from . import style
-from .icons import icon
+from .icons import icon, set_icon, refresh_icons
 from .viewer import Viewer, tri6_to_tri3
 
 UNITS = {
@@ -105,7 +105,7 @@ def panel(title: str, icon_name: str | None = None) -> tuple[QFrame, QVBoxLayout
     hl.setSpacing(8)
     if icon_name:
         ic = QLabel()
-        ic.setPixmap(icon(icon_name, "#FFFFFF").pixmap(16, 16))
+        set_icon(ic, icon_name)
         hl.addWidget(ic)
     t = QLabel(title)
     t.setProperty("class", "panelTitle")
@@ -125,7 +125,7 @@ def hint(text: str) -> QLabel:
 def button(text, icon_name=None, primary=False, round_=False, tip=None) -> QPushButton:
     b = QPushButton("" if round_ else text)
     if icon_name:
-        b.setIcon(icon(icon_name, "#0B0B0C" if primary else "#FFFFFF"))
+        set_icon(b, icon_name, primary)
         b.setIconSize(QSize(16, 16))
     if primary:
         b.setObjectName("primary")
@@ -142,7 +142,7 @@ def ribbon_button(text, icon_name, tip=None, primary=False, checkable=False) -> 
     b = QToolButton()
     b.setObjectName("ribbonPrimary" if primary else "ribbonBtn")
     b.setText(text)
-    b.setIcon(icon(icon_name, "#0B0B0C" if primary else "#FFFFFF", 44))
+    set_icon(b, icon_name, primary, 44)
     b.setIconSize(RIBBON_ICON)
     b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
     b.setCursor(Qt.PointingHandCursor)
@@ -296,6 +296,8 @@ class MainWindow(QMainWindow):
             self.addAction(a)
         from .. import settings
         self._set_projection(bool(settings.get("parallel_projection", False)), save=False)
+        if style.THEME != "dark":
+            self.set_theme(style.THEME, save=False)       # beim Start schon gesetzt (simcraft_app): Knopf anpassen
 
     def _build_titlebar(self):
         bar = QFrame()
@@ -342,7 +344,7 @@ class MainWindow(QMainWindow):
                             ("open", self.open_project, "Projekt öffnen")):
             b = QPushButton()
             b.setObjectName("titleBtn")
-            b.setIcon(icon(nm))
+            set_icon(b, nm)
             b.setIconSize(QSize(16, 16))
             b.setToolTip(tip)
             b.setCursor(Qt.PointingHandCursor)
@@ -603,10 +605,39 @@ class MainWindow(QMainWindow):
         self._proj_group.addButton(self.btn_ortho, 1)
         self.btn_persp.clicked.connect(lambda: self._set_projection(False))
         self.btn_ortho.clicked.connect(lambda: self._set_projection(True))
+        self.btn_theme = ribbon_button("Hell", "sun", "Oberfläche hell/dunkel umschalten")
+        self.btn_theme.clicked.connect(lambda: self.set_theme("dark" if style.THEME == "light" else "light"))
         return self._ribbon_page(ribbon_group("Ausrichtung", sel, *views), vsep(),
                                  ribbon_group("Zoom", fit), vsep(),
                                  ribbon_group("Projektion", self.btn_persp, self.btn_ortho), vsep(),
-                                 ribbon_group("Anzeige", geo, res, edges))
+                                 ribbon_group("Anzeige", geo, res, edges), vsep(),
+                                 ribbon_group("Design", self.btn_theme))
+
+    def set_theme(self, name: str, save=True):
+        """Oberfläche hell oder dunkel: Stylesheet, Icons, 3D-Fenster und angezeigte Szene neu."""
+        from PySide6.QtWidgets import QApplication
+        style.set_theme(name)
+        app = QApplication.instance()
+        app.setPalette(style.palette())
+        app.setStyleSheet(style.stylesheet())
+        refresh_icons(self)
+        light = style.THEME == "light"
+        self.btn_theme.setText("Dunkel" if light else "Hell")
+        set_icon(self.btn_theme, "moon" if light else "sun", size=44)
+        self.viewer.apply_theme()
+        try:
+            if self.viewer.mode == "result":
+                self._show_result()
+            elif self.geo is not None:
+                self._show_geometry(reset_camera=False)
+            if self.study is not None and self.study.is_flow:
+                self._update_advice()
+        except Exception:  # noqa: BLE001 – Themenwechsel darf nie an der Szene scheitern
+            pass
+        self.update()
+        if save:
+            from .. import settings
+            settings.set("theme", style.THEME)
 
     def _set_projection(self, parallel: bool, save=True):
         self.viewer.set_projection(parallel)
@@ -616,7 +647,7 @@ class MainWindow(QMainWindow):
             b.blockSignals(False)
         vb = getattr(self, "btn_proj", None)
         if vb is not None:
-            vb.setIcon(icon("ortho" if parallel else "persp"))
+            set_icon(vb, "ortho" if parallel else "persp")
             vb.setToolTip(("Parallel" if parallel else "Perspektivisch") + " – klicken zum Umschalten (P)")
         if save:
             from .. import settings
@@ -650,7 +681,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.cmb_study, 1)
         add = QPushButton()
         add.setProperty("class", "round")
-        add.setIcon(icon("plus"))
+        set_icon(add, "plus")
         add.setIconSize(QSize(16, 16))
         add.setToolTip("Neue Studie")
         am = QMenu(add)
@@ -722,7 +753,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.btn_add_bc = QToolButton()
         self.btn_add_bc.setText("Hinzufügen")
-        self.btn_add_bc.setIcon(icon("plus"))
+        set_icon(self.btn_add_bc, "plus")
         self.btn_add_bc.setIconSize(QSize(16, 16))
         self.btn_add_bc.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.btn_add_bc.setPopupMode(QToolButton.InstantPopup)
@@ -1008,7 +1039,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------ Animation
     def _toggle_anim(self, on):
-        self.btn_anim.setIcon(icon("pause" if on else "play"))
+        set_icon(self.btn_anim, "pause" if on else "play")
         if on:
             if self.viewer.mode != "result":
                 self._show_result()
@@ -1447,6 +1478,14 @@ class MainWindow(QMainWindow):
         self._flow_aero_rows = ("velocity", "direction", "ground", "upstream", "downstream", "side")
         for k, w in self.flow_w.items():
             f.addRow(QLabel(labels[k]), w)
+            if k == "domain":
+                self.chk_free = QCheckBox("Austritt ins Freie (Düse, Sprinkler)")
+                self.chk_free.setToolTip(
+                    "Der Strahl tritt in einen Umgebungsraum um das Bauteil aus (Umgebungsdruck an dessen Rand).\n"
+                    "Nur den Einlass anklicken – ein Auslass ist nicht nötig. Geht auch, wenn die Austrittsöffnung "
+                    "auf einer gekrümmten Fläche liegt (Schlitz, Fächerdüse).")
+                self.chk_free.toggled.connect(lambda v: self._on_flow("free_outlet", bool(v)))
+                f.addRow(self.chk_free)
         cl.addLayout(f)
         self.lbl_flow_info = hint("")
         cl.addWidget(self.lbl_flow_info)
@@ -1469,7 +1508,74 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.chk_flow_mesh)
         self.lbl_flow_mesh = hint("Noch kein Netz – „Vernetzen“ im Menüband erzeugt es.")
         cl.addWidget(self.lbl_flow_mesh)
+        t = QLabel("Empfehlungen")
+        t.setStyleSheet("font-weight: 600; margin-top: 6px;")
+        cl.addWidget(t)
+        self.lbl_advice = QLabel("")
+        self.lbl_advice.setWordWrap(True)
+        self.lbl_advice.setTextFormat(Qt.RichText)
+        cl.addWidget(self.lbl_advice)
+        self.btn_advice = button("Empfehlungen übernehmen", "check", primary=True)
+        self.btn_advice.clicked.connect(self._apply_advice)
+        cl.addWidget(self.btn_advice)
+        self.btn_general = button("Allgemeine Hinweise ▸")
+        self.btn_general.setCheckable(True)
+        from ..cfd.advice import GENERAL
+        self.lbl_general = hint("".join(f"• {g}\n" for g in GENERAL).strip())
+        self.lbl_general.setVisible(False)
+        self.btn_general.toggled.connect(lambda v: (self.lbl_general.setVisible(v), self.btn_general.setText(
+            "Allgemeine Hinweise ▾" if v else "Allgemeine Hinweise ▸")))
+        cl.addWidget(self.btn_general)
+        cl.addWidget(self.lbl_general)
+        self._advice = []
         return self.card_flow
+
+    @staticmethod
+    def _advice_color(level):
+        return {"warn": "#E8A33D", "tip": style.ACCENT_INK, "info": f"rgba({style.FG},150)",
+                "ok": style.ACCENT_INK}[level]
+    ADVICE_MARKS = {"warn": "⚠", "tip": "➜", "info": "•", "ok": "✓"}
+
+    def _update_advice(self):
+        """Empfehlungen aus Gebiet, Netz und Ergebnis der aktuellen Studie neu bestimmen und anzeigen."""
+        st = self.study
+        if not st.is_flow:
+            return
+        from ..cfd import advice
+        dom = self.domains.get(id(st), (None,))[0]
+        m = self.flow_meshes.get(id(st), (None,))[0]
+        r = self.flow_results.get(id(st), (None,))[0]
+        try:
+            self._advice = advice.recommend(st, dom, m, r, n_bodies=len(self.geo.volumes) if self.geo else 1)
+        except Exception as ex:  # noqa: BLE001 – Empfehlungen dürfen die Oberfläche nie stören
+            self._advice = []
+            self.lbl_advice.setText(f"Empfehlungen nicht verfügbar ({ex}).")
+            self.btn_advice.setVisible(False)
+            return
+        if not self._advice:
+            self.lbl_advice.setText(f"<span style='color:rgba({style.FG},150)'>Keine – Einstellungen passen. "
+                                    "Nach „Gebiet“, „Vernetzen“ und „Rechnen“ kommen weitere hinzu.</span>")
+        else:
+            rows = []
+            for a in self._advice:
+                c = self._advice_color(a.level)
+                extra = f"<br><i style='color:{style.ACCENT_INK}'>Übernehmen: {a.describe_apply()}</i>" if a.apply else ""
+                rows.append(f"<p style='margin:0 0 6px 0'><b style='color:{c}'>{self.ADVICE_MARKS[a.level]} "
+                            f"{a.title}</b><br><span style='color:{style.TEXT_BODY}'>{a.text}</span>{extra}</p>")
+            self.lbl_advice.setText("".join(rows))
+        n = len(advice.merged_apply(self._advice))
+        self.btn_advice.setVisible(n > 0)
+        self.btn_advice.setText(f"Empfehlungen übernehmen ({n})")
+
+    def _apply_advice(self):
+        from ..cfd import advice
+        done = advice.apply(self.study, self._advice)
+        if done:
+            self.log("Empfehlungen übernommen: " + "; ".join(done))
+            self._fill_flow_card()
+            self._update_domain_label()
+            self._update_mesh_label()
+            self._draw_overlays()
 
     def _fill_flow_card(self):
         st = self.study
@@ -1490,6 +1596,9 @@ class MainWindow(QMainWindow):
         for k in self._flow_aero_rows:
             self.flow_form.setRowVisible(self.flow_w[k], aero)
         self.flow_form.setRowVisible(self.flow_w["domain"], not aero)
+        self.flow_form.setRowVisible(self.chk_free, not aero)
+        self.chk_free.setChecked(fs.free_outlet)
+        self.chk_free.setEnabled(fs.domain == "cavity")
         self.chk_layers.setChecked(fs.layers)
         self._updating = False
         self._update_flow_info()
@@ -1499,6 +1608,8 @@ class MainWindow(QMainWindow):
         if self._updating:
             return
         setattr(self.study.flow, attr, value)
+        if attr == "domain":
+            self.chk_free.setEnabled(value == "cavity")
         self._update_flow_info()
         self._update_domain_label()
         if (attr == "velocity" and id(self.study) in self.domains) or id(self.study) in self.flow_meshes:
@@ -1539,6 +1650,7 @@ class MainWindow(QMainWindow):
         if n is None:
             self.lbl_flow_info.setText("Reynoldszahl: nach „Gebiet“ (Einlassfläche nötig)." if st.kind == FLUID
                                        else "")
+            self._update_advice()
             return
         Re, Ma, L, U = n
         lam = Re < (1000 if st.kind == AERO else 2300)
@@ -1554,6 +1666,7 @@ class MainWindow(QMainWindow):
         if st.flow.turbulence == "laminar" and not lam:
             txt += " ⚠ Bei dieser Reynoldszahl ist die Strömung praktisch turbulent."
         self.lbl_flow_info.setText(txt)
+        self._update_advice()
 
     def _domain_signature(self, st) -> str:
         d = json.loads(st.to_json())
@@ -1564,7 +1677,7 @@ class MainWindow(QMainWindow):
                 b.pop("value", None)
                 b.pop("flow_spec", None)
         if d.get("flow"):
-            for k in ("velocity", "turbulence", "iterations", "mesh_level", "layers"):
+            for k in ("velocity", "turbulence", "iterations", "mesh_level", "layers", "v_wall"):
                 d["flow"].pop(k, None)
             d["flow"]["fluid"] = None
         return json.dumps(d, sort_keys=True)
@@ -1575,7 +1688,8 @@ class MainWindow(QMainWindow):
         fs = st.flow
         inl = [(b.value, b.flow_spec) for b in st.bcs if b.enabled and b.kind == "inlet"]
         return self._domain_signature(st) + json.dumps(
-            [fs.mesh_level, fs.layers, fs.velocity, fs.fluid.to_dict(), fs.turbulence, inl], sort_keys=True)
+            [fs.mesh_level, fs.layers, fs.velocity, fs.fluid.to_dict(), fs.turbulence, inl, fs.v_wall],
+            sort_keys=True)
 
     def _update_mesh_label(self):
         st = self.study
@@ -1682,6 +1796,7 @@ class MainWindow(QMainWindow):
             self.flow_meshes[id(st)] = (m, view, sig)
             self._set_status(f"Strömungsnetz fertig ({time.perf_counter() - self._t0:.1f} s)")
             self._update_mesh_label()
+            self._update_advice()
             self.chk_flow_mesh.setChecked(True)
             self._draw_overlays()
             if callable(then):
@@ -1792,7 +1907,7 @@ class MainWindow(QMainWindow):
                                  tip_radius=0.08), color=[c / 255 for c in style.DOMAIN_COLORS["inlet"]],
                         name="dom_arrow", pickable=False)
             pl.add_point_labels([start + d * Lr * 0.5], [f"{st.flow.velocity:g} m/s"], font_size=12,
-                                text_color="white", shape_color=style.LEGEND_BG, shape_opacity=0.85,
+                                text_color=style.VIEW_TEXT, shape_color=style.LEGEND_BG, shape_opacity=0.85,
                                 show_points=False, always_visible=True, name="dom_arrow_label",
                                 shape="rounded_rect")
         return legend
@@ -2454,7 +2569,7 @@ class MainWindow(QMainWindow):
         for name, m, kw in items:
             pl.add_mesh(m, name=name, **kw)
         for name, p, t in labels:
-            pl.add_point_labels(p, t, font_size=11, text_color="white", shape_color=style.LEGEND_BG,
+            pl.add_point_labels(p, t, font_size=11, text_color=style.VIEW_TEXT, shape_color=style.LEGEND_BG,
                                 shape_opacity=0.85, show_points=False, always_visible=True, name=name,
                                 shape="rounded_rect", margin=4)
         have = {n for n, _ in legend}
@@ -2506,7 +2621,7 @@ class MainWindow(QMainWindow):
             pl.add_mesh(pv.Arrow(start=start, direction=d, scale=L, tip_length=0.25, shaft_radius=0.03, tip_radius=0.08),
                         color=style.ACCENT, name="build")
             pl.add_point_labels([start + d * L * 1.08], [f"Druckrichtung {'XYZ'[st.build_axis]}"],
-                                font_size=12, text_color="white", shape_color="#18191C", shape_opacity=0.85,
+                                font_size=12, text_color=style.VIEW_TEXT, shape_color=style.LEGEND_BG, shape_opacity=0.85,
                                 show_points=False, always_visible=True, name="build_label", shape="rounded_rect")
         pl.render()
 
@@ -2589,8 +2704,10 @@ class MainWindow(QMainWindow):
         if st.kind == FLUID:
             if not any(b.kind == "inlet" for b in act):
                 return "Kein Einlass festgelegt. Unter „Lasten & Lager › Strömung“ einen Einlass hinzufügen."
-            if not any(b.kind == "outlet" for b in act):
-                return "Kein Auslass festgelegt. Unter „Lasten & Lager › Strömung“ einen Auslass hinzufügen."
+            free = st.flow.free_outlet and st.flow.domain == "cavity"
+            if not free and not any(b.kind == "outlet" for b in act):
+                return ("Kein Auslass festgelegt. Unter „Lasten & Lager › Strömung“ einen Auslass hinzufügen – oder "
+                        "bei Düsen/Sprinklern in der Karte Strömung „Austritt ins Freie“ einschalten.")
         if st.kind == AERO and st.flow.velocity <= 0:
             return "Die Anströmgeschwindigkeit muss größer als 0 sein."
         return None
@@ -2682,6 +2799,7 @@ class MainWindow(QMainWindow):
             self._set_status(f"Strömung gerechnet in {time.perf_counter() - self._t0:.0f} s")
             if self.study is st:
                 self._show_flow_result(r)
+                self._update_advice()
         self._start(job, (), done, "Rechne Strömung …")
         self.btn_stop.setEnabled(True)
 
@@ -2705,7 +2823,7 @@ class MainWindow(QMainWindow):
         self.tbl_summary.setRowCount(len(rows))
         for i, (k, v) in enumerate(rows):
             a, b = QTableWidgetItem(k), QTableWidgetItem(v)
-            a.setForeground(QColor(255, 255, 255, 200))
+            a.setForeground(style.fg(200))
             self.tbl_summary.setItem(i, 0, a)
             self.tbl_summary.setItem(i, 1, b)
         self.tbl_summary.resizeRowsToContents()
@@ -2885,7 +3003,7 @@ class MainWindow(QMainWindow):
             lo, hi = -m, m
         if hi - lo < 1e-30:
             hi = lo + 1e-30
-        bar = dict(title=" ", color="white", fmt="%.4g", vertical=True, position_x=0.89, position_y=0.08,
+        bar = dict(title=" ", color=style.VIEW_TEXT, fmt="%.4g", vertical=True, position_x=0.89, position_y=0.08,
                    width=0.05, height=0.74, title_font_size=1, label_font_size=12, n_labels=7, shadow=False)
         banded = self.chk_banded.isChecked()
         common = dict(scalars="value", cmap=style.COLORMAP, clim=(lo, hi), n_colors=12 if banded else 256,
@@ -2898,19 +3016,19 @@ class MainWindow(QMainWindow):
             shown_bar = True
         if wall is not None:
             if wall_col:
-                colored(wall, "flow_wall", smooth_shading=True, show_edges=edges, edge_color="#1a1a1a",
+                colored(wall, "flow_wall", smooth_shading=True, show_edges=edges, edge_color=style.MESH_EDGE,
                         specular=0.2)
             else:
                 pl.add_mesh(wall, color="#c9ced6", opacity=1.0 if aero else 0.18, smooth_shading=True,
-                            show_edges=edges and aero, edge_color="#1a1a1a", name="flow_wall", specular=0.2,
+                            show_edges=edges and aero, edge_color=style.MESH_EDGE, name="flow_wall", specular=0.2,
                             pickable=False)
         if sl is not None:
-            colored(sl, "flow_cut", show_edges=edges, edge_color="#1a1a1a", line_width=0.3, lighting=False)
+            colored(sl, "flow_cut", show_edges=edges, edge_color=style.MESH_EDGE, line_width=0.3, lighting=False)
         if st_lines is not None:
             if inf.where != "wall":
                 colored(st_lines, "flow_stream", line_width=2, render_lines_as_tubes=False, lighting=False)
             else:
-                pl.add_mesh(st_lines, color="#e8ecf1", line_width=1.5, opacity=0.7, name="flow_stream",
+                pl.add_mesh(st_lines, color=style.STREAM, line_width=1.5, opacity=0.7, name="flow_stream",
                             lighting=False, pickable=False)
         if not shown_bar:                              # z. B. Wandfeld bei Fluid ohne Wand
             colored(wall if wall is not None else sl, "flow_wall")
@@ -2924,7 +3042,7 @@ class MainWindow(QMainWindow):
         title = inf.plot_title
         if ax is not None and inf.where != "wall":
             title += f"\nSchnitt {'XYZ'[ax]} = {pos:.4g} mm"
-        pl.add_text(title, position="upper_right", font_size=11, color="white", name="title")
+        pl.add_text(title, position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
         if reset_camera:                               # Blick senkrecht auf den Schnitt (sonst verdeckt er das Bauteil)
             self.viewer.view({0: "right", 1: "front", 2: "top"}.get(ax, "iso") if ax is not None else "iso")
             self._fit()
@@ -2981,7 +3099,7 @@ class MainWindow(QMainWindow):
         self.tbl_summary.setRowCount(len(rows))
         for i, (k, v) in enumerate(rows):
             a, b = QTableWidgetItem(k), QTableWidgetItem(v)
-            a.setForeground(QColor(255, 255, 255, 150 if k.startswith("      ") else 200))
+            a.setForeground(style.fg(150 if k.startswith("      ") else 200))
             if k in sf_of:
                 sf = sf_of[k]
                 b.setForeground(QColor(255, 110, 90) if sf < 1 else QColor(255, 190, 80) if sf < 1.5
@@ -3090,7 +3208,7 @@ class MainWindow(QMainWindow):
                             render_lines_as_tubes=True, name=f"rc_{i}")
                 pts.append(P[np.argmax(P[:, 2])])
             labels.append(f"{c['name'].split(' (')[0]}: SF {c['sf']:.3g}")
-        pl.add_point_labels(np.array(pts), labels, font_size=12, text_color="white",
+        pl.add_point_labels(np.array(pts), labels, font_size=12, text_color=style.VIEW_TEXT,
                             shape_color=style.LEGEND_BG, shape_opacity=0.9, show_points=False,
                             always_visible=True, name="rc_labels", shape="rounded_rect", margin=5)
         pl.render()

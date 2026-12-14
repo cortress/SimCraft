@@ -114,10 +114,12 @@ class FlowSettings:
     downstream: float = 8.0              # Abstand Auslass hinter dem Bauteil [L]
     side: float = 3.0                    # seitlicher/oberer Abstand [L]
     domain: str = "cavity"               # FLUID: siehe FLUID_DOMAINS
+    free_outlet: bool = False            # FLUID/Hohlraum: Austritt ins Freie (Umgebungsraum statt Auslass-Deckel)
     turbulence: str = "auto"             # siehe TURB_MODELS
     iterations: int = 2000
     mesh_level: str = "medium"           # Netzstufe: coarse / medium / fine (cfd/mesh.py LEVELS)
     layers: bool = True                  # Prismenschichten an haftenden Wänden (y⁺ ≈ 1 bei turbulent)
+    v_wall: float = 0.0                  # Bezugsgeschwindigkeit der Wandschichten [m/s], 0 = automatisch
 
     def to_dict(self) -> dict:
         d = asdict(self)

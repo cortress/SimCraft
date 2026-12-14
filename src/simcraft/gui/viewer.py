@@ -28,12 +28,12 @@ class Viewer(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        pv.global_theme.font.color = "white"
+        pv.global_theme.font.color = style.VIEW_TEXT
         self.plotter = QtInteractor(parent, auto_update=False)
         self.widget = self.plotter.interactor
         self.plotter.set_background(style.VIEW_BG_BOTTOM, top=style.VIEW_BG_TOP)
         self.plotter.enable_anti_aliasing("ssaa")
-        self.plotter.add_axes(color="white", line_width=2)
+        self.plotter.add_axes(color=style.VIEW_TEXT, line_width=2)
         self.mode = "geometry"
         self._face_poly = None
         self._face_actor = None
@@ -82,7 +82,7 @@ class Viewer(QObject):
         try:
             edges = self._face_borders(poly, cell_face)
             if edges is not None and edges.n_points:
-                self.plotter.add_mesh(edges, color="#0B0B0C", line_width=1.6, name="edges")
+                self.plotter.add_mesh(edges, color=style.CAD_EDGE, line_width=1.6, name="edges")
         except Exception:
             pass
         if reset_camera:
@@ -244,12 +244,12 @@ class Viewer(QObject):
         self._phase = self.ANIM_FRAMES               # Anzeige startet bei voller Last / Amplitude
         self.plotter.add_mesh(
             poly, scalars="value", cmap=style.COLORMAP if cmap is None else cmap, clim=(lo, hi), n_colors=12 if banded else 256,
-            smooth_shading=True, split_sharp_edges=True, show_edges=show_edges, edge_color="#1a1a1a",
+            smooth_shading=True, split_sharp_edges=True, show_edges=show_edges, edge_color=style.MESH_EDGE,
             specular=0.2, name="result",
-            scalar_bar_args=dict(title=" ", color="white", fmt="%.4g", vertical=True,
+            scalar_bar_args=dict(title=" ", color=style.VIEW_TEXT, fmt="%.4g", vertical=True,
                                  position_x=0.89, position_y=0.08, width=0.05, height=0.74,
                                  title_font_size=1, label_font_size=12, n_labels=7, shadow=False))
-        self.plotter.add_text(title, position="upper_right", font_size=11, color="white", name="title")
+        self.plotter.add_text(title, position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
         if show_undeformed and disp is not None and scale:
             ref = _polydata(r["X"], r["tris"])
             self.plotter.add_mesh(ref.extract_feature_edges(30), color="#9aa3ad", opacity=0.6,
@@ -258,8 +258,8 @@ class Viewer(QObject):
             imax, imin = int(np.argmax(vals)), int(np.argmin(vals))
             self.plotter.add_point_labels(
                 np.array([pts[imax], pts[imin]]), [f"Max {vals[imax]:.4g}", f"Min {vals[imin]:.4g}"],
-                font_size=13, text_color="white", shape_color="#18191C", shape_opacity=0.9,
-                point_color="white", point_size=8, render_points_as_spheres=True,
+                font_size=13, text_color=style.VIEW_TEXT, shape_color=style.LEGEND_BG, shape_opacity=0.9,
+                point_color=style.VIEW_TEXT, point_size=8, render_points_as_spheres=True,
                 always_visible=True, name="extrema", shape="rounded_rect", margin=6)
         if reset_camera:
             self.view("iso")
@@ -296,9 +296,21 @@ class Viewer(QObject):
     # period/PER_LINE, sodass das Bild nahtlos weiterläuft.
     PER_LINE = 6
 
-    def set_particles(self, sl, color="#FFFFFF", size=9.0):
+    def apply_theme(self):
+        """Hintergrund, Achsenkreuz und Schrift auf das aktuelle Thema setzen (Szene zeichnet der Aufrufer neu)."""
+        pv.global_theme.font.color = style.VIEW_TEXT
+        self.plotter.set_background(style.VIEW_BG_BOTTOM, top=style.VIEW_BG_TOP)
+        try:
+            self.plotter.hide_axes()
+        except Exception:  # noqa: BLE001
+            pass
+        self.plotter.add_axes(color=style.VIEW_TEXT, line_width=2)
+        self.plotter.render()
+
+    def set_particles(self, sl, color=None, size=9.0):
         """sl: Stromlinien (PolyData mit Punktfeld „IntegrationTime“ [s] oder None)."""
         import pyvista as pv
+        color = color or style.VIEW_TEXT
         self._particles = None
         if sl is None or not sl.n_points or "IntegrationTime" not in sl.point_data:
             return False
@@ -472,7 +484,7 @@ class Viewer(QObject):
         for k, txt in self._SEL_LABELS.items():
             lab_pts.append(c + 1.0 * h * np.array(k, float))
             lab_txt.append(txt)
-        self.plotter.add_point_labels(np.array(lab_pts), lab_txt, font_size=12, text_color="white",
+        self.plotter.add_point_labels(np.array(lab_pts), lab_txt, font_size=12, text_color=style.VIEW_TEXT,
                                       shape_color=style.LEGEND_BG, shape_opacity=0.75, show_points=False,
                                       always_visible=False, name="vsel_labels", shape="rounded_rect", margin=3)
         self._sel = {"poly": poly, "actor": actor, "dirs": dirs, "base": base, "hover": -1, "center": c, "h": h}
