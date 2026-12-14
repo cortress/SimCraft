@@ -16,7 +16,18 @@ def _setup_env():
         cache = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SimCraft", "cache")
         os.makedirs(cache, exist_ok=True)
     os.environ.setdefault("NUMBA_CACHE_DIR", cache)
-    os.environ.setdefault("NUMBA_NUM_THREADS", str(os.cpu_count() or 1))
+    threads = 0
+    try:                                   # Einstellung „Threads“ (0 = alle)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from simcraft import settings
+        threads = int(settings.get("threads", 0) or 0)
+    except Exception:  # noqa: BLE001
+        pass
+    n = str(threads if threads > 0 else (os.cpu_count() or 1))
+    os.environ.setdefault("NUMBA_NUM_THREADS", n)
+    if threads > 0:
+        os.environ.setdefault("MKL_NUM_THREADS", n)
+        os.environ.setdefault("OMP_NUM_THREADS", n)
     if getattr(sys, "frozen", False):
         # Die portable Version liefert die MKL-Kerne nur bis AVX2 mit (Größe); MKL darf keine anderen suchen.
         os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX2")
@@ -57,6 +68,9 @@ def main():
     from simcraft.gui import style
     style.load_fonts([base, getattr(sys, "_MEIPASS", base)])
     from simcraft import settings as _settings
+    from simcraft import i18n
+    i18n.init()
+    i18n.install_qt()          # vor dem Import der Oberfläche (Englisch: Texte an der Qt-Grenze übersetzen)
     style.set_theme(_settings.get("theme", "dark"))
     app.setStyle("Fusion")
     app.setPalette(style.palette())

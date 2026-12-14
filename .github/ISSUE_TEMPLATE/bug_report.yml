@@ -1,0 +1,46 @@
+name: Bug report / Fehler melden
+description: Something does not work or a result looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! German or English is fine. / Deutsch oder Englisch.
+        Security problems: please use *Security › Report a vulnerability* instead.
+  - type: input
+    id: version
+    attributes:
+      label: SimCraft version
+      description: Shown top right in the window (e.g. v0.8.0), or "source" + commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Import / CAD, Mesh, Static, Modal, Thermal, Large deformation, Bolts / welds, 3D printing / G-code, Flow (CFD), Report / export, User interface, Update / installation, Translation, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, what you expected, what you got. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Text from the "Log" tab (right panel) or `_update\update.log`.
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Model / project
+      description: Attach the STEP/STL/.simcraft file if you can share it (zip it). Results questions are much easier to check with the model.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows version, CPU (and whether SimCraft runs from the EXE or source).

@@ -29,6 +29,7 @@ import numpy as np
 
 import gmsh
 
+from ..i18n import grp
 from ..model import Study, AERO
 from .domain import FlowDomain, _Model
 
@@ -205,8 +206,8 @@ class FlowMesh:
         return self.n_tets + self.n_prisms + self.n_pyramids
 
     def summary(self) -> str:
-        n = f"{self.n_nodes:,}".replace(",", ".")
-        c = f"{self.n_cells:,}".replace(",", ".")
+        n = grp(self.n_nodes)
+        c = grp(self.n_cells)
         s = f"Netz {LEVELS[self.level][0].lower()}: {n} Knoten, {c} Zellen"
         ly = self.layers
         if ly.get("n"):

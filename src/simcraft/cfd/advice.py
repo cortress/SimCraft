@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from ..i18n import num, grp
 from ..model import Study, AERO, FLUID_DOMAINS, FLOW_MESH_LEVELS, TURB_MODELS
 
 LEVEL_ORDER = {"warn": 0, "tip": 1, "info": 2, "ok": 3}
@@ -60,7 +61,7 @@ class Advice:
 
 
 def _g(x: float) -> str:
-    return f"{x:.3g}".replace(".", ",") if abs(x) < 1e4 else f"{x:,.0f}".replace(",", ".")
+    return num(x) if abs(x) < 1e4 else grp(x)
 
 
 def _round_iters(n: float) -> int:

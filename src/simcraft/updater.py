@@ -25,7 +25,7 @@ REPO = "cortress/SimCraft"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 UA = "SimCraft-Updater"
 # Programmdateien, die ein Update ersetzt (alles andere im Ordner bleibt, z. B. settings.json)
-PROGRAM_ITEMS = ("SimCraft.exe", "_internal", "samples", "su2", "README.md")
+PROGRAM_ITEMS = ("SimCraft.exe", "_internal", "samples", "su2", "README.md", "LICENSE", "LICENSES.md")
 
 
 class UpdateError(Exception):

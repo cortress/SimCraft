@@ -8,6 +8,7 @@ from vtkmodules.vtkRenderingCore import vtkCellPicker   # nicht „import vtk“
 from PySide6.QtCore import Signal, QTimer, QObject, QEvent, Qt
 
 from . import style
+from ..i18n import tr
 
 
 def tri6_to_tri3(tris6: np.ndarray) -> np.ndarray:
@@ -128,6 +129,7 @@ class Viewer(QObject):
             pass
         if not entries:
             return
+        entries = [(tr(t), rgb) for t, rgb in entries]
         labels = [[t, [c / 255 for c in rgb]] for t, rgb in entries]
         # Größe in Pixeln: VTK passt die Schrift an die Zeilenhöhe an, die Breite muss den längsten Text fassen
         W, H = (max(1, int(v)) for v in self.plotter.window_size)
@@ -264,9 +266,9 @@ class Viewer(QObject):
             scalar_bar_args=dict(title=" ", color=style.VIEW_TEXT, fmt="%.4g", vertical=True,
                                  position_x=0.89, position_y=0.08, width=0.05, height=0.74,
                                  title_font_size=1, label_font_size=12, n_labels=7, shadow=False))
-        self.plotter.add_text(title, position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
+        self.plotter.add_text(tr(title), position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
         if note:                                     # Hinweis zur Darstellung (z. B. lineare Rechnung, große Verformung)
-            self.plotter.add_text(note, position="upper_left", font_size=11, color="#E8A33D", name="note")
+            self.plotter.add_text(tr(note), position="upper_left", font_size=11, color="#E8A33D", name="note")
         if show_undeformed and disp is not None and scale:
             ref = _polydata(r["X"], r["tris"])
             self.plotter.add_mesh(ref.extract_feature_edges(30), color="#9aa3ad", opacity=0.6,
@@ -505,7 +507,7 @@ class Viewer(QObject):
         lab_pts, lab_txt = [], []
         for k, txt in self._SEL_LABELS.items():
             lab_pts.append(c + 1.0 * h * np.array(k, float))
-            lab_txt.append(txt)
+            lab_txt.append(tr(txt))
         self.plotter.add_point_labels(np.array(lab_pts), lab_txt, font_size=12, text_color=style.VIEW_TEXT,
                                       shape_color=style.LEGEND_BG, shape_opacity=0.75, show_points=False,
                                       always_visible=False, name="vsel_labels", shape="rounded_rect", margin=3)

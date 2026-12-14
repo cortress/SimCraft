@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Known issues and limitations
+    url: https://github.com/cortress/SimCraft/blob/main/docs/KNOWN_ISSUES.md
+    about: Please check whether your problem is already listed.
+  - name: Roadmap / TODO
+    url: https://github.com/cortress/SimCraft/blob/main/TODO.md
+    about: Planned features.

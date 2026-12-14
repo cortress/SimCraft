@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, asdict
 
 import numpy as np
 
+from ..i18n import grp
 from ..model import Study, AERO
 from . import su2
 from .domain import FlowDomain
@@ -127,7 +128,7 @@ class FlowResult:
         state = "abgebrochen" if self.stopped else ("konvergiert" if self.converged else "nicht konvergiert")
         rows.append(("Rechnung", f"{self.iterations} Iterationen, {state} ({self.seconds:.0f} s)"))
         rows.append(("Strömung", f"{'turbulent (SST)' if self.turbulent else 'laminar'}, "
-                     f"Re = {self.Re:,.0f}".replace(",", ".").replace(". Re", ", Re")))
+                     f"Re = {grp(self.Re)}"))
         if self.kind == AERO:
             f = self.forces
             rows += [("Widerstand", f"{_g(f['drag'])} N  (c_W = {_g(f['cd'])})"),
@@ -431,7 +432,7 @@ def solve(study: Study, dom: FlowDomain, fmesh: FlowMesh, log=print, progress=No
     cfg["MESH_FILENAME"] = os.path.relpath(fmesh.su2, case).replace("\\", "/")   # „\“ = Fortsetzung in SU2
     if log:
         log(f"SU2: {'turbulent (SST)' if info['turbulent'] else 'laminar'}, Re = {info['Re']:.4g}, "
-            f"{fmesh.n_nodes:,} Knoten".replace(",", "."))
+            f"{grp(fmesh.n_nodes)} Knoten")
     on_line, cb = _progress_filter(log), _history_cb(progress)
     # Aero: Hinter stumpfen Körpern pendelt die stationäre Rechnung oft dauerhaft (Ablösung) – das Residuum steht
     # still, c_W schwankt um einen festen Mittelwert, Cauchy greift nie. Dann Ende, sobald sich der Mittelwert

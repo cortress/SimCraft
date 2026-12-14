@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .i18n import num
 from .model import STATIC, MODAL, THERMAL
 
 # Stufen, von gut nach schlecht sortiert; Farbe fuer Oberflaeche/Bericht
@@ -77,7 +78,7 @@ def service_temp(m) -> float | None:
 
 
 def _fmt(x: float) -> str:
-    return f"{x:.3g}".replace(".", ",")
+    return num(x)
 
 
 # ------------------------------------------------------------------ Statik

@@ -1,0 +1,26 @@
+name: Feature request / Wunsch
+description: Suggest a new feature or improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to simulate or do?
+      description: Describe the use case (part, loads, what you want to know). German or English.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: reference
+    attributes:
+      label: References / validation
+      description: Standards, textbook solutions or test data that could validate the feature (accuracy target ≤ 2 %).
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this myself.

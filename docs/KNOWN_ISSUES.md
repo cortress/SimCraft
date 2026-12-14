@@ -1,0 +1,57 @@
+# Known issues and limitations
+
+Bugs and limitations that are known but not fixed yet. Each item has an ID so issues and commits can refer to it
+(e.g. "fixes KI-07"). When you fix one, move it to the "Fixed" section with the version.
+Planned features are in [TODO.md](../TODO.md); the German decision log is in [ENTWICKLUNG.md](ENTWICKLUNG.md).
+
+Severity: **bug** = wrong behaviour · **accuracy** = result may be off · **limit** = not supported (by design for now)
+
+## FEM
+
+| ID | Type | Description |
+|---|---|---|
+| KI-01 | bug | A user STL (Bambu Studio part) cannot be meshed at element size 2.5 mm (gmsh "unable to find"); 2.0 mm works. Root cause in gmsh's surface reconstruction not investigated. |
+| KI-02 | limit | Linear material only: no plasticity, no contact or friction between parts (touching bodies are bonded), no buckling check. |
+| KI-03 | limit | Large deformation: material stays elastic (St. Venant–Kirchhoff), no follower loads (pressure does not rotate), no arc-length method (computation stops at snap-through), 5–20× slower than linear. |
+| KI-04 | limit | Supports act in global X/Y/Z only (no inclined sliding supports). |
+| KI-05 | accuracy | Assessment thresholds are rules of thumb for static load; fatigue is not checked. |
+| KI-06 | accuracy | Stress peaks at fixture edges and point loads are singularities (mesh-dependent); the assessment warns, but the value itself is not meaningful. |
+
+## 3D printing / G-code
+
+| ID | Type | Description |
+|---|---|---|
+| KI-07 | accuracy | Infill stiffness per pattern uses literature guide values, not measurements. Layer height only affects top/bottom layer thickness, not strength. |
+| KI-08 | accuracy | Material values at room temperature; no temperature-dependent Young's modulus (only a warning above service temperature). Conduction and expansion isotropic. |
+| KI-09 | limit | G-code: path direction (anisotropy of walls/layers) is not used; over-extrusion > 100 % ignored; several parts on one plate are aligned via the bounding box of all paths (warning above 0.6 mm); scaling in the slicer is not detected. |
+| KI-10 | accuracy | G-code import tested with Cura and Bambu Studio files; PrusaSlicer/OrcaSlicer only with synthetic G-code. |
+| KI-11 | limit | Rotationally symmetric parts: all rotations fit equally well, only the build direction is determined. |
+| KI-12 | perf | With G-code almost all shell elements need per-integration-point material → about 1.7× longer computation. |
+
+## Flow (CFD)
+
+| ID | Type | Description |
+|---|---|---|
+| KI-13 | bug | Sprinkler/nozzle discharging into open air does not converge reliably (residual stalls, mass balance open) with a large ambient region around a small slot. Experimental. See [cfd/DUESEN.md](cfd/DUESEN.md). |
+| KI-14 | bug | Boundary layers are dropped in the narrowest gaps at small fillets (layer surfaces intersect; gmsh reports the location only on stdout). |
+| KI-15 | accuracy | Flow rate from nodal values on coarse boundary meshes is ~1 % off (mass balance check uses 2 %). |
+| KI-16 | accuracy | Turbulent cases validated only against Blasius (pipe, 8 %) and mass balance; reference cases with exact solutions (flat plate, NACA 0012) are missing. Behind bluff bodies the steady solution oscillates; forces are averaged. |
+| KI-17 | bug | SU2's `Avg_Massflow` in pipes is implausible – cause unknown (SimCraft integrates the flow rate itself). |
+| KI-18 | accuracy | Bodies resting exactly on the ground give acute angles where boundary layers end. |
+| KI-19 | limit | Incompressible only (inaccurate above Mach 0.3); steady only; no heat transfer in fluids. |
+
+## Application
+
+| ID | Type | Description |
+|---|---|---|
+| KI-20 | limit | File association for `.simcraft` works only from the EXE, not when started from source. |
+| KI-21 | limit | Language and thread count changes need a restart. |
+| KI-22 | limit | Auto-update needs a writable program folder (not `C:\Program Files`) and ~1.2 GB free space. Versions before 0.8.0 have no updater. |
+| KI-23 | test | View cube tested by script and screenshot only, not with a real mouse. |
+| KI-24 | i18n | English translation covers the texts found by `build/i18n_check.py` and the GUI tests; rarely shown messages may still appear in German. Please report them. |
+
+## Fixed
+
+| ID | Fixed in | Description |
+|---|---|---|
+| – | – | – |

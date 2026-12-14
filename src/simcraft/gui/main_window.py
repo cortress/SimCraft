@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 import sys
 
 from .. import __version__, settings
+from ..i18n import tr
 from .. import interpret
 from .. import project as proj
 from .. import geometry as geom
@@ -292,6 +293,7 @@ class MainWindow(QMainWindow):
         for seq, fn in ((QKeySequence.Open, self.open_cad_dialog), (QKeySequence.Save, self.save_project),
                         (QKeySequence("F5"), self.run_solve), (QKeySequence("Esc"), self._escape),
                         (QKeySequence("Space"), self._space),
+                        (QKeySequence("Ctrl+,"), self.open_settings),
                         (QKeySequence("P"), lambda: self._set_projection(not self.viewer.parallel))):
             a = QAction(self)
             a.setShortcut(seq)
@@ -340,6 +342,7 @@ class MainWindow(QMainWindow):
         m.addAction(".simcraft-Dateien mit SimCraft öffnen", self.register_file_type)
         m.addAction("Pfad zu SolidCraft festlegen …", self.set_solidcraft_path)
         m.addSeparator()
+        m.addAction("Einstellungen …\tStrg+,", self.open_settings)
         m.addAction("Nach Updates suchen …", lambda: self._check_update(manual=True))
         self.act_auto_update = m.addAction("Beim Start automatisch aktualisieren")
         self.act_auto_update.setCheckable(True)
@@ -1248,6 +1251,10 @@ class MainWindow(QMainWindow):
                 then()
         self._start(job, (path,), done, "Lade CAD …")
 
+    def open_settings(self):
+        from .settings_dialog import SettingsDialog
+        SettingsDialog(self).exec()
+
     def set_solidcraft_path(self):
         p, _ = QFileDialog.getOpenFileName(self, "solidcraft-cli.exe auswählen", "", "solidcraft-cli.exe (solidcraft-cli.exe)")
         if p:
@@ -1290,7 +1297,8 @@ class MainWindow(QMainWindow):
             return
         n_flow = len({k.split("/")[1] for k in extra})
         self.log(f"Projekt gespeichert (mit eingebettetem CAD-Modell"
-                 + (f" und {n_flow} Strömungsergebnis{'sen' if n_flow > 1 else ''}" if n_flow else "")
+                 + ((f" und {n_flow} Strömungsergebnissen" if n_flow > 1 else " und 1 Strömungsergebnis")
+                    if n_flow else "")
                  + f"): {self.project_path}")
         self._set_status("Projekt gespeichert")
         self._update_title()
@@ -1384,7 +1392,8 @@ class MainWindow(QMainWindow):
                 self.flow_results[id(st)] = (r, msig)
                 self.flow_fields[id(st)] = ff
             if out:
-                self._set_status(f"{len(out)} Strömungsergebnis{'se' if len(out) > 1 else ''} geladen")
+                self._set_status(f"{len(out)} Strömungsergebnisse geladen" if len(out) > 1
+                                 else "1 Strömungsergebnis geladen")
                 self._refresh_study()
         self._start(job, (), done, "Lade Strömungsergebnisse …")
 
@@ -1408,7 +1417,10 @@ class MainWindow(QMainWindow):
                           f"<b>SimCraft {__version__}</b><br>Lineare FEM: Statik, Modal, stationäre Thermik.<br>"
                           "Quadratische Tetraeder (Tet10), Löser Intel MKL PARDISO (mehrkernig), "
                           "Vernetzung gmsh/OpenCASCADE.<br><br>Einheiten: mm, N, MPa, s, °C, W.<br>"
-                          "Projekte: .simcraft (enthält das CAD-Modell).")
+                          "Projekte: .simcraft (enthält das CAD-Modell).<br><br>"
+                          "Freie Software unter der GNU GPL v3. Verwendete Open-Source-Komponenten und ihre Lizenzen: "
+                          "LICENSES.md im Programmordner.<br>"
+                          "<a href='https://github.com/cortress/SimCraft'>github.com/cortress/SimCraft</a>")
 
     # ========================================================== Studien
     def new_study(self, kind):
@@ -1740,7 +1752,8 @@ class MainWindow(QMainWindow):
         lam = Re < (1000 if st.kind == AERO else 2300)
         mode = {"auto": "laminar" if lam else "turbulent (SST)", "laminar": "laminar",
                 "sst": "turbulent (SST)"}[st.flow.turbulence]
-        re_s = f"{Re:,.0f}".replace(",", ".")
+        from ..i18n import grp
+        re_s = grp(Re)
         txt = (f"Re = {re_s} (Bezug {'Bauteillänge' if st.kind == AERO else 'Einlass-Ø'} "
                f"{L * 1000:.4g} mm, {U:.4g} m/s) → {mode}")
         if fl.gas:
@@ -3197,7 +3210,7 @@ class MainWindow(QMainWindow):
         title = inf.plot_title
         if ax is not None and inf.where != "wall":
             title += f"\nSchnitt {'XYZ'[ax]} = {pos:.4g} mm"
-        pl.add_text(title, position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
+        pl.add_text(tr(title), position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
         if reset_camera:                               # Blick senkrecht auf den Schnitt (sonst verdeckt er das Bauteil)
             self.viewer.view({0: "right", 1: "front", 2: "top"}.get(ax, "iso") if ax is not None else "iso")
             self._fit()

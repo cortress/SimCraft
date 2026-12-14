@@ -1,7 +1,20 @@
 # SimCraft – portable FEM-Simulation
 
-Lineare Finite-Elemente-Analyse für Windows, **ohne Installation**: Ordner `dist\SimCraft` kopieren und `SimCraft.exe` starten.
+[![Tests](https://github.com/cortress/SimCraft/actions/workflows/tests.yml/badge.svg)](https://github.com/cortress/SimCraft/actions/workflows/tests.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+Finite-Elemente- und Strömungssimulation für Windows, **ohne Installation**: ZIP von den
+[Releases](https://github.com/cortress/SimCraft/releases) entpacken und `SimCraft.exe` starten.
 Voraussetzung: Windows 10/11 64 Bit, Prozessor mit AVX2 (Intel ab 2013, AMD ab 2015).
+Oberfläche auf **Deutsch und Englisch** (Datei › Einstellungen › Sprache).
+
+> **English:** SimCraft is a portable FEM and CFD tool for Windows – unzip a
+> [release](https://github.com/cortress/SimCraft/releases) and run `SimCraft.exe`. Linear statics, modal and steady
+> thermal analysis, large deformation, bolts and welds, a 3D-printing (FDM) material model with G-code import, and
+> internal/external flow (SU2). Results come with a plain-language assessment and a PDF report. The user interface is
+> available in German and English (File › Settings › Language). Free software under the GPL-3.0 –
+> **contributions are welcome**: see [CONTRIBUTING.md](CONTRIBUTING.md), [TODO.md](TODO.md) and
+> [known issues](docs/KNOWN_ISSUES.md). AI agents: [AGENTS.md](AGENTS.md).
 
 ## Was es kann
 
@@ -123,17 +136,30 @@ Beim **allerersten** Start kompiliert SimCraft seine Rechenkerne (≈ 40 s, im H
 
 ## Grenzen dieser Version
 
-- Nur linear: keine Plastizität, kein Kontakt zwischen Bauteilen, keine großen Verformungen.
+- Keine Plastizität, kein Kontakt zwischen Bauteilen (große Verformung nur elastisch).
 - Mehrere Körper werden verschmolzen (verklebt).
 - Die Bewertung nutzt Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
 - Lager gelten in globalen X/Y/Z-Richtungen (keine schrägen Gleitlager).
 - Spannungen an scharfen Innenkanten und direkt an Einspannungen sind Singularitäten – dort mit feinerem Netz vergleichen.
 
+## Mitmachen
+
+SimCraft ist freie Software und offen für Beiträge – Fehlermeldungen, Vergleichsrechnungen, Übersetzungen, Code.
+Einstieg: [CONTRIBUTING.md](CONTRIBUTING.md) · Aufgaben: [TODO.md](TODO.md) · Fehlerliste:
+[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · KI-Agenten: [AGENTS.md](AGENTS.md) ·
+Verhalten: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · Sicherheitslücken: [SECURITY.md](SECURITY.md).
+
+## Lizenz
+
+GNU General Public License v3.0 oder später ([LICENSE](LICENSE)). Verwendete Open-Source-Komponenten, ihre Lizenzen
+und Danksagungen: [LICENSES.md](LICENSES.md).
+
 ## Entwicklung
 
 ```
 src\simcraft\      Quellcode (geometry, elements, assembly, solver, interpret, report, gui …)
-src\tests\         validate.py (Handrechnungen), gui_smoke.py (Oberflächentest)
+src\tests\         validate.py (Handrechnungen), gui_smoke.py (Oberflächentest), CFD-, STL-, G-Code-, Updater-Tests
+src\simcraft\locale\  Übersetzungen (en.json); build\i18n_check.py findet fehlende
 build\setup.ps1    richtet _tools\python auf einem neuen Rechner ein
 build\build.ps1    erzeugt dist\SimCraft
 build\release.ps1  GitHub-Release mit ZIP

@@ -308,7 +308,8 @@ def _build_stl_remesh(P, T, L, comps):
 def _load_stl(path: str) -> Geometry:
     global _stl
     P, T, L, info = _read_stl(path)
-    info = f"{len(T):,} Dreiecke, Oberfläche wird beim Vernetzen neu aufgebaut".replace(",", ".")
+    from .i18n import grp
+    info = f"{grp(len(T))} Dreiecke, Oberfläche wird beim Vernetzen neu aufgebaut"
     _, _, cnt = _stl_edges(T)
     if (cnt != 2).any():
         n_open, n_multi = int((cnt == 1).sum()), int((cnt > 2).sum())

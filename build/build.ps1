@@ -9,6 +9,7 @@ if ($LASTEXITCODE -ne 0) { throw "Validierung fehlgeschlagen" }
 
 & $py -m PyInstaller simcraft.spec --noconfirm --distpath (Join-Path $root "dist") --workpath (Join-Path $PSScriptRoot "work") --log-level ERROR
 Copy-Item (Join-Path $root "README.md") (Join-Path $root "dist\SimCraft\README.md")
+foreach ($f in "LICENSE", "LICENSES.md") { Copy-Item (Join-Path $root $f) (Join-Path $root "dist\SimCraft\$f") }
 # Strömungslöser SU2 (nur SU2_CFD.exe wird gebraucht) neben die EXE
 $su2 = Join-Path $root "_tools\su2\SU2_CFD.exe"
 if (Test-Path $su2) {

@@ -15,7 +15,8 @@ mkl_keep = ["mkl_rt.3.dll", "mkl_core.3.dll", "mkl_intel_thread.3.dll", "mkl_def
 binaries = [(os.path.join(LIBBIN, n), ".") for n in mkl_keep if os.path.isfile(os.path.join(LIBBIN, n))]
 binaries += [(p, ".") for p in glob.glob(os.path.join(PY, "Lib", "gmsh-*.dll"))]
 
-datas = [(os.path.join(SPECPATH, "simcraft.ico"), ".")]   # Fenster-/Taskleisten-Icon zur Laufzeit
+datas = [(os.path.join(SPECPATH, "simcraft.ico"), "."),
+         (os.path.join(SRC, "simcraft", "locale"), os.path.join("simcraft", "locale"))]   # Übersetzungen   # Fenster-/Taskleisten-Icon zur Laufzeit
 fonts = os.path.join(SPECPATH, "..", "fonts")
 if glob.glob(os.path.join(fonts, "*.ttf")):
     datas.append((fonts, "fonts"))

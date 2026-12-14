@@ -3,6 +3,20 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.9.0 – 2026-12-14
+
+- **Englische Oberfläche:** Datei › Einstellungen › Sprache (Automatisch nach Windows-Sprache, Deutsch, English).
+  Texte im Code bleiben deutsch; `simcraft/i18n.py` übersetzt an der Qt-Grenze (Beschriftungen, Knöpfe, Menüs,
+  Tooltips, Meldungen, Auswahllisten, Protokoll) aus `simcraft/locale/en.json` (~1100 Einträge, Vorlagen für
+  f-Strings mit `{}`), dazu 3D-Fenster und PDF-Bericht. Zahlen je Sprache (0,5 / 0.5; 66.230 / 66,230).
+  `build/i18n_check.py` findet Texte ohne Übersetzung; `SIMCRAFT_I18N_MISSING` protokolliert zur Laufzeit.
+- **Einstellungsdialog** (Datei › Einstellungen …, Strg+,): Sprache, Design, Projektion beim Start, Threads für
+  Löser/Vernetzung, automatische Updates, SolidCraft-Pfad, Dateizuordnung; Neustart auf Wunsch.
+- **Open Source:** Lizenz GPL-3.0 (`LICENSE`), Drittlizenzen und Danksagungen in `LICENSES.md` (auch in der EXE und
+  im „Über SimCraft“-Hinweis). Für Mitwirkende: `CONTRIBUTING.md`, `AGENTS.md` (Anleitung für KI-Agenten),
+  `CODE_OF_CONDUCT.md`, `SECURITY.md`, `TODO.md`, `docs/KNOWN_ISSUES.md` (Fehlerliste mit IDs), Issue- und
+  PR-Vorlagen, GitHub-Actions-Tests (`.github/workflows/tests.yml`).
+
 ## 0.8.0 – 2026-12-14
 
 - **Automatische Updates:** Die EXE prüft beim Start (nach 4 s, im Hintergrund) das neueste Release auf GitHub

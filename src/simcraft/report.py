@@ -13,6 +13,7 @@ import time
 import numpy as np
 
 from . import __version__
+from . import i18n
 from . import connectors as cn
 from .model import BC, BC_TYPES, STUDY_NAMES, STATIC, MODAL, THERMAL
 from .interpret import Assessment, LEVELS
@@ -218,7 +219,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
             big = j == 0
             pv_r.p.add_mesh(poly, scalars="v", cmap=cmap or style.COLORMAP, clim=(lo, hi), n_colors=12,
                             smooth_shading=True, split_sharp_edges=True, specular=0.15, show_scalar_bar=big,
-                            scalar_bar_args=dict(title=title, color=INK, fmt="%.4g", vertical=True,
+                            scalar_bar_args=dict(title=i18n.tr(title), color=INK, fmt="%.4g", vertical=True,
                                                  position_x=0.82, position_y=0.1, width=0.06, height=0.74,
                                                  title_font_size=20, label_font_size=18, n_labels=7,
                                                  shadow=False))
@@ -441,8 +442,12 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
     td.setDocumentMargin(0)
     for k, im in doc.images.items():
         td.addResource(QTextDocument.ImageResource, QUrl(k), im)
-    td.setHtml(f'<html><body style="font-family: \'{style.FONT_FAMILY}\'; color: {INK};">'
-               + "\n".join(doc.parts) + "</body></html>")
+    body = "\n".join(doc.parts)
+    if i18n.language() != "de":          # Bericht in der Sprache der Oberfläche: jeden Textknoten übersetzen
+        import re
+        body = re.sub(r">([^<>]*[A-Za-zÄÖÜäöüß][^<>]*)<",
+                      lambda m: ">" + html.escape(i18n.tr(html.unescape(m.group(1))), quote=False) + "<", body)
+    td.setHtml(f'<html><body style="font-family: \'{style.FONT_FAMILY}\'; color: {INK};">' + body + "</body></html>")
     w = QPdfWriter(path)
     w.setPageSize(QPageSize(QPageSize.A4))
     w.setPageMargins(QMarginsF(16, 14, 16, 16), QPageLayout.Millimeter)

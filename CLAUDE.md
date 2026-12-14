@@ -4,10 +4,15 @@ Portable FEM-Software für Windows (früher „FEMSim“), Eigentum des Nutzers.
 Ausführlich: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) · Verlauf: [CHANGELOG.md](CHANGELOG.md) ·
 nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
 
+Allgemeine Regeln für alle KI-Agenten (englisch, gelten auch hier): @AGENTS.md
+Diese Datei ergänzt sie um die Arbeitsweise mit dem Maintainer.
+
 ## Umgebung
 - Python nur das portable: `_tools\python\python.exe` (fehlt es: `build\setup.ps1`). Kein System-Python verwenden.
 - Git: `_tools\git\cmd\git.exe`, falls kein Git installiert ist. Für Push mit PortableGit `$env:GCM_INTERACTIVE="auto"`.
-- Repo: https://github.com/cortress/SimCraft (öffentlich, bis 2026-12 „FEMSim“). Commit-Autor: cortress <cortress@users.noreply.github.com>.
+- Repo: https://github.com/cortress/SimCraft (öffentlich, GPL-3.0, offen für Mitwirkende; bis 2026-12 „FEMSim“).
+  Commit-Autor: cortress <cortress@users.noreply.github.com>. Beiträge anderer kommen als Pull Requests (CI:
+  `.github/workflows/tests.yml`); Fehlerliste `docs/KNOWN_ISSUES.md`, Aufgaben `TODO.md`.
 
 ## Regeln
 - `.py`-Dateien **nie** mit PowerShell `Get-Content`/`Set-Content` schreiben (PS 5.1 zerstört UTF-8). Edit-Werkzeug
@@ -30,6 +35,11 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
   EXE ein weiteres VTK-Modul: in `build/vtk_modules.txt` eintragen und mit `build\vtk_check.py <test>` prüfen.
 - STL-Import: `src/tests/stl_test.py`; die EXE prüft STL im Selbsttest (`--selftest`).
 - 3D-Druck: Druckeinstellungen/G-Code in `printing.py`, `gcode.py`; Tests `validate.py` (6b–6g) und `gcode_test.py`.
+- Sprachen: Texte im Code deutsch, Englisch in `src/simcraft/locale/en.json` (`i18n.py` übersetzt an der
+  Qt-Grenze). Neue Texte dort eintragen, `build\i18n_check.py` muss 0 melden; Oberfläche auf Deutsch und Englisch
+  prüfen (`i18n.init("en"); i18n.install_qt()` vor dem Import von `main_window`). Tests laufen auf Deutsch.
+- Einstellungen: `gui/settings_dialog.py` (Sprache, Design, Projektion, Threads, Updates, SolidCraft-Pfad).
+- Neue Abhängigkeiten in `LICENSES.md` eintragen (nur GPL-3.0-kompatibel).
 - Updater: `updater.py` (GitHub-Releases, Austausch nach dem Beenden); Test `src/tests/updater_test.py`. Zum
   Testen `SIMCRAFT_FAKE_VERSION` (ältere Version vortäuschen) und `SIMCRAFT_UPDATE_DIR` (Testordner).
 - Große Verformung: `solver._NonlinearStatic`, Kernel `elements.tet10_nl_batch`; Test `validate.py` 10 (Elastica).

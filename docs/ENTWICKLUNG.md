@@ -166,6 +166,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | Sprachen: Quelltexte deutsch, Übersetzung an der Qt-Grenze (Setter/Konstruktoren gepatcht) aus JSON, Vorlagen für f-Strings, Zerlegen zusammengesetzter Texte | ~1100 Texte, viele in Tabellen/Datenstrukturen statt an Aufrufstellen – explizites `tr()` überall wäre ein riskanter Großumbau; Deutsch bleibt unverändert (keine Hooks). Auswahllisten liefern dem Code weiter den deutschen Text |
+| 2026-12-14 | Lizenz GPL-3.0-or-later | die EXE enthält gmsh (GPL-2.0+), PySide6 (LGPL-3), SU2 (LGPL-2.1) – GPL-3 ist mit allen verträglich |
 | 2026-12-14 | Updater: GitHub-API ohne Token, Download + Entpacken im Programmordner, Austausch per PowerShell-Skript nach dem Beenden | Repo ist öffentlich; Entpacken vorab, damit der Austausch nur Umbenennen ist (gleiches Laufwerk, Sekunden); laufende EXE kann sich nicht selbst ersetzen; Skript löst sich aus dem Job (CREATE_BREAKAWAY_FROM_JOB), sonst endet es mit SimCraft |
 | 2026-12-14 | Große Verformung: Total Lagrange + St. Venant–Kirchhoff, Newton mit Laststufen, PARDISO indefinit | große Drehungen bei kleinen Dehnungen (Kunststoff/Metall versagen bei wenigen %); D-Matrizen inkl. 3D-Druck bleiben gültig; indefinit, weil die Tangente nahe Stabilitätsgrenzen nicht positiv definit ist |
 | 2026-12-14 | Versagenszustand bei großer Verformung per Sekante auf g = 1/SF | Spannung wächst nicht proportional zur Last; lineare Umrechnung lag bei 0,93 statt 1 |
@@ -190,6 +192,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 
 ## 7. Offene Punkte
 
+Öffentliche, englische Fehlerliste mit IDs: [KNOWN_ISSUES.md](KNOWN_ISSUES.md); Aufgaben: [TODO.md](../TODO.md).
+
+
 - Ansichtswürfel nur per Skript und Bildschirmfoto getestet, nicht mit echter Maus.
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
@@ -203,7 +208,6 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
   Referenzfälle mit genauer Lösung (ebene Platte, NACA 0012) fehlen. Hinter stumpfen Körpern pendelt die stationäre
   Rechnung; die Kräfte werden gemittelt.
 - Netz: Körper liegen genau auf dem Boden (Spitzwinkel, Schichten laufen dort aus) – evtl. kleiner Abstand in Phase 2.
-- SU2-Lizenztext (LGPL 2.1) muss beim späteren Einbau in die EXE mitgeliefert werden.
 - `Avg_Massflow` von SU2 im Rohr unplausibel – Ursache nicht geklärt (SimCraft integriert den Durchfluss selbst).
 - 3D-Druck und Temperatur: Werkstoffwerte gelten bei Raumtemperatur, temperaturabhängiger E-Modul fehlt (nur Warnung
   über der Gebrauchstemperatur). Wärmeleitung und Wärmedehnung isotrop (quer zu den Layern in Wirklichkeit etwas
