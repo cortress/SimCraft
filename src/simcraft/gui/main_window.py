@@ -1130,7 +1130,7 @@ class MainWindow(QMainWindow):
         if r is not None and r.kind == MODAL:
             self.lbl_time.setText(f"Ausschlag {np.sin(np.pi * (f - 0.5)) * 100:+.0f} %")
         else:
-            self.lbl_time.setText(f"Last {f * 100:.0f} %")
+            self.lbl_time.setText(f"Last {f * getattr(self, '_load_cap', 1.0) * 100:.0f} %")
 
     # ------------------------------------------------------------- Helfer
     @property
@@ -3285,17 +3285,24 @@ class MainWindow(QMainWindow):
             if self.cmb_scale.currentIndex() == 0 and r.kind == STATIC:
                 self.cmb_scale.setToolTip(f"Faktor {scale:.3g}")
         note = None
-        if r.kind == STATIC and scale and self.cmb_scale.currentIndex() != 0 and scale * mx > 0.05 * diag:
+        self._load_cap = 1.0
+        sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
+        sf_min = float(r.fields[sfk].min()) if r.kind == STATIC and sfk in r.fields else np.inf
+        if r.kind == STATIC and scale == 1.0 and sf_min < 1.0:
+            # 1:1 zeigt die wirkliche Form: bei Überlast nur bis zur Last, bei der das Teil rechnerisch versagt
+            self._load_cap = max(sf_min, 1e-6)
+            disp = disp * self._load_cap
+            mx *= self._load_cap
+            note = f"Überlast: gezeigt im Moment des Versagens\n({100 * self._load_cap:.0f} % der Last)."
+        if r.kind == STATIC and scale and self.cmb_scale.currentIndex() != 0 and scale * mx > 0.1 * diag:
             # lineare Rechnung verschiebt geradlinig statt auf einem Bogen: große Verschiebungen "dehnen" das Teil
             rel = 100 * mx / diag
             if scale == 1.0:
-                note = (f"Lineare Rechnung: Verformung {rel:.0f} % der Bauteilgröße.\n"
-                        "Dafür ist die 1:1-Form verzerrt\n(das Teil scheint sich zu dehnen).")
+                txt = (f"Lineare Rechnung: Verformung {rel:.0f} % der Bauteilgröße.\n"
+                       "Dafür ist die 1:1-Form verzerrt\n(das Teil scheint sich zu dehnen).")
             else:
-                note = f"{scale:g}-fach überhöht: Form verzerrt, nur zur Anschauung."
-            sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
-            if sfk in r.fields and float(r.fields[sfk].min()) < 1.0 and scale == 1.0:
-                note += f"\nVersagen rechnerisch schon bei {100 * float(r.fields[sfk].min()):.0f} % der Last."
+                txt = f"{scale:g}-fach überhöht: Form verzerrt, nur zur Anschauung."
+            note = f"{note}\n{txt}" if note else txt
         u = unit_for(name, r.kind)
         title = f"{name} [{u}]" if u else name
         if r.kind == MODAL:
@@ -3303,6 +3310,9 @@ class MainWindow(QMainWindow):
         clim, cmap = None, None
         # linear-elastisch: alle Felder wachsen proportional zur Last, der Sicherheitsfaktor mit 1/Last
         scaling = "linear" if r.kind == STATIC and name != "Temperaturdifferenz" else "none"
+        if self._load_cap < 1.0:
+            vals = vals / self._load_cap if "Sicherheitsfaktor" in name else \
+                vals * self._load_cap if scaling == "linear" else vals
         if "Sicherheitsfaktor" in name:       # rot = kritisch, Skala bis 10 begrenzt
             clim = (0.0, float(min(max(vals.max(), 1.0), 10.0)))
             cmap = style.COLORMAP.reversed()

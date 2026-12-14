@@ -166,6 +166,7 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | 1:1-Ansicht bei SF < 1 auf die Versagenslast begrenzt (Verformung und Werte × SF_min) | lineare Kinematik verzerrt große Verschiebungen; über die Versagenslast hinaus ist jede Form fiktiv |
 | 2026-12-14 | 3D-Druck: Wärmedehnungslast und Wärmeleitung der Mischelemente je Integrationspunkt | gleiche Werkstoffverteilung wie die Steifigkeit, sonst Scheinspannungen; Hülle/Füllung quer zu den Layern in Reihe |
 | 2026-12-14 | Füllung leitet Wärme: (1−r)·k_Luft + r·(2+r)/3·k | Lemlich-Faktor 2/3 für Wandstrukturen; Luft 0,026 W/(m K) ist bei Kunststoff nicht vernachlässigbar. Näherung, nicht gemessen |
 | 2026-12-14 | G-Code: Druckrichtung automatisch (24 Lagen), exakter Punkt-Dreieck-Abstand, ein KD-Baum über Dreiecksschwerpunkte | Nutzerteil war mit X nach oben gedruckt; Stichproben-Abstand bei großen Teilen zu grob |
