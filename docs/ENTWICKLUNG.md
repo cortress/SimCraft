@@ -166,6 +166,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | G-Code: Druckrichtung automatisch (24 Lagen), exakter Punkt-Dreieck-Abstand, ein KD-Baum über Dreiecksschwerpunkte | Nutzerteil war mit X nach oben gedruckt; Stichproben-Abstand bei großen Teilen zu grob |
+| 2026-12-14 | G-Code: alle Elemente mit massiven Bahnen an 64 Punkten prüfen | echte Bahnen lassen Lücken (~10 %); 11-Punkte-Vorsieben hielt sie für voll |
 | 2026-12-14 | G-Code: Hülle = Punkt liegt in einer massiven Bahn (Quader), kein Dichteraster | 0,2-mm-Raster verschmierte die Bahnen über die Bauteiloberfläche, 7 % Hülle fehlten; exakt jetzt 1,3 % |
 | 2026-12-14 | G-Code-Lage per Suche (8 Lagen × Box-Mitte), Wahl nach Mittelwert, Anzeige Median | Median sieht kleine Merkmale (Schrift) nicht; Mittelwert auf 3 mm begrenzt gegen Ausreißer |
 | 2026-12-14 | 3D-Druck: Hülle/Füllung geometrisch je Element, an der Grenze Werkstoff je Integrationspunkt (64) | Voigt-Mischung je Element war 2–4 % zu weich (Hüllstränge durch weiche Mischelemente unterbrochen); Glätten half Zug, schadete Biegung |
@@ -204,7 +206,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - G-Code: Bahnrichtung (Anisotropie der Wände/Lagen) wird nicht genutzt, nur wo Material liegt. Überextrusion über
   100 % zählt nicht. Mehrere Teile auf einer Platte: Lage über die Box aller Bahnen – dann passt sie nicht (Warnung
   ab 0,6 mm). Skalierung im Slicer wird nicht erkannt. Nur mit Cura-Dateien des Nutzers und synthetischem G-Code
-  geprüft; Prusa/Orca/Bambu-Dialekt nur synthetisch.
+  geprüft (Cura- und Bambu-Dateien des Nutzers, Prusa/Orca nur synthetisch). Rotationssymmetrische Teile: alle
+  Drehungen gleich gut, dann zählt nur die Druckrichtung. Rechenzeit steigt, weil fast alle Hüllelemente
+  Integration je Punkt brauchen (Bambu-Teil 105 k Elemente: 76 s statt ~45 s).
 
 ## 8. Übergabe / Weitermachen (Stand 2026-12-10, Phase 4b und Rest von Phase 5 fertig)
 

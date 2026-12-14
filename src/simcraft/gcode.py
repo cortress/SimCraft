@@ -108,6 +108,20 @@ def load(path: str) -> Toolpath:
     return _CACHE[key]
 
 
+def _open_text(path: str):
+    """G-Code als Textstrom; Bambu Studio / OrcaSlicer speichern als .gcode.3mf (ZIP mit Metadata/plate_N.gcode)."""
+    import io
+    import zipfile
+    if zipfile.is_zipfile(path):
+        z = zipfile.ZipFile(path)
+        names = sorted(n for n in z.namelist() if n.lower().endswith(".gcode"))
+        if not names:
+            raise ValueError("Die 3MF-Datei enthält keinen G-Code (nur ein Projekt?). Bitte in Bambu Studio / "
+                             "OrcaSlicer „Druckplatte exportieren“ bzw. die .gcode.3mf nach dem Slicen verwenden.")
+        return io.TextIOWrapper(z.open(names[0]), encoding="utf-8", errors="replace")
+    return open(path, "r", encoding="utf-8", errors="replace")
+
+
 def parse(path: str) -> Toolpath:
     x = y = z = e = 0.0
     rel_e = False
@@ -116,7 +130,7 @@ def parse(path: str) -> Toolpath:
     typed = False
     A, B, V, K = [], [], [], []           # Bahnen: Anfang (x,y), Ende (x,y), z, dE, Typ
     header = []
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    with _open_text(path) as fh:
         for raw in fh:
             line = raw.strip()
             if not line:
@@ -133,7 +147,8 @@ def parse(path: str) -> Toolpath:
                 elif cl.startswith("feature "):
                     kind = classify(c[8:])
                     typed = True
-                elif "=" in c or ":" in c or "generated" in cl or "generated" in c[:30].lower():
+                elif "=" in c or ":" in c or "generated" in c[:30].lower() or "slicer" in c[:30].lower() \
+                        or "studio" in c[:30].lower():
                     if len(header) < 20000:
                         header.append(c)
                 continue

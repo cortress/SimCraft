@@ -3,6 +3,20 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.6.1 – 2026-12-14
+
+- **Bambu Studio / OrcaSlicer `.gcode.3mf`** direkt laden (ZIP mit `Metadata/plate_N.gcode`); Slicer-Name aus der
+  Kopfzeile „; BambuStudio …“ erkannt.
+- **Druckrichtung aus dem G-Code:** Gesucht wird über alle drei Achsen × 4 Drehungen × aufrecht/kopfüber; die
+  gefundene Richtung gilt für Werkstoffrichtung und Layer-Bewertung und wird in der Oberfläche übernommen.
+- Lage-Maß jetzt exakt (Abstand Außenwand-Bahn zum nächsten Oberflächendreieck). Vorher bei großen Teilen über
+  ausgedünnte Stichproben zu grob (Median 0,4–0,5 statt 0,21 mm).
+- Hülle aus G-Code: Elemente mit massiven Bahnen werden an allen 64 Integrationspunkten geprüft. Zwischen echten
+  Bahnen bleiben Lücken; „rein massive“ Elemente waren nur zu ~90 % gefüllt, die Hülle war 4–5 % zu groß.
+- Geprüft mit einem Bambu-Teil des Nutzers (ABS, 400 Schichten, 104 × 104 × 80 mm): Außenwand 0,21 mm von der
+  Oberfläche (= halbe Linienbreite 0,42), Masse 105,4 g gegen 106,9 g laut G-Code (Überlappung zählt nicht doppelt).
+- Langer G-Code-Dateiname verbreitert das Panel nicht mehr.
+
 ## 0.6.0 – 2026-12-14
 
 **3D-Druck mit Wänden und Füllung**

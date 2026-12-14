@@ -323,31 +323,83 @@ class _Align:
         return ", ".join(txt) or "wie im CAD"
 
 
-def align_gcode(field: GcodeField, nodes, corners, build_axis):
-    """Lage des Bauteils im Drucker suchen: Druckrichtung -> Z, 4 Drehungen × aufrecht/kopfüber, Verschiebung über
-    die Begrenzungsbox. Maß: mittlerer Abstand der Außenwand-Bahnen zur Bauteiloberfläche (≈ halbe Linienbreite)."""
+def _pt_tri_dist(P, A, B, C):
+    """Abstand Punkt–Dreieck (vektorisiert, nächster Punkt nach Ericson, Real-Time Collision Detection 5.1.5)."""
+    ab, ac, ap = B - A, C - A, P - A
+    d1, d2 = np.einsum("ij,ij->i", ab, ap), np.einsum("ij,ij->i", ac, ap)
+    bp = P - B
+    d3, d4 = np.einsum("ij,ij->i", ab, bp), np.einsum("ij,ij->i", ac, bp)
+    cp = P - C
+    d5, d6 = np.einsum("ij,ij->i", ab, cp), np.einsum("ij,ij->i", ac, cp)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    den = np.where(np.abs(va + vb + vc) > 1e-30, va + vb + vc, 1e-30)
+    v, w = vb / den, vc / den
+    Q = A + v[:, None] * ab + w[:, None] * ac                       # innen
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cases = [
+            ((d1 <= 0) & (d2 <= 0), A),
+            ((d3 >= 0) & (d4 <= d3), B),
+            ((d6 >= 0) & (d5 <= d6), C),
+            ((vc <= 0) & (d1 >= 0) & (d3 <= 0), A + (d1 / (d1 - d3))[:, None] * ab),
+            ((vb <= 0) & (d2 >= 0) & (d6 <= 0), A + (d2 / (d2 - d6))[:, None] * ac),
+            ((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0),
+             B + ((d4 - d3) / ((d4 - d3) + (d5 - d6)))[:, None] * (C - B)),
+        ]
+    done = np.zeros(len(P), dtype=bool)
+    for mask, pt in cases:
+        m = mask & ~done
+        Q[m] = pt[m]
+        done |= m
+    return np.linalg.norm(P - Q, axis=1)
+
+
+def align_gcode(field: GcodeField, nodes, corners, axes=(0, 1, 2), prefer=2):
+    """Lage des Bauteils im Drucker suchen: Druckrichtung (X/Y/Z des CAD) -> Drucker-Z, 4 Drehungen ×
+    aufrecht/kopfüber, Verschiebung über die Begrenzungsbox. Maß: Abstand der Außenwand-Bahnen zur Bauteiloberfläche
+    (≈ halbe Linienbreite, wenn es passt). Ein Suchbaum im CAD-System; die G-Code-Punkte werden je Lage
+    zurücktransformiert. Rückgabe (Median-Abstand, Lage, 90-%-Abstand)."""
     from scipy.spatial import cKDTree
-    tri, nrm = _boundary(nodes, corners)
-    S, _ = _sample_surface(nodes, tri, nrm, 0.3)
-    if len(S) > 400000:
-        S = S[np.random.default_rng(1).choice(len(S), 400000, replace=False)]
+    tri, _ = _boundary(nodes, corners)
+    TA, TB, TC = nodes[tri[:, 0]], nodes[tri[:, 1]], nodes[tri[:, 2]]
+    tree = cKDTree((TA + TB + TC) / 3)
+    rmax = float(np.max(np.linalg.norm(np.stack([TA, TB, TC]) - (TA + TB + TC) / 3, axis=2)))
+
+    def surf_dist(P):
+        """Exakter Abstand zur Oberfläche: Dreiecke, deren Schwerpunkt im Umkreis liegt (KD-Baum)."""
+        d0, j0 = tree.query(P, workers=-1)
+        best = _pt_tri_dist(P, TA[j0], TB[j0], TC[j0])
+        cand = tree.query_ball_point(P, best + rmax, workers=-1)
+        lens = np.array([len(c) for c in cand])
+        if lens.sum():
+            rows = np.repeat(np.arange(len(P)), lens)
+            cols = np.concatenate([np.asarray(c, dtype=np.int64) for c in cand if len(c)])
+            dd = _pt_tri_dist(P[rows], TA[cols], TB[cols], TC[cols])
+            np.minimum.at(best, rows, dd)
+        return best
+
     O = field.outer
+    if len(O) > 15000:
+        O = O[np.random.default_rng(0).choice(len(O), 15000, replace=False)]
     oc = 0.5 * (O[:, :2].min(axis=0) + O[:, :2].max(axis=0))
+    lo, hi = nodes[tri].reshape(-1, 3).min(axis=0), nodes[tri].reshape(-1, 3).max(axis=0)
+    box = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     best = None
-    for flip in (False, True):
-        for rot in range(4):
-            al = _Align(build_axis, flip, rot, np.zeros(3))
-            Q = al.rotate(S)
-            qc = 0.5 * (Q[:, :2].min(axis=0) + Q[:, :2].max(axis=0))
-            al.t = np.array([oc[0] - qc[0], oc[1] - qc[1], field.z0 - Q[:, 2].min()])
-            d, _ = cKDTree(Q + al.t).query(O, workers=-1)
-            fit = float(np.minimum(d, 3.0).mean())      # Auswahl: Mittelwert sieht auch kleine Merkmale (Schrift)
-            if best is None or fit < best[0] - 1e-4:
-                best = (fit, al, float(np.median(d)), float(np.percentile(d, 90)))
+    for axis in sorted(axes, key=lambda a: a != prefer):          # bei Gleichstand die eingestellte Richtung
+        for flip in (False, True):
+            for rot in range(4):
+                al = _Align(axis, flip, rot, np.zeros(3))
+                R = al.rotate(np.eye(3))                         # al.rotate(P) = P @ R
+                Qb = box @ R
+                qc = 0.5 * (Qb[:, :2].min(axis=0) + Qb[:, :2].max(axis=0))
+                al.t = np.array([oc[0] - qc[0], oc[1] - qc[1], field.z0 - Qb[:, 2].min()])
+                d = surf_dist((O - al.t) @ R.T)
+                fit = float(np.minimum(d, 3.0).mean())  # Auswahl: Mittelwert sieht auch kleine Merkmale (Schrift)
+                if best is None or fit < best[0] - 1e-4:
+                    best = (fit, al, float(np.median(d)), float(np.percentile(d, 90)))
     return best[2], best[1], best[3]
 
 
-def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None):
+def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None, auto_axis=True):
     """Hülle/Füllung aller gedruckten Elemente aus einem G-Code.
 
     Rückgabe wie skin_layout, dazu 'infill' (örtliche Fülldichte in % je Element) und 'info'.
@@ -358,18 +410,23 @@ def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None):
     if fld is None:
         fld = tp._field = GcodeField(tp)
     corners = tets[:, :4]
-    score, al, p90 = align_gcode(fld, nodes, corners, build_axis)
+    score, al, p90 = align_gcode(fld, nodes, corners, (0, 1, 2) if auto_axis else (build_axis,), build_axis)
     ne = len(tets)
-    s11 = np.round(fld.solid(al(_points(nodes, corners, BARY))) * 10).reshape(ne, len(BARY)) / 10
+    # Vorsieben mit 11 Punkten: nur Elemente ganz ohne massive Bahn sind sicher reine Füllung. Alle anderen an den
+    # 64 Integrationspunkten prüfen – zwischen echten Bahnen bleiben Lücken (rein „massive“ Elemente sind meist nur
+    # zu ~90 % gefüllt).
+    s11 = fld.solid(al(_points(nodes, corners, BARY))).reshape(ne, len(BARY))
     frac = s11.mean(axis=1)
-    mixed = np.flatnonzero(s11.min(axis=1) != s11.max(axis=1))
+    cand = np.flatnonzero(s11.max(axis=1) > 0)
     bq = np.column_stack([1 - qp.sum(axis=1), qp])
-    skin_q = np.empty((len(mixed), len(qp)))
-    for c in range(0, len(mixed), 20000):
-        m = mixed[c:c + 20000]
-        skin_q[c:c + len(m)] = np.round(fld.solid(al(_points(nodes, corners[m], bq))) * 10).reshape(len(m), -1) / 10
     w = qw / qw.sum()
-    frac[mixed] = skin_q @ w
+    sq = np.empty((len(cand), len(qp)))
+    for c in range(0, len(cand), 20000):
+        m = cand[c:c + 20000]
+        sq[c:c + len(m)] = fld.solid(al(_points(nodes, corners[m], bq))).reshape(len(m), -1)
+    frac[cand] = sq @ w
+    part = sq.min(axis=1) != sq.max(axis=1)
+    mixed, skin_q = cand[part], sq[part]
     # örtliche Fülldichte
     X = nodes[corners]
     vol = np.abs(np.einsum("ij,ij->i", np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), X[:, 3] - X[:, 0])) / 6
@@ -397,10 +454,10 @@ def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None):
     with np.errstate(invalid="ignore", divide="ignore"):
         rr = np.where(denf > 0.05 * R ** 3, numf / denf, r_glob)     # Summen über 27 Zellen
     infill = np.clip(rr.ravel()[cell(C)], 0.0, 1.0) * 100
-    info = {"score": score, "p90": p90, "align": al.describe(), "r_glob": 100 * r_glob, "cell": R,
+    info = {"score": score, "p90": p90, "align": al.describe(), "axis": al.axis, "r_glob": 100 * r_glob, "cell": R,
             "vol_gcode": fld.vol_total, "name": tp.name, "describe": tp.describe(),
             "pattern": meta.get("pattern")}
     if log:
-        log(f"G-Code {tp.name}: Lage {al.describe()}, Abstand Außenwand–Oberfläche Median {score:.2f} mm "
+        log(f"G-Code {tp.name}: Druckrichtung {'XYZ'[al.axis]}, Lage {al.describe()}, Abstand Außenwand–Oberfläche Median {score:.2f} mm "
             f"(90 % < {p90:.2f} mm); Hülle {100 * (frac @ vol) / vol.sum():.0f} %, Füllung Ø {100 * r_glob:.0f} %")
     return {"frac": frac, "mixed": mixed, "skin_q": skin_q, "infill": infill, "info": info}

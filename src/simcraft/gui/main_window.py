@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QComboBox, QListWidget, QListWidgetItem, QDoubleSpinBox, QSpinBox, QCheckBox,
     QLineEdit, QFileDialog, QMessageBox, QMenu, QSplitter, QScrollArea, QTabWidget,
     QTableWidget, QTableWidgetItem, QPlainTextEdit, QProgressBar, QHeaderView,
-    QFormLayout, QButtonGroup, QStackedWidget, QSlider, QApplication,
+    QFormLayout, QButtonGroup, QStackedWidget, QSlider, QApplication, QSizePolicy,
 )
 
 import sys
@@ -758,11 +758,13 @@ class MainWindow(QMainWindow):
         grow = QHBoxLayout()
         grow.setSpacing(6)
         self.btn_gcode = button("G-Code laden …", "open", tip="Bahnen aus einem Slicer-G-Code übernehmen "
-                                "(PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). Wände, Füllung und Lagen kommen dann "
+                                "(PrusaSlicer, OrcaSlicer, Bambu Studio .gcode.3mf, Cura). Wände, Füllung und Lagen kommen dann "
                                 "aus dem G-Code statt aus den Feldern unten.")
         self.btn_gcode.clicked.connect(self._choose_gcode)
         self.btn_gcode_clear = button("", "clear", round_=True, tip="G-Code entfernen, wieder mit den Feldern rechnen")
         self.btn_gcode_clear.clicked.connect(lambda: self._set_gcode(""))
+        self.btn_gcode.setMinimumWidth(0)
+        self.btn_gcode.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         grow.addWidget(self.btn_gcode, 1)
         grow.addWidget(self.btn_gcode_clear)
         pv.addLayout(grow)
@@ -2009,7 +2011,12 @@ class MainWindow(QMainWindow):
         self.lbl_ps_hint.setVisible(not has)
         self.btn_gcode_clear.setVisible(has)
         self.lbl_gcode.setVisible(has)
-        self.btn_gcode.setText(os.path.basename(ps.gcode) if has else "G-Code laden …")
+        if has:      # langer Dateiname darf das Panel nicht verbreitern
+            fm = self.btn_gcode.fontMetrics()
+            self.btn_gcode.setText(fm.elidedText(os.path.basename(ps.gcode), Qt.ElideMiddle, 170))
+            self.btn_gcode.setToolTip(ps.gcode)
+        else:
+            self.btn_gcode.setText("G-Code laden …")
         if has:
             txt = "Datei nicht gefunden"
             if os.path.exists(ps.gcode):
@@ -2018,8 +2025,8 @@ class MainWindow(QMainWindow):
                     txt = gcode.load(ps.gcode).describe()
                 except Exception as ex:      # noqa: BLE001
                     txt = str(ex)
-            self.lbl_gcode.setText(f"{txt}. Wände, Füllung und Lagen kommen aus dem G-Code; die Lage im Drucker "
-                                   "wird automatisch gesucht (siehe Zusammenfassung „G-Code-Lage“).")
+            self.lbl_gcode.setText(f"{txt}. Wände, Füllung und Lagen kommen aus dem G-Code. Druckrichtung und Lage im "
+                                   "Drucker sucht SimCraft beim Rechnen selbst (Zusammenfassung „G-Code-Lage“).")
 
     def _fill_material_combo(self):
         from ..materials import PRINTED, SOLID
@@ -2048,7 +2055,7 @@ class MainWindow(QMainWindow):
 
     def _choose_gcode(self):
         start = os.path.dirname(self.study.printing.gcode or self.cad_path or "")
-        p, _ = QFileDialog.getOpenFileName(self, "G-Code öffnen", start, "G-Code (*.gcode *.gco *.g);;Alle Dateien (*)")
+        p, _ = QFileDialog.getOpenFileName(self, "G-Code öffnen", start, "G-Code (*.gcode *.gco *.g *.3mf);;Alle Dateien (*)")
         if p:
             self._set_gcode(p)
 
@@ -2865,6 +2872,10 @@ class MainWindow(QMainWindow):
 
         def done(r: Result):
             self.results[id(st)] = r
+            if getattr(st, "printing", None) and st.printing.gcode:   # Druckrichtung kam aus dem G-Code
+                for s2 in self.studies:
+                    s2.build_axis = st.build_axis
+                self._refresh_material()
             self.log(f"Fertig in {time.perf_counter() - self._t0:.1f} s")
             self._set_status(f"Gerechnet in {time.perf_counter() - self._t0:.1f} s")
             if self.study is st:

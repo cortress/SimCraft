@@ -2,8 +2,9 @@
 
 Ein synthetischer G-Code eines Stabs 60 x 10 x 12 mm (2 Wände à 0,45 mm, 3 Boden-/Decklagen, Gitterfüllung) wird
 im Drucker verschoben und um 90° gedreht abgelegt. Geprüft (Toleranz ≤ 2 %):
-  - Volumen der Bahnen, Schichten, Dialekte PrusaSlicer (M83, ;TYPE:) und Cura (M82/G92, ;TYPE:WALL-OUTER), G2-Bogen
-  - Lage im Drucker gefunden (Außenwand ≈ halbe Linienbreite von der Oberfläche)
+  - Volumen der Bahnen, Schichten, Dialekte PrusaSlicer (M83, ;TYPE:) und Cura (M82/G92, ;TYPE:WALL-OUTER), G2-Bogen,
+    Bambu-/Orca-Format .gcode.3mf
+  - Druckrichtung und Lage im Drucker gefunden (Außenwand ≈ halbe Linienbreite von der Oberfläche)
   - Hüllvolumen und Füllvolumen im Netz = Volumen im G-Code
   - Längssteifigkeit EA = E A_Hülle + E_Füllung(r) A_Kern  (r = örtliche Fülldichte aus dem G-Code)
 Aufruf: ..\\_tools\\python\\python.exe tests\\gcode_test.py
@@ -158,13 +159,27 @@ def main():
     seg = np.linalg.norm(ta.b - ta.a, axis=1).sum()
     check("G2-Bogen: Länge Halbkreis [mm]", seg, math.pi * 5, 0.005)
     check("G2-Bogen: Volumen [mm³]", ta.vol.sum(), AREA, 1e-9)
+    # Bambu Studio / OrcaSlicer: .gcode.3mf = ZIP mit Metadata/plate_1.gcode
+    import zipfile
+    zp = os.path.join(tmp, "stab.gcode.3mf")
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("3D/3dmodel.model", "<model/>")
+        z.write(pg, "Metadata/plate_1.gcode")
+    tz = gcode.parse(zp)
+    check("Volumen aus .gcode.3mf [mm³]", tz.vol.sum(), vs + vf, 1e-6)
 
     print("2) Netz, Lage und Hülle/Füllung")
     g.make_box(L, B, T)
     mesh = g.generate_mesh(1.0)
-    lay = printing.gcode_layout(mesh.nodes, mesh.tets, 2, tp, el.TETM_P, el.TETM_W, log=lambda s: print("      ", s))
+    # eingestellt ist Druckrichtung X – die richtige (Z) muss aus dem G-Code kommen
+    lay = printing.gcode_layout(mesh.nodes, mesh.tets, 0, tp, el.TETM_P, el.TETM_W, log=lambda s: print("      ", s))
     info = lay["info"]
     print(f"       Lage: {info['align']}, Median-Abstand {info['score']:.3f} mm")
+    if info["axis"] != 2:
+        FAIL.append("Druckrichtung aus G-Code")
+        print("  [XX ] Druckrichtung erkannt:", "XYZ"[info["axis"]])
+    else:
+        print("  [OK ] Druckrichtung aus dem G-Code erkannt: Z (eingestellt war X)")
     check("Außenwand-Abstand zur Oberfläche [mm] (= halbe Linienbreite)", info["score"], W / 2, 0.15)
     vol = el.tet10_volumes(mesh.nodes, mesh.tets, el.TET4_P, el.TET4_W)
     check("Hüllvolumen im Netz [mm³]", lay["frac"] @ vol, vs, 0.02)
@@ -176,8 +191,8 @@ def main():
     fe = FEModel(mesh, log=lambda s: None)
     st = Study(STATIC)
     st.default_material = pla
-    st.build_axis = 2
-    st.printing = PrintSettings(gcode=pg)
+    st.build_axis = 0                                # wird aus dem G-Code auf Z gesetzt
+    st.printing = PrintSettings(gcode=zp)
     st.bcs = [BC("displacement", faces=faces_at(mesh, 0, 0.0), ux=0.0, uy=None, uz=None),
               BC("displacement", faces=faces_at(mesh, 1, 0.0), ux=None, uy=0.0, uz=None),
               BC("displacement", faces=faces_at(mesh, 2, 0.0), ux=None, uy=None, uz=0.0),

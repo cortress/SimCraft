@@ -61,13 +61,20 @@ class FEModel:
             return dkey[key]
 
         ps = getattr(study, "printing", None)
-        axis = study.build_axis
         skin_vol = core_vol = 0.0
         mixed_el, mixed_mi = [], []          # Elemente mit Werkstoff je Integrationspunkt (Grenze Hülle/Füllung)
         frac_all = np.ones(vt.size)          # Hüllanteil (nicht gedruckt: 1 = massiv)
         infill_all = np.full(vt.size, 100.0)
         gc_info = None
         printed_vols = [int(v) for v in np.unique(vt) if study.material_for(int(v)).printed]
+        if ps is not None and ps.gcode and printed_vols:
+            # Druckrichtung aus dem G-Code (gilt dann für Werkstoffrichtung und Layer-Bewertung)
+            lay0 = self.print_layout(printed_vols[0], np.flatnonzero(vt == printed_vols[0]), study, ps, printed_vols)
+            ax = lay0["info"]["axis"]
+            if ax != study.build_axis:
+                self.log(f"Druckrichtung aus dem G-Code: {'XYZ'[ax]} (eingestellt war {'XYZ'[study.build_axis]})")
+                study.build_axis = ax
+        axis = study.build_axis
         for v in np.unique(vt):
             m = study.material_for(int(v))
             sel = np.flatnonzero(vt == v)
@@ -152,7 +159,7 @@ class FEModel:
         if ps.gcode:
             from .gcode import load
             from .printing import gcode_layout
-            key = ("gcode", axis, ps.key(), tuple(printed_vols))
+            key = ("gcode", ps.key(), tuple(printed_vols))      # Druckrichtung kommt aus dem G-Code
             if key not in cache:
                 allp = np.flatnonzero(np.isin(self.mesh.tet_volume, printed_vols))
                 tp = load(ps.gcode)
@@ -929,7 +936,7 @@ def solve(fe: FEModel, study: Study, thermal: Result | None = None) -> Result:
         share = f"Hülle {100 * skin / tot:.0f} %, Füllung {100 * core / tot:.0f} % des Volumens"
         if gc:
             r.summary["3D-Druck"] = f"G-Code {gc['name']} ({gc['describe']}) · {share}, Fülldichte Ø {gc['r_glob']:.0f} %"
-            r.summary["G-Code-Lage"] = (f"{gc['align']}, Außenwand {gc['score']:.2f} mm von der Oberfläche (Median)"
+            r.summary["G-Code-Lage"] = (f"Druckrichtung {'XYZ'[gc['axis']]}, {gc['align']}, Außenwand {gc['score']:.2f} mm von der Oberfläche (Median)"
                                         + ("  – passt NICHT zum Modell, Ergebnis unbrauchbar" if gc["score"] > 0.6
                                            else ""))
             m0 = next((m for m in [*study.materials.values(), study.default_material] if m.printed),
