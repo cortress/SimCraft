@@ -3,7 +3,9 @@ mm-N-s-t: E [MPa], rho [t/mm^3], k [mW/(mm K)] == W/(m K), alpha [1/K].
 
 3D-Druck (FDM): transversal isotrop. In der Layer-Ebene gelten E und
 yield_strength, in Druckrichtung (quer zu den Layern) E_z, die Layer-
-Zugfestigkeit strength_z und die Layer-Schubfestigkeit shear_z.
+Zugfestigkeit strength_z und die Layer-Schubfestigkeit shear_z. Diese Werte gelten
+für massives Material (100 % Füllung). Wände, Deck- und Bodenlagen sind massiv, der
+Kern hat die Füllung (PrintSettings, simcraft/printing.py).
 """
 from __future__ import annotations
 
@@ -60,6 +62,76 @@ class Material:
     def from_dict(d):
         names = {f.name for f in fields(Material)}
         return Material(**{k: v for k, v in d.items() if k in names})
+
+
+# ------------------------------------------------------------------ Druckeinstellungen
+# Füllmuster -> (c, n) für Steifigkeit in Layer, quer, Festigkeit in Layer, quer. Relativwert bei Fülldichte r:
+#   f(r) = c · r^n · (1 − r⁴) + r⁴      (r⁴ führt bei 100 % auf massives Material)
+# Richtwerte nach Gibson/Ashby: prismatische Muster (Gitter, Dreiecke) sind quer zu den Layern durchgehende
+# Wände (∝ r), in der Ebene je nach Richtung abgemindert; Gyroid ist biegebeansprucht (∝ r^1,5…1,6).
+INFILL_PATTERNS = {
+    "Gyroid":   ((1.0, 1.6), (1.0, 1.6), (1.0, 1.5), (1.0, 1.5)),
+    "Gitter":   ((0.4, 1.0), (1.0, 1.0), (0.4, 1.0), (1.0, 1.0)),
+    "Dreiecke": ((1 / 3, 1.0), (1.0, 1.0), (1 / 3, 1.0), (1.0, 1.0)),
+    "Kubisch":  ((0.2, 1.0), (0.2, 1.0), (0.2, 1.0), (0.2, 1.0)),
+}
+
+
+def infill_factors(pattern: str, infill_pct: float) -> tuple[float, float, float, float]:
+    """Relativwerte der Füllung gegenüber massivem Material: (E in Layer, E quer, Festigkeit in Layer, quer)."""
+    r = min(max(float(infill_pct) / 100.0, 0.0), 1.0)
+    out = []
+    for c, n in INFILL_PATTERNS.get(pattern, INFILL_PATTERNS["Gyroid"]):
+        out.append(c * r ** n * (1 - r ** 4) + r ** 4)
+    return tuple(out)
+
+
+@dataclass
+class PrintSettings:
+    """Slicer-Einstellungen für 3D-gedruckte Werkstoffe (gelten für alle gedruckten Körper der Studie)."""
+    wall: float = 0.8          # mm Wandstärke (Anzahl Wände × Linienbreite)
+    infill: float = 15.0       # % Fülldichte
+    pattern: str = "Gyroid"
+    top_layers: int = 5
+    bottom_layers: int = 3
+    layer_height: float = 0.2  # mm
+
+    @property
+    def solid(self) -> bool:
+        return self.infill >= 99.999
+
+    @property
+    def top(self) -> float:
+        return self.top_layers * self.layer_height
+
+    @property
+    def bottom(self) -> float:
+        return self.bottom_layers * self.layer_height
+
+    def key(self):
+        return (round(self.wall, 6), round(self.infill, 6), self.pattern, self.top_layers, self.bottom_layers,
+                round(self.layer_height, 6))
+
+    def describe(self) -> str:
+        return (f"Wand {self.wall:g} mm, Füllung {self.infill:g} % {self.pattern}, "
+                f"{self.top_layers} oben / {self.bottom_layers} unten × {self.layer_height:g} mm")
+
+    def to_dict(self):
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d):
+        names = {f.name for f in fields(PrintSettings)}
+        return PrintSettings(**{k: v for k, v in (d or {}).items() if k in names})
+
+
+def infill_material(m: "Material", ps: PrintSettings) -> "Material":
+    """Werkstoff des Füllkerns (homogenisiert): Steifigkeit, Festigkeit, Dichte und Wärmeleitung abgemindert."""
+    fe_xy, fe_z, fs_xy, fs_z = infill_factors(ps.pattern, ps.infill)
+    r = min(max(ps.infill / 100.0, 0.0), 1.0)
+    return Material(m.name + " (Füllung)", m.E * fe_xy, m.nu, m.rho * r, m.yield_strength * fs_xy,
+                    m.k * r, m.alpha, m.cp, printed=True, E_z=m.Ez * fe_z, strength_z=m.strength_z * fs_z,
+                    shear_z=m.shear_z * fs_z)
 
 
 def _p(name, E, Ez, nu, rho, s_xy, s_z, t_z, k, alpha, cp):

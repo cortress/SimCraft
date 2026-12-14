@@ -721,6 +721,7 @@ class MainWindow(QMainWindow):
         self.cmb_build.currentIndexChanged.connect(self._on_build_axis)
         g.addRow(self.lbl_build, self.cmb_build)
         cl.addLayout(g)
+        print_at = cl.count()          # Druckeinstellungen direkt unter Werkstoff/Druckrichtung
         f = QFormLayout()
         f.setHorizontalSpacing(8)
         f.setVerticalSpacing(4)
@@ -743,9 +744,44 @@ class MainWindow(QMainWindow):
             self.mat_fields[key] = s
             self.mat_labels[key] = l
         cl.addLayout(f)
-        self.lbl_print_hint = hint("3D-Druck-Richtwerte für 100 % Füllung, 0,2 mm Layer. Layerhaftung hängt stark "
-                                   "von Düsentemperatur, Kühlung und Trocknung ab – eigene Zugproben sind genauer.")
+        self.lbl_print_hint = hint("Werte für massives Material (100 % Füllung). Layerhaftung hängt stark von "
+                                   "Düsentemperatur, Kühlung und Trocknung ab – eigene Zugproben sind genauer.")
         cl.addWidget(self.lbl_print_hint)
+        # Slicer-Einstellungen: Wände/Deck-/Bodenlagen massiv, Kern mit Füllung
+        self.print_box = QWidget()
+        pv = QVBoxLayout(self.print_box)
+        pv.setContentsMargins(0, 4, 0, 8)
+        pv.setSpacing(4)
+        t = QLabel("Druckeinstellungen")
+        t.setProperty("class", "cardTitle")
+        pv.addWidget(t)
+        psf = QFormLayout()
+        psf.setHorizontalSpacing(8)
+        psf.setVerticalSpacing(4)
+        self.ps_wall = dspin(0, 50, 0.8, 2, "mm", 0.4)
+        self.ps_wall.setToolTip("Wandstärke = Anzahl Wände × Linienbreite (z. B. 2 × 0,4 mm)")
+        self.ps_infill = dspin(0, 100, 15, 0, "%", 5)
+        self.ps_pattern = QComboBox()
+        from ..materials import INFILL_PATTERNS
+        self.ps_pattern.addItems(list(INFILL_PATTERNS))
+        self.ps_pattern.setToolTip("Gyroid: in allen Richtungen ähnlich steif.\nGitter/Dreiecke: quer zu den Layern "
+                                   "deutlich steifer als in der Ebene.\nKubisch: weich, wenig Material.")
+        self.ps_top = QSpinBox()
+        self.ps_top.setRange(0, 100)
+        self.ps_bottom = QSpinBox()
+        self.ps_bottom.setRange(0, 100)
+        self.ps_layer = dspin(0.02, 2.0, 0.2, 2, "mm", 0.04)
+        for lab, wid in (("Wandstärke", self.ps_wall), ("Fülldichte", self.ps_infill), ("Füllmuster", self.ps_pattern),
+                       ("Decklagen (oben)", self.ps_top), ("Bodenlagen (unten)", self.ps_bottom),
+                       ("Schichthöhe", self.ps_layer)):
+            psf.addRow(QLabel(lab), wid)
+        for wid in (self.ps_wall, self.ps_infill, self.ps_top, self.ps_bottom, self.ps_layer):
+            wid.valueChanged.connect(self._on_print_settings)
+        self.ps_pattern.currentIndexChanged.connect(self._on_print_settings)
+        pv.addLayout(psf)
+        pv.addWidget(hint("Wände, Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung (Richtwerte je "
+                          "Muster). Für genaue Steifigkeit sollte das Netz in der Wand ≤ halbe Wandstärke sein."))
+        cl.insertWidget(print_at, self.print_box)
         lay.addWidget(self.card_mat)
 
         # --- Randbedingungen
@@ -1340,6 +1376,7 @@ class MainWindow(QMainWindow):
         st.materials = dict(base.materials)
         st.default_material = base.default_material
         st.build_axis = base.build_axis
+        st.printing = replace(base.printing)
         if kind in (STATIC, MODAL):   # Lagerungen uebernehmen
             st.bcs = [replace(b) for b in base.bcs if b.kind in ("fixed", "displacement")]
         self.studies.append(st)
@@ -1939,6 +1976,14 @@ class MainWindow(QMainWindow):
         self.cmb_build.setVisible(any_printed)
         self.lbl_build.setVisible(any_printed)
         self.cmb_build.setCurrentIndex(self.study.build_axis)
+        self.print_box.setVisible(any_printed and self.study.kind in (STATIC, MODAL, THERMAL))
+        ps = self.study.printing
+        self.ps_wall.setValue(ps.wall)
+        self.ps_infill.setValue(ps.infill)
+        self.ps_pattern.setCurrentText(ps.pattern)
+        self.ps_top.setValue(ps.top_layers)
+        self.ps_bottom.setValue(ps.bottom_layers)
+        self.ps_layer.setValue(ps.layer_height)
         self._updating = False
 
     def _fill_material_combo(self):
@@ -1953,6 +1998,17 @@ class MainWindow(QMainWindow):
         cb.model().item(cb.count() - 1).setEnabled(False)
         for m in SOLID:
             cb.addItem(m.name)
+
+    def _on_print_settings(self, *_):
+        if self._updating:
+            return
+        from ..materials import PrintSettings
+        ps = PrintSettings(wall=self.ps_wall.value(), infill=self.ps_infill.value(),
+                           pattern=self.ps_pattern.currentText(), top_layers=self.ps_top.value(),
+                           bottom_layers=self.ps_bottom.value(), layer_height=self.ps_layer.value())
+        for st in self.studies:      # gilt fuer das Bauteil, also alle Studien
+            st.printing = replace(ps)
+        self.log(f"Druckeinstellungen: {ps.describe()}")
 
     def _on_build_axis(self, i):
         if self._updating:

@@ -179,6 +179,21 @@ def tet10_stiffness_batch(nodes, tets, Dm, mi, qp, qw, out):
 
 
 @njit(parallel=True, cache=True)
+def tet10_stiffness_qp_batch(nodes, tets, Dm, miq, qp, qw, out):
+    """Wie tet10_stiffness_batch, aber Werkstoff je Integrationspunkt (miq: (ne, nq)) – für Elemente, die die
+    Grenze zweier Werkstoffe schneiden (3D-Druck: Hülle/Füllung)."""
+    n = tets.shape[0]
+    for e in prange(n):
+        X = nodes[tets[e]]
+        K = np.zeros((30, 30))
+        for q in range(qp.shape[0]):
+            det, dNx = _jac(X, tet10_dN(qp[q]))
+            B = _B(dNx)
+            K += (B.T @ (Dm[miq[e, q]] @ B)) * (det * qw[q])
+        out[e] = K
+
+
+@njit(parallel=True, cache=True)
 def tet10_scalar_batch(nodes, tets, coef, kind, qp, qw, out):
     """kind 0: Waermeleitung coef*int(gradN.gradN); kind 1: Masse coef*int(N N)."""
     n = tets.shape[0]

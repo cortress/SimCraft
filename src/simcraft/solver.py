@@ -13,6 +13,7 @@ from . import connectors as cn
 from .assembly import Assembler, Pardiso
 from .geometry import Mesh, _orient_face_tris
 from .model import Study, BC, STATIC, MODAL, THERMAL
+from .materials import infill_material
 
 
 class SolverError(RuntimeError):
@@ -51,22 +52,69 @@ class FEModel:
         props["printed"] = np.zeros(vt.size, dtype=bool)
         props["mi"] = np.zeros(vt.size, dtype=np.int64)
         Dm = []
-        for i, v in enumerate(np.unique(vt)):
+        ps = getattr(study, "printing", None)
+        skin_vol = core_vol = 0.0
+        mixed_el, mixed_mi = [], []          # Elemente mit Werkstoff je Integrationspunkt (Grenze Hülle/Füllung)
+        for v in np.unique(vt):
             m = study.material_for(int(v))
-            sel = vt == v
-            props["E"][sel] = m.E
+            sel = np.flatnonzero(vt == v)
             props["nu"][sel] = m.nu
-            props["rho"][sel] = m.rho_internal
-            props["k"][sel] = m.k              # W/(m K) == mW/(mm K)
             props["alpha"][sel] = m.alpha
-            props["fy"][sel] = m.yield_strength
             props["printed"][sel] = m.printed and m.strength_z > 0
-            props["sz"][sel] = m.strength_z if m.printed else 0.0
-            props["tz"][sel] = m.shear_z if m.printed else 0.0
-            props["mi"][sel] = i
-            Dm.append(m.D(study.build_axis))
+            if m.printed and ps is not None and not ps.solid:
+                # 3D-Druck: Wände/Deck-/Bodenlagen massiv, Kern mit Füllung. Elemente an der Grenze: Steifigkeit
+                # je Integrationspunkt; Masse, Festigkeit, Wärmeleitung und Spannungsrückrechnung anteilig.
+                from .printing import LEVELS
+                frac_x, mixed, skin_q = self.skin_layout(int(v), sel, study.build_axis, ps)
+                inf = infill_material(m, ps)
+                i_skin, i_core = len(Dm), len(Dm) + 1
+                Dm += [m.D(study.build_axis), inf.D(study.build_axis)]
+                if len(mixed):
+                    mixed_el.append(sel[mixed])
+                    mixed_mi.append(np.where(skin_q, i_skin, i_core))
+                frac = np.round(frac_x * LEVELS) / LEVELS
+                vols = self.tet_volumes[sel]
+                skin_vol += float(frac_x @ vols)
+                core_vol += float((1 - frac_x) @ vols)
+            else:
+                frac = np.ones(sel.size)
+                inf = m
+            for lev in np.unique(frac):
+                s2 = sel[frac == lev]
+                a, c = float(lev), 1.0 - float(lev)
+                props["E"][s2] = a * m.E + c * inf.E
+                props["rho"][s2] = a * m.rho_internal + c * inf.rho_internal
+                props["k"][s2] = a * m.k + c * inf.k              # W/(m K) == mW/(mm K)
+                props["fy"][s2] = a * m.yield_strength + c * inf.yield_strength
+                props["sz"][s2] = (a * m.strength_z + c * inf.strength_z) if m.printed else 0.0
+                props["tz"][s2] = (a * m.shear_z + c * inf.shear_z) if m.printed else 0.0
+                props["mi"][s2] = len(Dm)
+                Dm.append(a * m.D(study.build_axis) + c * inf.D(study.build_axis))
         props["Dm"] = np.array(Dm)
+        if mixed_el:
+            props["mixed"] = np.concatenate(mixed_el)
+            props["mixed_mi"] = np.ascontiguousarray(np.concatenate(mixed_mi), dtype=np.int64)
+        self.print_info = None
+        if skin_vol + core_vol > 0:
+            mass = float(props["rho"] @ self.tet_volumes) * 1000      # t -> kg
+            self.print_info = (skin_vol, core_vol, ps, mass)
         return props
+
+    @property
+    def tet_volumes(self):
+        if getattr(self, "_tet_vol", None) is None:
+            self._tet_vol = el.tet10_volumes(self.mesh.nodes, self.mesh.tets, el.TET4_P, el.TET4_W)
+        return self._tet_vol
+
+    def skin_layout(self, vol: int, sel, axis: int, ps):
+        """Hülle/Füllung eines Körpers (zwischengespeichert je Druckrichtung und Einstellung), siehe printing."""
+        from .printing import skin_layout
+        cache = self.__dict__.setdefault("_skin_cache", {})
+        key = (vol, axis, ps.key())
+        if key not in cache:
+            cache[key] = skin_layout(self.mesh.nodes, self.mesh.tets[sel], axis, ps, el.TETM_P, el.TETM_W,
+                                     log=self.log)
+        return cache[key]
 
     def face_data(self, faces):
         """Verkettete Tri6 + Integrale fuer eine Flaechenliste."""
@@ -95,10 +143,21 @@ class FEModel:
     # ---------------------------------------------------------- Matrizen
     def stiffness(self, p):
         nodes, tets = self.mesh.nodes, self.mesh.tets
+        mixed = mixed_mi = None
+        if "mixed" in p:
+            order = np.argsort(p["mixed"])
+            mixed, mixed_mi = p["mixed"][order], p["mixed_mi"][order]
         def kern(s, e):
             out = np.empty((e - s, 30, 30))
             el.tet10_stiffness_batch(nodes, tets[s:e], p["Dm"], p["mi"][s:e],
                                      el.TET4_P, el.TET4_W, out)
+            if mixed is not None:      # 3D-Druck: Elemente an der Grenze Hülle/Füllung je Integrationspunkt
+                a, b = np.searchsorted(mixed, [s, e])
+                if b > a:
+                    sub = np.empty((b - a, 30, 30))
+                    el.tet10_stiffness_qp_batch(nodes, tets[mixed[a:b]], p["Dm"], mixed_mi[a:b],
+                                                el.TETM_P, el.TETM_W, sub)
+                    out[mixed[a:b] - s] = sub
             return out
         return self.asm.assemble(kern, 3)
 
@@ -804,6 +863,13 @@ def solve(fe: FEModel, study: Study, thermal: Result | None = None) -> Result:
         r = solve_thermal(fe, study)
     else:
         raise SolverError(f"Unbekannte Analyseart {study.kind}")
+    info = getattr(fe, "print_info", None)
+    if info:
+        skin, core, ps, mass = info
+        tot = skin + core
+        r.summary["3D-Druck"] = (f"{ps.describe()} · Hülle {100 * skin / tot:.0f} %, Füllung {100 * core / tot:.0f} % "
+                                 f"des Volumens")
+        r.summary["Masse gedruckt"] = f"{mass * 1000:.4g} g"
     r.summary["Rechenzeit"] = f"{time.perf_counter() - t0:.2f} s"
     r.summary["Netz"] = f"{fe.mesh.n_nodes:,} Knoten, {fe.mesh.n_elements:,} Tet10-Elemente"
     return r

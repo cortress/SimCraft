@@ -110,7 +110,7 @@ check("T an x=L [degC]", r.fields["Temperatur"][np.isclose(mesh.nodes[:, 0], L)]
 check("T an x=0 [degC]", r.fields["Temperatur"][np.isclose(mesh.nodes[:, 0], 0)].mean(), T0, 1e-4)
 
 # 6) 3D-Druck: Zugstab quer / parallel zu den Layern -----------------------------
-from simcraft.materials import LIBRARY   # noqa: E402
+from simcraft.materials import LIBRARY, PrintSettings, infill_factors   # noqa: E402
 pla = LIBRARY["PLA (3D-Druck)"]
 F = 1000.0
 sig = F / (B * H)
@@ -119,6 +119,7 @@ for axis, E_ref, sf_ref in ((0, pla.E_z, pla.strength_z / sig), (2, pla.E, 100.0
     st = Study(STATIC)
     st.default_material = pla
     st.build_axis = axis
+    st.printing = PrintSettings(infill=100.0)          # massiv: Werkstoffwerte direkt
     st.bcs = [BC("displacement", faces=x0, ux=0.0, uy=None, uz=None),
               BC("displacement", faces=y0, ux=None, uy=0.0, uz=None),
               BC("displacement", faces=z0, ux=None, uy=None, uz=0.0),
@@ -129,6 +130,67 @@ for axis, E_ref, sf_ref in ((0, pla.E_z, pla.strength_z / sig), (2, pla.E, 100.0
     check("SF Layerhaftung", r.fields["Layer: Sicherheitsfaktor"].min(), sf_ref, 1e-3)
     print("       ", r.summary.get("Versagt zuerst"), "|", r.summary.get("SF Layer je Richtung X/Y/Z"),
           "|", r.summary.get("Empfehlung", "-"))
+
+# 6b) 3D-Druck mit Hülle und Füllung: Zugstab, Druckrichtung Z ---------------------------
+print("6b) PLA-Zugstab gedruckt: Wand 1,2 mm, 5/3 Lagen à 0,2 mm, 15 % Gyroid")
+Lp, Bp, Hp = 60.0, 10.0, 12.0
+g.make_box(Lp, Bp, Hp)
+mesh_p = g.generate_mesh(1.0)
+fe_p = FEModel(mesh_p, log=lambda s: None)
+ps = PrintSettings(wall=1.2, infill=15.0, pattern="Gyroid", top_layers=5, bottom_layers=3, layer_height=0.2)
+st = Study(STATIC)
+st.default_material = pla
+st.build_axis = 2
+st.printing = ps
+dL = 0.1                                          # weggesteuert: Stirnseite x = L gleichmäßig um 0,1 mm
+st.bcs = [BC("displacement", faces=faces_at(mesh_p, 0, 0.0), ux=0.0, uy=None, uz=None),
+          BC("displacement", faces=faces_at(mesh_p, 1, 0.0), ux=None, uy=0.0, uz=None),
+          BC("displacement", faces=faces_at(mesh_p, 2, 0.0), ux=None, uy=None, uz=0.0),
+          BC("displacement", faces=faces_at(mesh_p, 0, Lp), ux=dL, uy=None, uz=None, name="Zug")]
+r = solve(fe_p, st)
+fE = infill_factors("Gyroid", 15.0)[0]
+A_core = (Bp - 2 * ps.wall) * (Hp - ps.top - ps.bottom)
+A_skin = Bp * Hp - A_core
+EA = pla.E * A_skin + fE * pla.E * A_core
+# Dehnung im ungestörten Mittelteil (an den Stirnseiten liegen massive Endwände)
+Fx = abs(r.reactions["Zug"][0])
+X = mesh_p.nodes[:, 0]
+u = r.fields["Verschiebung X"]
+eps = (u[np.abs(X - 0.75 * Lp) < 0.3].mean() - u[np.abs(X - 0.25 * Lp) < 0.3].mean()) / (0.5 * Lp)
+print(f"       {mesh_p.n_elements} Elemente | {r.summary.get('3D-Druck')}")
+check("Längssteifigkeit EA [N] = E A_Hülle + E_Füllung A_Kern", Fx / eps, EA, 0.02)
+V_core = (Lp - 2 * ps.wall) * A_core
+m_ref = pla.rho * 1e-9 * (Lp * Bp * Hp - V_core + 0.15 * V_core) * 1000      # g
+check("Masse gedruckt [g]", float(r.summary["Masse gedruckt"].split()[0]), m_ref, 0.02)
+print("6c) Gedruckter Kragbalken 120 x 10 x 12: Biegesteifigkeit EI aus der Krümmung im Mittelteil")
+Lb = 120.0
+g.make_box(Lb, Bp, Hp)
+mesh_b = g.generate_mesh(1.0)
+st_b = Study(STATIC)
+st_b.default_material = pla
+st_b.build_axis = 2
+st_b.printing = ps
+st_b.bcs = [BC("fixed", faces=faces_at(mesh_b, 0, 0.0)), BC("force", faces=faces_at(mesh_b, 0, Lb), fz=-20.0)]
+r = solve(FEModel(mesh_b, log=lambda s: None), st_b)
+Xb, wb = mesh_b.nodes[:, 0], -r.fields["Verschiebung Z"]
+w3 = [wb[np.abs(Xb - x) < 0.3].mean() for x in (40.0, 60.0, 80.0)]
+kappa = (w3[0] - 2 * w3[1] + w3[2]) / 20.0 ** 2          # w'' = M / EI, M = F (L - x)
+Ec = fE * pla.E
+zc = (pla.E * Bp * Hp * Hp / 2 - (pla.E - Ec) * A_core * (ps.bottom + Hp - ps.top) / 2) / EA
+
+
+def I_rect(b, z0, z1):
+    return b * (z1 - z0) ** 3 / 12 + b * (z1 - z0) * ((z0 + z1) / 2 - zc) ** 2
+
+
+EI = pla.E * I_rect(Bp, 0.0, Hp) - (pla.E - Ec) * I_rect(Bp - 2 * ps.wall, ps.bottom, Hp - ps.top)
+check("Biegesteifigkeit EI [N mm²] (Hülle massiv, Kern Füllung)", 20.0 * (Lb - 60.0) / kappa, EI, 0.02)
+print("6d) Gleicher Stab mit 100 % Füllung = massiv")
+st.printing = PrintSettings(infill=100.0)
+st.bcs[-1] = BC("force", faces=faces_at(mesh_p, 0, Lp), fx=F)
+r = solve(fe_p, st)
+ux = r.fields["Verschiebung X"][np.isclose(mesh_p.nodes[:, 0], Lp)].mean()
+check("Längung [mm] = F L/(E A)", ux, F * Lp / (pla.E * Bp * Hp), 1e-4)
 
 # 7) Punktlast und Kraftrichtung ---------------------------------------------------
 print("7) Punktlast Mitte Stirnflaeche, Betrag 100 N, Richtung (0,0,-1)")

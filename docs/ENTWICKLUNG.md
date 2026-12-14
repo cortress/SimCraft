@@ -25,7 +25,8 @@ src/simcraft_app.py          Einstieg: Startbild, Selbsttest (--selftest), Haupt
 src/simcraft/
   __init__.py                Version (__version__), Einheitensystem
   model.py                   Studie, Randbedingungen (BC), Werkstoffzuordnung – Datenklassen, JSON
-  materials.py               Werkstoffbibliothek (Metalle, Kunststoffe, 3D-Druck transversal isotrop)
+  materials.py               Werkstoffbibliothek (Metalle, Kunststoffe, 3D-Druck transversal isotrop), PrintSettings
+  printing.py                3D-Druck: Hülle (Wände, Deck-/Bodenlagen) und Füllung je Element/Integrationspunkt
   cad_import.py              STEP/IGES/BREP, SolidCraft .sc über solidcraft-cli
   geometry.py                gmsh/OpenCASCADE: Import (auch STL), Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
   elements.py                Numba-Kernel: Tet10-Steifigkeit/Masse/Wärmeleitung, Tri6-Flächenlasten
@@ -162,6 +163,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | 3D-Druck: Hülle/Füllung geometrisch je Element, an der Grenze Werkstoff je Integrationspunkt (64) | Voigt-Mischung je Element war 2–4 % zu weich (Hüllstränge durch weiche Mischelemente unterbrochen); Glätten half Zug, schadete Biegung |
+| 2026-12-14 | Füllung homogenisiert mit Richtwerten je Muster, f = c·ρⁿ·(1−ρ⁴)+ρ⁴ | kein Bahnmodell nötig, 100 % = massiv; Unsicherheit der Füllwerte ±20 %, Hülle meist maßgebend |
 | 2026-12-10 | gmsh `AbortOnError=1` um `generate(3)` | nach einer HXT-Ausnahme vernetzt gmsh im Prozess sonst nichts mehr |
 | 2026-12-10 | Durchströmung: 5 % Turbulenzgrad am Einlass, Aero 1 % | mit 1 % klingt die Turbulenz im geraden Rohr ab ~20 D ab (Δp/L 80 % von Blasius) |
 | 2026-12-10 | Strömungsergebnisse im Projekt (Gebiet, Netz, Ergebnis unter `flow/<Studie>/`) | SU2 rechnet Minuten; Projekt wird größer (grobes Netz einige MB) |
@@ -190,6 +193,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - **Sprinkler rechnet nicht verlässlich:** Mit großem Umgebungsraum (114 mm um einen 0,5-mm-Schlitz) bleibt das Residuum stehen, die Massenbilanz bleibt offen (alle Begrenzer, 1. Ordnung, ILU getestet). Nächste Ansätze: kleiner Umgebungsraum nur um den Austritt, Bernoulli-Abschätzung K = Q/√p mit C_d · A_Schlitz als Prüfwert ([cfd/DUESEN.md](cfd/DUESEN.md)).
 - Düsen: Schichten in den engsten Spalten (Klasse ≥ 2) fallen bei Schnitt an kleinen Rundungen weg (Tetraeder dort). Ursache: Schichtoberflächen schneiden sich, gmsh meldet den Punkt nur auf stdout.
 - Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
+- 3D-Druck: Füllwerte je Muster sind Literatur-Richtwerte, nicht gemessen. Spannungen und Layer-SF in
+  Grenzelementen aus anteilig gemischten Werten (Steifigkeit je Integrationspunkt). Schichthöhe wirkt nur über die
+  Dicke der Deck-/Bodenlagen, nicht auf die Festigkeit. Idee: G-Code einlesen (echte Bahnen, Füllgrad je Element).
 
 ## 8. Übergabe / Weitermachen (Stand 2026-12-10, Phase 4b und Rest von Phase 5 fertig)
 

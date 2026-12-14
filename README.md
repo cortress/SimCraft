@@ -40,10 +40,14 @@ Beispiel: `samples\winkel_verschraubt.step` (Fuß, Platte mit zwei Bohrungen, an
 
 ## 3D-Druck und Layerhaftung
 
-Werkstoffe **PLA, PETG, PLA-CF, PETG-CF, ASA, ABS** (FDM-Richtwerte, 100 % Füllung, 0,2 mm Layer). Sie sind
+Werkstoffe **PLA, PETG, PLA-CF, PETG-CF, ASA, ABS** (FDM-Richtwerte für massives Material). Sie sind
 transversal isotrop: in der Layer-Ebene gilt E, quer dazu das kleinere E_z.
 
 - **Druckrichtung** (X/Y/Z im CAD-Koordinatensystem) unter *Werkstoff* wählen; ein grüner Pfeil zeigt sie im Modell.
+- **Druckeinstellungen** wie im Slicer: Wandstärke, Fülldichte, Füllmuster, Deck-/Bodenlagen, Schichthöhe. Wände,
+  Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung. Die Zusammenfassung zeigt den Anteil Hülle/Füllung
+  und die gedruckte Masse. Die Füllung ist mit Richtwerten je Muster gerechnet (Gyroid ≈ ρ^1,6, Gitter/Dreiecke in
+  der Ebene ≈ 0,4·ρ bzw. ρ/3, quer ρ) – echte Füllungen streuen; Hülle und Wände sind meist maßgebend.
 - Ergebnisse: *Layer: Normalspannung (quer)*, *Layer: Schubspannung*, *Layer: Sicherheitsfaktor*, *Sicherheitsfaktor gesamt*
   (Minimum aus Layerhaftung und Festigkeit in der Layer-Ebene, rot = kritisch).
 - Kriterium: (σ⊥/R_z)² + (τ/T_z)² = 1 bei Versagen; Druck quer zu den Layern zählt nicht.

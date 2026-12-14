@@ -3,7 +3,21 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
-## 0.5.1 – 2026-12-14
+## 0.6.0 – 2026-12-14
+
+**3D-Druck mit Wänden und Füllung**
+- Neue Druckeinstellungen unter *Werkstoff* (bei gedruckten Werkstoffen): Wandstärke, Fülldichte, Füllmuster
+  (Gyroid, Gitter, Dreiecke, Kubisch), Decklagen, Bodenlagen, Schichthöhe. Werte wie im Slicer.
+- Wände (um alle Seitenflächen und Bohrungen), Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung.
+  Steifigkeit, Festigkeit, Masse und Wärmeleitung der Füllung nach Richtwerten je Muster (Gibson/Ashby).
+- Elemente an der Grenze Hülle/Füllung: Werkstoff je Integrationspunkt (64 Punkte), so bleibt die dünne Hülle
+  auch bei grobem Netz an ihrem Ort. Ohne das war der Stab 2–3 % zu weich, der Balken bis 4 %.
+- Zusammenfassung zeigt Einstellungen, Anteil Hülle/Füllung und gedruckte Masse in g.
+- Prüfung (`validate.py` 6b/6c): Zugstab EA 0,03 %, Kragbalken EI 0,42 %, Masse 0,35 % gegen Handrechnung.
+- Ältere Projekte ohne Druckeinstellungen rechnen wie bisher massiv (100 %); neue Studien starten mit 0,8 mm Wand,
+  15 % Gyroid, 5/3 Lagen à 0,2 mm.
+
+## 0.5.1 – 2026-12-14 (nicht als eigenes Release veröffentlicht, enthalten in 0.6.0)
 
 - Schrift im 3D-Fenster (Farbskala, Titel, Legende, Min/Max) ist wieder scharf. Kantenglättung jetzt MSAA statt SSAA;
   SSAA rendert das ganze Bild größer und rechnet es herunter, das zeichnete auch die Schrift weich.

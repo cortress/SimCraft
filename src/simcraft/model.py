@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field, asdict
 
-from .materials import Material, LIBRARY, DEFAULT
+from .materials import Material, LIBRARY, DEFAULT, PrintSettings
 from .fluids import Fluid, FLUID_LIB, DEFAULT_AIR, DEFAULT_LIQUID
 
 STATIC, MODAL, THERMAL = "static", "modal", "thermal"
@@ -147,6 +147,7 @@ class Study:
     n_modes: int = 6
     modal_shift_hz: float = 0.0
     build_axis: int = 2        # Druckrichtung bei 3D-gedruckten Werkstoffen: 0=X, 1=Y, 2=Z
+    printing: PrintSettings = field(default_factory=PrintSettings)   # Wände, Füllung, Layer (nur 3D-Druck)
     flow: FlowSettings = field(default_factory=FlowSettings)   # nur AERO/FLUID
 
     def __post_init__(self):
@@ -170,6 +171,7 @@ class Study:
             "mesh": asdict(self.mesh),
             "n_modes": self.n_modes, "modal_shift_hz": self.modal_shift_hz,
             "build_axis": self.build_axis,
+            "printing": self.printing.to_dict(),
         }
         if self.is_flow:
             d["flow"] = self.flow.to_dict()
@@ -187,6 +189,8 @@ class Study:
         st.n_modes = d.get("n_modes", 6)
         st.modal_shift_hz = d.get("modal_shift_hz", 0.0)
         st.build_axis = d.get("build_axis", 2)
+        # ältere Projekte ohne Druckeinstellungen rechneten massiv (100 % Füllung) – so bleibt es
+        st.printing = PrintSettings.from_dict(d["printing"]) if "printing" in d else PrintSettings(infill=100.0)
         if "flow" in d:
             st.flow = FlowSettings.from_dict(d["flow"])
         return st
