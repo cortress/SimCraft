@@ -222,7 +222,7 @@ class Viewer(QObject):
     def show_result(self, scalars: np.ndarray, title: str, disp: np.ndarray | None = None,
                     scale: float = 0.0, show_undeformed: bool = False, banded: bool = True,
                     clim=None, show_edges=False, reset_camera=False, label_extrema=True, cmap=None,
-                    scaling="none", anim="load", note=None):
+                    scaling="none", anim="load", note=None, steps=None):
         """scaling: wie sich der Wert mit dem Lastfaktor aendert ("linear", "inverse", "none");
         anim: "load" (0 -> volle Last) oder "osc" (Eigenform schwingt)."""
         r = self._result
@@ -245,6 +245,11 @@ class Viewer(QObject):
         vals = scalars[ids]
         poly.point_data["value"] = vals
         r["poly"], r["vals"], r["disp"], r["scale"], r["title"] = poly, vals, disp, scale, title
+        # große Verformung: Animation folgt den Laststufen (lams 0..1 bezogen auf den gezeigten Endzustand, U je Stufe)
+        r["steps"] = None
+        if steps is not None:
+            lams, Us = steps
+            r["steps"] = (np.asarray(lams, dtype=float), np.stack([U[ids] for U in Us]))
         lo, hi = (float(vals.min()), float(vals.max())) if clim is None else clim
         if hi - lo < 1e-30:
             hi = lo + 1e-30
@@ -412,7 +417,12 @@ class Viewer(QObject):
         self._phase = int(round(f * self.ANIM_FRAMES))
         osc = r.get("anim") == "osc"
         amp = np.sin(np.pi * (f - 0.5)) if osc else f          # Modal: -1..+1
-        if r.get("disp") is not None and r["scale"]:
+        if r.get("steps") is not None and r["scale"] and not osc:
+            lams, Us = r["steps"]
+            j = int(np.clip(np.searchsorted(lams, amp) - 1, 0, len(lams) - 2))
+            t = (amp - lams[j]) / max(lams[j + 1] - lams[j], 1e-12)
+            r["poly"].points = r["X"] + r["scale"] * ((1 - t) * Us[j] + t * Us[j + 1])
+        elif r.get("disp") is not None and r["scale"]:
             r["poly"].points = r["X"] + (r["scale"] * amp) * r["disp"][r["ids"]]
         sc = r.get("scaling", "none")
         if sc == "linear":

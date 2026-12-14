@@ -146,6 +146,7 @@ class Study:
     mesh: MeshSettings = field(default_factory=MeshSettings)
     n_modes: int = 6
     modal_shift_hz: float = 0.0
+    nonlinear: bool = False    # Statik: große Verformung (geometrisch nichtlinear, Newton mit Laststufen)
     build_axis: int = 2        # Druckrichtung bei 3D-gedruckten Werkstoffen: 0=X, 1=Y, 2=Z
     printing: PrintSettings = field(default_factory=PrintSettings)   # Wände, Füllung, Layer (nur 3D-Druck)
     flow: FlowSettings = field(default_factory=FlowSettings)   # nur AERO/FLUID
@@ -169,7 +170,7 @@ class Study:
             "default_material": self.default_material.to_dict(),
             "bcs": [asdict(b) for b in self.bcs],
             "mesh": asdict(self.mesh),
-            "n_modes": self.n_modes, "modal_shift_hz": self.modal_shift_hz,
+            "n_modes": self.n_modes, "modal_shift_hz": self.modal_shift_hz, "nonlinear": self.nonlinear,
             "build_axis": self.build_axis,
             "printing": self.printing.to_dict(),
         }
@@ -188,6 +189,7 @@ class Study:
         st.mesh = MeshSettings(**d.get("mesh", {}))
         st.n_modes = d.get("n_modes", 6)
         st.modal_shift_hz = d.get("modal_shift_hz", 0.0)
+        st.nonlinear = bool(d.get("nonlinear", False))
         st.build_axis = d.get("build_axis", 2)
         # ältere Projekte ohne Druckeinstellungen rechneten massiv (100 % Füllung) – so bleibt es
         st.printing = PrintSettings.from_dict(d["printing"]) if "printing" in d else PrintSettings(infill=100.0)

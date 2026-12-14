@@ -3,6 +3,21 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.7.0 – 2026-12-14
+
+- **Große Verformung (geometrisch nichtlinear)** als Option der Statik („Rechnung“ → Häkchen). Total-Lagrange,
+  St. Venant–Kirchhoff mit den vorhandenen Werkstoffmatrizen (3D-Druck transversal isotrop, Hülle/Füllung je
+  Integrationspunkt), Newton-Raphson mit Laststufen und selbst angepasster Schrittweite; Spannungen als
+  Cauchy-Spannung in der verformten Lage. Wärmedehnung, vorgegebene Verschiebungen und Schrauben laufen mit.
+  Kräfte und Druck bleiben richtungstreu (wirken in der Ausgangsrichtung).
+- Überlast mit großer Verformung: SimCraft sucht den Lastanteil, bei dem der kleinste Sicherheitsfaktor 1 erreicht
+  (Sekante, auf 1 % genau), und zeigt in der 1:1-Ansicht diesen Zustand; die Animation folgt den echten Laststufen.
+- Findet der Löser keine Lösung (Knicken, Durchschlagen), meldet er, bis zu welchem Lastanteil er kam.
+- Prüffall `validate.py` 10: Kragbalken mit großer Endlast gegen die exakte Elastica (Mattiasson 1981):
+  Absenkung 0,14 %, Verkürzung 0,27 %. Selbsttest der EXE prüft die große Verformung mit.
+- Bewertung: lineare Rechnung mit großer Verformung empfiehlt die Option; „Versagen bei … %“ aus der nichtlinearen
+  Rechnung.
+
 ## 0.6.1 – 2026-12-14
 
 - **Bambu Studio / OrcaSlicer `.gcode.3mf`** direkt laden (ZIP mit `Metadata/plate_N.gcode`); Slicer-Name aus der

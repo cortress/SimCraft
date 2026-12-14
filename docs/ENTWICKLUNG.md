@@ -166,6 +166,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | Große Verformung: Total Lagrange + St. Venant–Kirchhoff, Newton mit Laststufen, PARDISO indefinit | große Drehungen bei kleinen Dehnungen (Kunststoff/Metall versagen bei wenigen %); D-Matrizen inkl. 3D-Druck bleiben gültig; indefinit, weil die Tangente nahe Stabilitätsgrenzen nicht positiv definit ist |
+| 2026-12-14 | Versagenszustand bei großer Verformung per Sekante auf g = 1/SF | Spannung wächst nicht proportional zur Last; lineare Umrechnung lag bei 0,93 statt 1 |
 | 2026-12-14 | 1:1-Ansicht bei SF < 1 auf die Versagenslast begrenzt (Verformung und Werte × SF_min) | lineare Kinematik verzerrt große Verschiebungen; über die Versagenslast hinaus ist jede Form fiktiv |
 | 2026-12-14 | 3D-Druck: Wärmedehnungslast und Wärmeleitung der Mischelemente je Integrationspunkt | gleiche Werkstoffverteilung wie die Steifigkeit, sonst Scheinspannungen; Hülle/Füllung quer zu den Layern in Reihe |
 | 2026-12-14 | Füllung leitet Wärme: (1−r)·k_Luft + r·(2+r)/3·k | Lemlich-Faktor 2/3 für Wandstrukturen; Luft 0,026 W/(m K) ist bei Kunststoff nicht vernachlässigbar. Näherung, nicht gemessen |
@@ -190,6 +192,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Ansichtswürfel nur per Skript und Bildschirmfoto getestet, nicht mit echter Maus.
 - Dateizuordnung `.simcraft` funktioniert nur aus der EXE (nicht aus dem Quellcode-Start).
 - Bewertungsschwellen sind Faustwerte für statische Last; Ermüdung und Knicken werden nicht geprüft.
+- Große Verformung: kein Fließen/Bruch (Werkstoff bleibt elastisch), keine Folgelasten (Druck dreht nicht mit),
+  kein Bogenlängenverfahren (über ein Durchschlagen hinaus bricht die Rechnung ab), kein Kontakt. Rechenzeit etwa
+  5–20 × linear (Bracket 30 k Elemente: 55 s statt 5 s).
 - GitHub-Repo heißt noch `FEMSim` (auf github.com umbenennen; Git leitet alte URLs weiter).
 - Strömung: Phase 0–5 und 4b abgeschlossen. Nächster Schritt **Phase 6 (Bewertung, Netzstudie)** –
   [ROADMAP-CFD.md](ROADMAP-CFD.md).

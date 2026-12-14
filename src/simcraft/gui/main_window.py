@@ -850,6 +850,16 @@ class MainWindow(QMainWindow):
         cl.addWidget(hint("Ohne Lagerung werden auch die 6 Starrkörpermoden (≈ 0 Hz) gefunden."))
         lay.addWidget(self.card_modal)
 
+        # --- Statik: große Verformung
+        self.card_static, cl = card("Rechnung")
+        self.chk_nl = QCheckBox("Große Verformung (nichtlinear)")
+        self.chk_nl.toggled.connect(lambda on: setattr(self.study, "nonlinear", on))
+        cl.addWidget(self.chk_nl)
+        cl.addWidget(hint("Für weiche oder dünne Teile, die sich stark biegen (Clips, Schnapphaken, Blattfedern). "
+                          "Die Last wird in Stufen aufgebracht und folgt der Drehung des Teils; dauert etwa 5- bis "
+                          "20-mal so lange. Fließen und Bruch werden nicht nachgebildet."))
+        lay.addWidget(self.card_static)
+
         # --- Netz
         c, cl = card("Netz")
         f = QFormLayout()
@@ -1426,6 +1436,10 @@ class MainWindow(QMainWindow):
         st = self.study
         self.lbl_study_kind.setText(f"{STUDY_NAMES[st.kind]}")
         self.card_modal.setVisible(st.kind == MODAL)
+        self.card_static.setVisible(st.kind == STATIC)
+        self.chk_nl.blockSignals(True)
+        self.chk_nl.setChecked(bool(getattr(st, "nonlinear", False)))
+        self.chk_nl.blockSignals(False)
         self.card_flow.setVisible(st.is_flow)
         self.card_mat.setVisible(not st.is_flow)
         self.btn_domain.setVisible(st.is_flow)
@@ -3277,6 +3291,7 @@ class MainWindow(QMainWindow):
         else:
             vals = r.fields[name]
             disp = r.fields.get("Verschiebung")
+        nl = r.kind == STATIC and getattr(r, "nonlinear", False)
         scale = 0.0
         if disp is not None and self.cmb_scale.isEnabled():
             mx = float(np.abs(disp).max()) or 1.0
@@ -3288,13 +3303,26 @@ class MainWindow(QMainWindow):
         self._load_cap = 1.0
         sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
         sf_min = float(r.fields[sfk].min()) if r.kind == STATIC and sfk in r.fields else np.inf
-        if r.kind == STATIC and scale == 1.0 and sf_min < 1.0:
+        steps = None
+        if nl and r.steps and scale:
+            lam_end = 1.0
+            if scale == 1.0 and r.fail:          # große Verformung: berechneter Zustand beim Versagen
+                lam_end = r.fail["lam"]
+                vals = r.fail["fields"].get(name, vals)
+                disp = r.fail["fields"]["Verschiebung"]
+                self._load_cap = lam_end
+                note = f"Überlast: gezeigt im Moment des Versagens\n({100 * lam_end:.0f} % der Last, große Verformung)."
+            lams = [l for l, _ in r.steps if l < lam_end - 1e-9] + [lam_end]
+            Us = [U for l, U in r.steps if l < lam_end - 1e-9] + [disp]
+            steps = (np.array(lams) / lam_end, Us)
+        elif r.kind == STATIC and scale == 1.0 and sf_min < 1.0:
             # 1:1 zeigt die wirkliche Form: bei Überlast nur bis zur Last, bei der das Teil rechnerisch versagt
             self._load_cap = max(sf_min, 1e-6)
             disp = disp * self._load_cap
             mx *= self._load_cap
             note = f"Überlast: gezeigt im Moment des Versagens\n({100 * self._load_cap:.0f} % der Last)."
-        if r.kind == STATIC and scale and self.cmb_scale.currentIndex() != 0 and scale * mx > 0.1 * diag:
+        if r.kind == STATIC and not (nl and scale == 1.0) and scale and self.cmb_scale.currentIndex() != 0 \
+                and scale * mx > 0.1 * diag:
             # lineare Rechnung verschiebt geradlinig statt auf einem Bogen: große Verschiebungen "dehnen" das Teil
             rel = 100 * mx / diag
             if scale == 1.0:
@@ -3309,8 +3337,8 @@ class MainWindow(QMainWindow):
             title += f"\nMode {self.cmb_mode.currentIndex() + 1}: {r.frequencies[self.cmb_mode.currentIndex()]:.4g} Hz"
         clim, cmap = None, None
         # linear-elastisch: alle Felder wachsen proportional zur Last, der Sicherheitsfaktor mit 1/Last
-        scaling = "linear" if r.kind == STATIC and name != "Temperaturdifferenz" else "none"
-        if self._load_cap < 1.0:
+        scaling = "linear" if r.kind == STATIC and name != "Temperaturdifferenz" and not nl else "none"
+        if self._load_cap < 1.0 and not nl:
             vals = vals / self._load_cap if "Sicherheitsfaktor" in name else \
                 vals * self._load_cap if scaling == "linear" else vals
         if "Sicherheitsfaktor" in name:       # rot = kritisch, Skala bis 10 begrenzt
@@ -3321,7 +3349,8 @@ class MainWindow(QMainWindow):
                                 show_undeformed=self.chk_undeformed.isChecked(),
                                 banded=self.chk_banded.isChecked(), show_edges=self.chk_redges.isChecked(),
                                 reset_camera=reset_camera, clim=clim, cmap=cmap,
-                                scaling=scaling, anim="osc" if r.kind == MODAL else "load", note=note)
+                                scaling=scaling, anim="osc" if r.kind == MODAL else "load", note=note,
+                                steps=steps)
         self._draw_result_connectors(r)
         self.timeline.setEnabled(self.viewer.can_animate())
         self._on_anim_frame(1.0)

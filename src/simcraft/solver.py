@@ -33,6 +33,9 @@ class Result:
     log: list[str] = field(default_factory=list)
     connectors: list[dict] = field(default_factory=list)          # Schrauben/Naehte mit Nachweis
     t_max: float | None = None                                     # Statik: höchste Bauteiltemperatur der Temperaturlast
+    nonlinear: bool = False                                        # Statik mit großer Verformung gerechnet
+    steps: list = field(default_factory=list)                      # große Verformung: [(Lastanteil, U (nn,3))]
+    fail: dict | None = None                                       # große Verformung: Zustand beim Versagen
 
 
 class FEModel:
@@ -315,6 +318,173 @@ def principal(s):
 
 
 # ======================================================================= Statik
+def _nodal_stress(mesh, p, u, dT, has_dT, nl):
+    if nl:      # Cauchy-Spannung in der verformten Lage
+        return el.tet10_nodal_stress_nl(mesh.nodes, mesh.tets, u, p["Dm"], p["mi"], p["alpha"],
+                                        dT if has_dT else np.zeros(mesh.n_nodes), el.TET_NODE_P)
+    return el.tet10_nodal_stress(mesh.nodes, mesh.tets, u, p["Dm"], p["mi"], p["alpha"], dT, has_dT, el.TET_NODE_P)
+
+
+class _NonlinearStatic:
+    """Große Verformung: Total-Lagrange, St. Venant–Kirchhoff, Newton-Raphson mit Laststufen.
+
+    Last (Kräfte, vorgegebene Verschiebungen, Temperatur) wächst mit dem Lastanteil λ von 0 auf 1. Die Schrittweite
+    passt sich an: wenige Iterationen -> größer, keine Konvergenz -> halbieren. Lasten bleiben richtungstreu
+    (Druck wirkt in der Ausgangsrichtung der Fläche)."""
+    TOL = 1e-6
+    MAX_IT = 15
+
+    def __init__(self, fe, p, f_ext, dT, Kb, free, fdofs, fvals, log):
+        self.fe, self.p, self.f_ext, self.dT, self.Kb = fe, p, f_ext, dT, Kb
+        self.free, self.fdofs, self.fvals, self.log = free, fdofs, fvals, log
+        mesh = fe.mesh
+        self.n = 3 * mesh.n_nodes
+        self.miq4 = np.ascontiguousarray(np.repeat(p["mi"][:, None], len(el.TET4_W), axis=1))
+        self.dofs = (3 * mesh.tets[:, :, None] + np.arange(3)).reshape(mesh.n_elements, 30)
+        self.mixed = self.mixed_mi = None
+        if "mixed" in p:
+            o = np.argsort(p["mixed"])
+            self.mixed, self.mixed_mi = p["mixed"][o], np.ascontiguousarray(p["mixed_mi"][o])
+        self.steps = []
+        self.iters = 0
+        self.fint = None
+
+    def system(self, u, lam):
+        """Tangentensteifigkeit und innere Kräfte bei Verschiebung u und Lastanteil lam (Temperatur × lam)."""
+        mesh, p = self.fe.mesh, self.p
+        nodes, tets = mesh.nodes, mesh.tets
+        dT = self.dT * lam
+        fint = np.zeros(self.n)
+
+        def kern(s, e):
+            K = np.empty((e - s, 30, 30))
+            fe_ = np.empty((e - s, 30))
+            el.tet10_nl_batch(nodes, tets[s:e], u, p["Dm"], self.miq4[s:e], p["alpha"][s:e], dT,
+                              el.TET4_P, el.TET4_W, K, fe_)
+            if self.mixed is not None:        # 3D-Druck: Grenze Hülle/Füllung je Integrationspunkt
+                a, b = np.searchsorted(self.mixed, [s, e])
+                if b > a:
+                    m = self.mixed[a:b]
+                    K2 = np.empty((b - a, 30, 30))
+                    f2 = np.empty((b - a, 30))
+                    el.tet10_nl_batch(nodes, tets[m], u, p["Dm"], self.mixed_mi[a:b], p["alpha"][m], dT,
+                                      el.TETM_P, el.TETM_W, K2, f2)
+                    K[m - s], fe_[m - s] = K2, f2
+            fint[:] += np.bincount(self.dofs[s:e].ravel(), weights=fe_.ravel(), minlength=self.n)
+            return K
+
+        K = self.fe.asm.assemble(kern, 3)
+        if self.Kb is not None:                # Schrauben: lineare Federn
+            K = (K + self.Kb).tocsr()
+            fint += self.Kb @ u
+        return K, fint
+
+    def newton(self, u, lam):
+        """Gleichgewicht bei Lastanteil lam ab Startwert u. Rückgabe (u, Iterationen) oder (None, Iterationen)."""
+        free, fdofs = self.free, self.fdofs
+        u = u.copy()
+        u[fdofs] = lam * self.fvals
+        r0 = None
+        for it in range(self.MAX_IT):
+            K, fint = self.system(u, lam)
+            r = lam * self.f_ext - fint
+            ref = max(np.linalg.norm(lam * self.f_ext[free]), np.linalg.norm(fint[fdofs]), 1e-12)
+            rn = float(np.linalg.norm(r[free]))
+            if rn <= self.TOL * ref:
+                self.fint = fint
+                return u, it
+            if r0 is None:
+                r0 = rn
+            elif not np.isfinite(rn) or rn > 1e4 * r0:
+                return None, it
+            try:
+                sol = Pardiso(K[free][:, free].tocsr(), positive_definite=False)
+                du = sol.solve(r[free])
+                sol.free()
+            except Exception:
+                return None, it
+            if not np.isfinite(du).all():
+                return None, it
+            u[free] += du
+        return None, self.MAX_IT
+
+    def run(self, u_lin):
+        """Laststufen 0 -> 1. u_lin (lineare Lösung) dient nur als Größenmaß."""
+        u = np.zeros(self.n)
+        lam, dl = 0.0, 0.25
+        self.steps = [(0.0, u.copy())]
+        while lam < 1.0 - 1e-12:
+            lt = min(1.0, lam + dl)
+            start = u.copy()
+            if len(self.steps) >= 2:          # Vorhersage aus den beiden letzten Stufen
+                (l0, u0), (l1, u1) = self.steps[-2], self.steps[-1]
+                start = u1 + (lt - l1) / (l1 - l0) * (u1 - u0)
+            un, it = self.newton(start, lt)
+            self.iters += it
+            if un is None:
+                dl *= 0.5
+                if dl < 1.0 / 512:
+                    raise SolverError(f"Große Verformung: keine Lösung über {100 * lam:.0f} % der Last hinaus. Das "
+                                      "Teil knickt oder schnappt dort vermutlich durch (Stabilitätsgrenze) – Last "
+                                      "verringern, Bauteil versteifen oder linear rechnen.")
+                continue
+            lam, u = lt, un
+            self.steps.append((lam, u.copy()))
+            self.log(f"Laststufe {100 * lam:.0f} %: {it} Iterationen")
+            if it <= 4:
+                dl = min(2.0 * dl, 1.0)
+        return u
+
+    def failure_state(self, mesh, p, dT, has_dT, fy_node, axis):
+        """Lastanteil, bei dem der kleinste Sicherheitsfaktor 1 erreicht, und der Zustand dort (Felder)."""
+        def state(u, lam):
+            tmp = Result(STATIC, mesh)
+            s = _nodal_average(mesh, _nodal_stress(mesh, p, u, dT * lam, has_dT, True))
+            vm = von_mises(s)
+            tmp.fields["Sicherheitsfaktor"] = np.minimum(fy_node / np.maximum(vm, 1e-12), 100.0)
+            if p["printed"].any():
+                _layer_evaluation(tmp, mesh, p, s, vm, fy_node, axis)
+            sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in tmp.fields else "Sicherheitsfaktor"
+            return tmp, s, vm, float(tmp.fields[sfk].min())
+
+        prev = (0.0, np.inf, self.steps[0][1])
+        for lam, u in self.steps[1:]:
+            _, _, _, sf = state(u, lam)
+            if sf < 1.0:
+                # Auslastung g = 1/SF zwischen zwei Lastanteilen linear annehmen, dann nachrechnen (Sekante, eingegrenzt)
+                l0, s0, u0 = prev
+                g0 = 0.0 if not np.isfinite(s0) else 1.0 / s0
+                l1, g1, u1 = lam, 1.0 / sf, u
+                uf = None
+                for _ in range(6):
+                    lf = l0 + (1.0 - g0) / (g1 - g0) * (l1 - l0)
+                    uf, _ = self.newton(u0 + (lf - l0) / max(l1 - l0, 1e-12) * (u1 - u0), lf)
+                    if uf is None:
+                        return None
+                    tmp, s, vm, sff = state(uf, lf)
+                    gf = 1.0 / sff
+                    if abs(gf - 1.0) < 0.01:
+                        break
+                    if gf < 1.0:
+                        l0, g0, u0 = lf, gf, uf
+                    else:
+                        l1, g1, u1 = lf, gf, uf
+                nn = mesh.n_nodes
+                U = uf.reshape(nn, 3)
+                tmp.fields["Verschiebung"] = U
+                tmp.fields["Verschiebung |u|"] = np.linalg.norm(U, axis=1)
+                for c, ax in enumerate("XYZ"):
+                    tmp.fields[f"Verschiebung {ax}"] = U[:, c]
+                tmp.fields["Von-Mises-Spannung"] = vm
+                pr = principal(s)
+                tmp.fields["1. Hauptspannung"], tmp.fields["3. Hauptspannung"] = pr[:, 0], pr[:, 2]
+                for c, nm in enumerate(["σxx", "σyy", "σzz", "τxy", "τyz", "τzx"]):
+                    tmp.fields[nm] = s[:, c]
+                return {"lam": lf, "fields": tmp.fields}
+            prev = (lam, sf, u)
+        return None
+
+
 def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Result:
     log = fe.log
     mesh = fe.mesh
@@ -329,6 +499,7 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
 
     f = np.zeros(n)
     dT = None
+    f_th = None
     b_th = None
     T_hi = None
     for b in study.bcs:
@@ -370,12 +541,16 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
                                                       p["alpha"][mx], dT, el.TETM_P, el.TETM_W)
         T_hi = float((dT + (b_th.value2 if b_th is not None else 0.0)).max())
         res.t_max = T_hi
-        np.add.at(f, (3 * mesh.tets[:, :, None] + np.arange(3)).reshape(mesh.n_elements, 30).ravel(),
+        f_th = np.zeros(n)
+        np.add.at(f_th, (3 * mesh.tets[:, :, None] + np.arange(3)).reshape(mesh.n_elements, 30).ravel(),
                   fth.ravel())
+        f += f_th
 
     bolts = bolt_data(fe, study)
+    Kb = None
     if bolts:
-        K = (K + bolt_matrix(bolts, n)).tocsr()
+        Kb = bolt_matrix(bolts, n)
+        K = (K + Kb).tocsr()
         for B in bolts:
             if B["Fv"]:
                 np.add.at(f, B["dofs"], B["f"])
@@ -384,6 +559,7 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
     fixed, owner = fe.structural_constraints(study)
     if not fixed:
         raise SolverError("Keine Lagerung definiert - das Bauteil kann sich frei bewegen.")
+    nl = bool(getattr(study, "nonlinear", False))
     free, fdofs, fvals = _split(n, fixed)
     u = np.zeros(n)
     u[fdofs] = fvals
@@ -399,18 +575,27 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
         raise SolverError(f"Gleichungssystem nicht lösbar ({ex}). Ist das Bauteil ausreichend gelagert "
                           "(keine Starrkörperbewegung möglich)?") from ex
     log(f"PARDISO gelöst ({time.perf_counter() - t0:.2f} s)")
+    f_ext = f - f_th if f_th is not None else f            # große Verformung: Wärmedehnung steckt in den inneren Kräften
+    dT0 = dT if dT is not None else np.zeros(nn)
+    if nl:
+        t0 = time.perf_counter()
+        nls = _NonlinearStatic(fe, p, f_ext, dT0, Kb, free, fdofs, fvals, log)
+        u = nls.run(u)
+        res.nonlinear = True
+        res.steps = [(lam, uu.reshape(nn, 3).copy()) for lam, uu in nls.steps]
+        log(f"Große Verformung: {len(nls.steps) - 1} Laststufen, {nls.iters} Newton-Iterationen "
+            f"({time.perf_counter() - t0:.1f} s)")
     if not np.isfinite(u).all() or np.abs(u).max() > 1e6 * max(np.ptp(mesh.nodes, axis=0)):
         raise SolverError("Unplausible Verschiebungen - das Bauteil ist vermutlich nicht vollständig gelagert.")
 
     # Reaktionen je Lager
-    r = K @ u - f
+    r = (nls.fint - f_ext) if nl else (K @ u - f)
     for dof, i in owner.items():
         name = study.bcs[i].label()
         res.reactions.setdefault(name, np.zeros(3))[dof % 3] += r[dof]
 
     t0 = time.perf_counter()
-    S = el.tet10_nodal_stress(mesh.nodes, mesh.tets, u, p["Dm"], p["mi"], p["alpha"],
-                              dT if dT is not None else np.zeros(nn), dT is not None, el.TET_NODE_P)
+    S = _nodal_stress(mesh, p, u, dT0, dT is not None, nl)
     s = _nodal_average(mesh, S)
     vm_elem = von_mises(S.reshape(-1, 6)).reshape(mesh.n_elements, 10)
     log(f"Spannungen berechnet ({time.perf_counter() - t0:.2f} s)")
@@ -447,6 +632,14 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
         res.summary[f"Reaktion {k}"] = "({:.4g}, {:.4g}, {:.4g}) N".format(*v)
     if res.t_max is not None:
         res.summary["Bauteiltemperatur max."] = f"{res.t_max:.4g} °C"
+    if nl:
+        res.summary["Rechnung"] = (f"Große Verformung (geometrisch nichtlinear), {len(nls.steps) - 1} Laststufen, "
+                                   f"{nls.iters} Iterationen")
+        sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in res.fields else "Sicherheitsfaktor"
+        if res.fields[sfk].min() < 1.0:
+            res.fail = nls.failure_state(mesh, p, dT0, dT is not None, fy_node, study.build_axis)
+            if res.fail:
+                res.summary["Versagen bei"] = f"{100 * res.fail['lam']:.3g} % der Last (große Verformung)"
     for B in bolts:
         _bolt_evaluation(res, B, u)
     for b in study.bcs:
@@ -943,6 +1136,10 @@ def warmup(log=None):
     el.tet10_stiffness_qp_batch(nodes, tets, p["Dm"], miq, el.TETM_P, el.TETM_W, np.empty((1, 30, 30)))
     el.tet10_scalar_qp_batch(nodes, tets, np.ones((1, len(el.TETM_W))), el.TETM_P, el.TETM_W, np.empty((1, 10, 10)))
     el.tet10_thermal_strain_load_qp(nodes, tets, p["Dm"], miq, p["alpha"], dT, el.TETM_P, el.TETM_W)
+    miq4 = np.zeros((1, len(el.TET4_W)), dtype=np.int64)        # große Verformung
+    el.tet10_nl_batch(nodes, tets, np.zeros(30), p["Dm"], miq4, p["alpha"], dT, el.TET4_P, el.TET4_W,
+                      np.empty((1, 30, 30)), np.empty((1, 30)))
+    el.tet10_nodal_stress_nl(nodes, tets, np.zeros(30), p["Dm"], p["mi"], p["alpha"], dT, el.TET_NODE_P)
     el.tet10_nodal_gradient(nodes, tets, dT, el.TET_NODE_P)
     el.tet10_min_jacobian(nodes, tets, el.TET_NODE_P)
     if log:

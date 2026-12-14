@@ -116,6 +116,18 @@ def run(out_path: str) -> bool:
         log(f"G-Code: {r.summary.get('G-Code-Lage')}")
         chk("G-Code Masse gedruckt", float(r.summary["Masse gedruckt"].split()[0]),
             vol_g * st.default_material.rho * 1e-6, 0.03)
+        # Große Verformung: Kragbalken 100 x 4 x 4, PL²/EI = 2 -> Elastica v/L = 0,49346 (grobes Netz)
+        from .materials import Material
+        g.make_box(100.0, 4.0, 4.0)
+        m = g.generate_mesh(2.0)
+        fz = lambda v: [f for f, tr in m.face_tris.items() if np.allclose(m.nodes[tr.ravel(), 0], v)]
+        st = Study(STATIC)
+        st.default_material = Material("Test nu=0", 1000.0, 0.0, 1000, 1e6, 1.0, 0.0)
+        st.nonlinear = True
+        st.bcs = [BC("fixed", faces=fz(0.0)), BC("force", faces=fz(100.0), fz=-2 * 1000.0 * 4 ** 4 / 12 / 100 ** 2)]
+        r = solve(FEModel(m, log=lambda s: None), st)
+        chk("Große Verformung v/L", -r.fields["Verschiebung Z"][np.isclose(m.nodes[:, 0], 100.0)].mean() / 100,
+            0.49346, 0.03)
         log(f"Gesamtzeit: {time.perf_counter() - t:.1f} s")
     except Exception as ex:  # noqa: BLE001
         import traceback

@@ -105,6 +105,9 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
 
     # --- Festigkeit Bauteil
     layer_first = "Layer" in res.summary.get("Versagt zuerst", "")
+    nl = bool(getattr(res, "nonlinear", False))
+    fail = getattr(res, "fail", None)
+    lam_fail = fail["lam"] if (nl and fail) else sf_min      # linear: Last ~ 1/SF; nichtlinear: berechnet
     if sf_min < 1:
         what = ("bricht das Teil voraussichtlich" if kind in ("printed", "brittle") else
                 "verformt sich das Teil bleibend (Fließen); bei weiterer Steigerung droht Bruch")
@@ -113,7 +116,7 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
         F.append(Finding("crit", "Festigkeit nicht ausreichend",
                          f"Kleinster Sicherheitsfaktor {_fmt(sf_min)} (gefordert ≥ {_fmt(req)} für {m_crit.name}). "
                          f"Unter der simulierten Last {what}. Rechnerisch tritt das Versagen schon bei etwa "
-                         f"{sf_min * 100:.0f} % der Last ein."))
+                         f"{lam_fail * 100:.0f} % der Last ein."))
     elif sf_min < req:
         F.append(Finding("warn", "Zu wenig Reserve",
                          f"Kleinster Sicherheitsfaktor {_fmt(sf_min)}. Das Teil hält die Last rechnerisch, "
@@ -171,10 +174,15 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
         F.append(Finding("info", "3D-Druck", txt))
     # --- Verformung
     rel = u_max / max(diag, 1e-12)
-    if rel > 0.02:
+    if rel > 0.02 and nl:
+        F.append(Finding("warn", "Große Verformung",
+                         f"Maximal {_fmt(u_max)} mm, das sind {rel * 100:.1f} % der Bauteilgröße (mit großer "
+                         "Verformung gerechnet). Das Teil ist für die Last sehr weich."))
+    elif rel > 0.02:
         F.append(Finding("warn", "Große Verformung",
                          f"Maximal {_fmt(u_max)} mm, das sind {rel * 100:.1f} % der Bauteilgröße. Die lineare "
-                         "Rechnung ist dann nur noch eine Näherung; das Teil ist für die Last sehr weich."))
+                         "Rechnung ist dann nur noch eine Näherung; das Teil ist für die Last sehr weich. Genauer: "
+                         "in der Studie „Große Verformung“ einschalten."))
     elif rel > 0.005:
         F.append(Finding("info", "Sichtbare Verformung",
                          f"Maximal {_fmt(u_max)} mm ({rel * 100:.2f} % der Bauteilgröße). Prüfen, ob Passungen "
@@ -210,7 +218,7 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
     if lvl == "ok" and strength and all(s == "over" for s in strength):
         lvl = "over"
     cons = [c["sf"] for c in res.connectors]
-    lf = min([sf_min] + cons)
+    lf = min([lam_fail] + cons)
     head = {"crit": "Bruchgefährdet" if kind in ("printed", "brittle") or layer_first else "Versagen zu erwarten",
             "warn": "Hält, aber knapp", "ok": "Sicher", "over": "Sicher, deutlich überdimensioniert"}[lvl]
     if lvl == "crit":

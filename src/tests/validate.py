@@ -316,5 +316,22 @@ sig_ref = np.hypot(Fx * 30 * 15 / Iw, Fx / (4 * 120))
 check("Querkraft [N]", c["Q"], Fx, 0.02)
 check("Nahtspannung aus Biegung+Schub [MPa]", c["sv"], sig_ref, 0.02)
 
+# 10) Große Verformung: Kragbalken mit Endlast, exakte Elastica (Mattiasson 1981, PL²/EI = 2) -----------------
+print("10) Große Verformung: Kragbalken 100 x 4 x 4, Endlast PL²/EI = 2 (Elastica)")
+from simcraft.materials import Material   # noqa: E402
+Le, be, Ee = 100.0, 4.0, 1000.0
+g.make_box(Le, be, be)
+mesh_e = g.generate_mesh(1.0)
+EIe = Ee * be ** 4 / 12
+st = Study(STATIC)
+st.default_material = Material("Test nu=0", Ee, 0.0, 1000, 1e6, 1.0, 0.0)   # nu = 0: Balkentheorie exakt
+st.nonlinear = True
+st.bcs = [BC("fixed", faces=faces_at(mesh_e, 0, 0.0)), BC("force", faces=faces_at(mesh_e, 0, Le), fz=-2 * EIe / Le ** 2)]
+r = solve(FEModel(mesh_e, log=lambda s: None), st)
+Ue = r.fields["Verschiebung"][np.isclose(mesh_e.nodes[:, 0], Le)].mean(axis=0)
+check("Absenkung Spitze v/L", -Ue[2] / Le, 0.49346, 0.02)
+check("Verkürzung Spitze u/L", -Ue[0] / Le, 0.16064, 0.02)
+print("       ", r.summary.get("Rechnung"))
+
 print("\nALLE TESTS BESTANDEN" if ok_all else "\nFEHLER IN TESTS")
 sys.exit(0 if ok_all else 1)

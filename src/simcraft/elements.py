@@ -313,6 +313,108 @@ def tet10_nodal_stress(nodes, tets, u, Dm, mi, alpha, dT, has_dT, npts):
     return out
 
 
+# ------------------------------------------------- Große Verformung (Total Lagrange)
+# Green-Lagrange-Dehnung E = ½(H + Hᵀ + HᵀH), H = ∂u/∂X; 2. Piola-Kirchhoff S = D (E − αΔT I) (St. Venant–Kirchhoff:
+# große Drehungen, kleine Dehnungen – passt zu Werkstoffen, die bei wenigen Prozent Dehnung versagen).
+@njit(cache=True)
+def _nl_state(dNx, ue):
+    H = np.zeros((3, 3))
+    for a in range(10):
+        for i in range(3):
+            for j in range(3):
+                H[i, j] += ue[3 * a + i] * dNx[a, j]
+    F = H + np.eye(3)
+    E = 0.5 * (H + H.T + H.T @ H)
+    Ev = np.array([E[0, 0], E[1, 1], E[2, 2], 2 * E[0, 1], 2 * E[1, 2], 2 * E[2, 0]])
+    return F, Ev
+
+
+@njit(cache=True)
+def _B_nl(dNx, F):
+    """δE (Voigt, Ingenieur-Gleitungen) = B_nl δu."""
+    B = np.zeros((6, 30))
+    for a in range(10):
+        dx, dy, dz = dNx[a, 0], dNx[a, 1], dNx[a, 2]
+        for i in range(3):
+            c = 3 * a + i
+            B[0, c] = F[i, 0] * dx
+            B[1, c] = F[i, 1] * dy
+            B[2, c] = F[i, 2] * dz
+            B[3, c] = F[i, 0] * dy + F[i, 1] * dx
+            B[4, c] = F[i, 1] * dz + F[i, 2] * dy
+            B[5, c] = F[i, 2] * dx + F[i, 0] * dz
+    return B
+
+
+@njit(parallel=True, cache=True)
+def tet10_nl_batch(nodes, tets, u, Dm, miq, alpha, dT, qp, qw, Kout, fout):
+    """Tangentensteifigkeit (material + geometrisch) und innere Kräfte; Werkstoff je Integrationspunkt (miq)."""
+    n = tets.shape[0]
+    for e in prange(n):
+        X = nodes[tets[e]]
+        ue = np.empty(30)
+        for a in range(10):
+            for c in range(3):
+                ue[3 * a + c] = u[3 * tets[e, a] + c]
+        Te = dT[tets[e]]
+        K = np.zeros((30, 30))
+        fe = np.zeros(30)
+        for q in range(qp.shape[0]):
+            det, dNx = _jac(X, tet10_dN(qp[q]))
+            w = det * qw[q]
+            F, Ev = _nl_state(dNx, ue)
+            th = alpha[e] * (tet10_N(qp[q]) @ Te)
+            Ev[0] -= th
+            Ev[1] -= th
+            Ev[2] -= th
+            D = Dm[miq[e, q]]
+            S = D @ Ev
+            B = _B_nl(dNx, F)
+            fe += (B.T @ S) * w
+            K += (B.T @ (D @ B)) * w
+            Sm = np.array([[S[0], S[3], S[5]], [S[3], S[1], S[4]], [S[5], S[4], S[2]]])
+            G = dNx @ Sm @ dNx.T
+            for a in range(10):
+                for b in range(10):
+                    g = G[a, b] * w
+                    for i in range(3):
+                        K[3 * a + i, 3 * b + i] += g
+        Kout[e] = K
+        fout[e] = fe
+
+
+@njit(parallel=True, cache=True)
+def tet10_nodal_stress_nl(nodes, tets, u, Dm, mi, alpha, dT, npts):
+    """Cauchy-Spannung σ = F S Fᵀ / det F an den 10 Elementknoten (ne, 10, 6), Voigt xx yy zz xy yz zx."""
+    n = tets.shape[0]
+    out = np.zeros((n, 10, 6))
+    for e in prange(n):
+        X = nodes[tets[e]]
+        D = Dm[mi[e]]
+        ue = np.empty(30)
+        for a in range(10):
+            for c in range(3):
+                ue[3 * a + c] = u[3 * tets[e, a] + c]
+        for k in range(10):
+            det, dNx = _jac(X, tet10_dN(npts[k]))
+            F, Ev = _nl_state(dNx, ue)
+            th = alpha[e] * dT[tets[e, k]]
+            Ev[0] -= th
+            Ev[1] -= th
+            Ev[2] -= th
+            S = D @ Ev
+            Sm = np.array([[S[0], S[3], S[5]], [S[3], S[1], S[4]], [S[5], S[4], S[2]]])
+            J = np.linalg.det(F)
+            sg = F @ Sm @ F.T / J
+            out[e, k, 0] = sg[0, 0]
+            out[e, k, 1] = sg[1, 1]
+            out[e, k, 2] = sg[2, 2]
+            out[e, k, 3] = sg[0, 1]
+            out[e, k, 4] = sg[1, 2]
+            out[e, k, 5] = sg[2, 0]
+    return out
+
+
 @njit(parallel=True, cache=True)
 def tet10_nodal_gradient(nodes, tets, T, npts):
     """Gradient eines Skalarfelds an den Elementknoten: (ne, 10, 3)."""
