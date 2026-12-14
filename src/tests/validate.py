@@ -94,8 +94,9 @@ print("5) Waermeleitung Stab 100 -> 0 degC")
 st = Study(THERMAL)
 st.bcs = [BC("temperature", faces=x0, value=100.0), BC("temperature", faces=x1, value=0.0)]
 r = solve(fe, st)
-mid = np.isclose(mesh.nodes[:, 0], L / 2)
-check("T bei L/2 [degC]", r.fields["Temperatur"][mid].mean(), 50.0, 1e-6)
+mid = np.abs(mesh.nodes[:, 0] - L / 2) < 3.0          # Knoten um die Mitte gegen den exakten linearen Verlauf
+check("T um L/2 [degC] (exakt linear)", r.fields["Temperatur"][mid].mean(),
+      float((100 * (1 - mesh.nodes[mid, 0] / L)).mean()), 1e-6)
 check("Waermestromdichte [W/m^2]", r.fields["Wärmestromdichte |q|"].mean(), 50 * 100 / (L / 1000), 1e-6)
 
 print("5b) Waermeleistung 10 W + Konvektion h=1000 W/m2K, T_inf=20")
