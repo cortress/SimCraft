@@ -289,6 +289,18 @@ class GcodeField:
         return out
 
 
+def _box3(a):
+    """Summe über 3×3×3 Nachbarzellen (Rand: außerhalb 0). Eigene Umsetzung, scipy.ndimage ist nicht in der EXE."""
+    p = np.pad(a, 1)
+    out = np.zeros_like(a)
+    sx, sy, sz = a.shape
+    for i in range(3):
+        for j in range(3):
+            for k in range(3):
+                out += p[i:i + sx, j:j + sy, k:k + sz]
+    return out
+
+
 class _Align:
     def __init__(self, axis, flip, rot, t):
         self.axis, self.flip, self.rot, self.t = axis, flip, rot, t
@@ -381,10 +393,9 @@ def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None):
     num = np.bincount(cell(fld.sparse_pts), weights=fld.sparse_vol, minlength=n_cells).reshape(shape) \
         if len(fld.sparse_pts) else np.zeros(shape)
     den = np.bincount(cell(C), weights=core, minlength=n_cells).reshape(shape)
-    from scipy.ndimage import uniform_filter
-    numf, denf = uniform_filter(num, 3, mode="constant"), uniform_filter(den, 3, mode="constant")
+    numf, denf = _box3(num), _box3(den)
     with np.errstate(invalid="ignore", divide="ignore"):
-        rr = np.where(denf > 0.05 * R ** 3 / 27, numf / denf, r_glob)
+        rr = np.where(denf > 0.05 * R ** 3, numf / denf, r_glob)     # Summen über 27 Zellen
     infill = np.clip(rr.ravel()[cell(C)], 0.0, 1.0) * 100
     info = {"score": score, "p90": p90, "align": al.describe(), "r_glob": 100 * r_glob, "cell": R,
             "vol_gcode": fld.vol_total, "name": tp.name, "describe": tp.describe(),
