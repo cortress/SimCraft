@@ -3,6 +3,14 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.5.1 – 2026-12-14
+
+- Schrift im 3D-Fenster (Farbskala, Titel, Legende, Min/Max) ist wieder scharf. Kantenglättung jetzt MSAA statt SSAA;
+  SSAA rendert das ganze Bild größer und rechnet es herunter, das zeichnete auch die Schrift weich.
+- Legende oben rechts ragte aus dem Fenster („Feste Einspa…“). Ursache: pyvista berechnet bei „upper right“ die
+  x-Position aus der Höhe statt der Breite. SimCraft setzt die Position jetzt selbst und bemisst die Breite nach dem
+  längsten Eintrag.
+
 ## 0.5.0 – 2026-12-14
 
 **Helles Design**

@@ -32,7 +32,8 @@ class Viewer(QObject):
         self.plotter = QtInteractor(parent, auto_update=False)
         self.widget = self.plotter.interactor
         self.plotter.set_background(style.VIEW_BG_BOTTOM, top=style.VIEW_BG_TOP)
-        self.plotter.enable_anti_aliasing("ssaa")
+        # MSAA glättet nur Geometriekanten; SSAA rendert das ganze Bild größer und rechnet es herunter -> Schrift weich
+        self.plotter.enable_anti_aliasing("msaa", multi_samples=8)
         self.plotter.add_axes(color=style.VIEW_TEXT, line_width=2)
         self.mode = "geometry"
         self._face_poly = None
@@ -128,10 +129,19 @@ class Viewer(QObject):
         if not entries:
             return
         labels = [[t, [c / 255 for c in rgb]] for t, rgb in entries]
-        w = min(0.26, 0.03 + 0.0068 * max(len(t) for t, _ in entries))
-        self.plotter.add_legend(labels, bcolor=style.LEGEND_BG, border=False, face="circle",
-                                loc="upper right", size=(w, 0.032 * len(entries) + 0.015),
-                                background_opacity=0.9)
+        # Größe in Pixeln: VTK passt die Schrift an die Zeilenhöhe an, die Breite muss den längsten Text fassen
+        W, H = (max(1, int(v)) for v in self.plotter.window_size)
+        row, pad = 17, 10
+        n = max(len(t) for t, _ in entries)
+        w = min(0.6, (row * (1.6 + 0.58 * n) + 8) / W)
+        h = min(0.9, (row * len(entries) + 8) / H)
+        leg = self.plotter.add_legend(labels, bcolor=style.LEGEND_BG, border=False, face="circle",
+                                      loc="upper right", size=(w, h), background_opacity=0.9)
+        # pyvista (map_loc_to_pos) rechnet x bei „right“ mit der Höhe statt der Breite -> Legende ragte rechts
+        # aus dem Fenster („Feste Einspa…“). Position deshalb selbst setzen.
+        if leg is not None:
+            leg.SetPosition(1 - w - pad / W, 1 - h - pad / H)
+            leg.SetPosition2(w, h)
 
     # --------------------------------------------------------------- Picking
     def _xy(self, pos):
