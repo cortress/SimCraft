@@ -755,7 +755,21 @@ class MainWindow(QMainWindow):
         t = QLabel("Druckeinstellungen")
         t.setProperty("class", "cardTitle")
         pv.addWidget(t)
+        grow = QHBoxLayout()
+        grow.setSpacing(6)
+        self.btn_gcode = button("G-Code laden …", "open", tip="Bahnen aus einem Slicer-G-Code übernehmen "
+                                "(PrusaSlicer, OrcaSlicer, Bambu Studio, Cura). Wände, Füllung und Lagen kommen dann "
+                                "aus dem G-Code statt aus den Feldern unten.")
+        self.btn_gcode.clicked.connect(self._choose_gcode)
+        self.btn_gcode_clear = button("", "clear", round_=True, tip="G-Code entfernen, wieder mit den Feldern rechnen")
+        self.btn_gcode_clear.clicked.connect(lambda: self._set_gcode(""))
+        grow.addWidget(self.btn_gcode, 1)
+        grow.addWidget(self.btn_gcode_clear)
+        pv.addLayout(grow)
+        self.lbl_gcode = hint("")
+        pv.addWidget(self.lbl_gcode)
         psf = QFormLayout()
+        self.ps_form = psf
         psf.setHorizontalSpacing(8)
         psf.setVerticalSpacing(4)
         self.ps_wall = dspin(0, 50, 0.8, 2, "mm", 0.4)
@@ -779,8 +793,9 @@ class MainWindow(QMainWindow):
             wid.valueChanged.connect(self._on_print_settings)
         self.ps_pattern.currentIndexChanged.connect(self._on_print_settings)
         pv.addLayout(psf)
-        pv.addWidget(hint("Wände, Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung (Richtwerte je "
-                          "Muster). Für genaue Steifigkeit sollte das Netz in der Wand ≤ halbe Wandstärke sein."))
+        self.lbl_ps_hint = hint("Wände, Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung (Richtwerte je "
+                                "Muster). Alternativ G-Code laden: dann zählen die echten Bahnen.")
+        pv.addWidget(self.lbl_ps_hint)
         cl.insertWidget(print_at, self.print_box)
         lay.addWidget(self.card_mat)
 
@@ -1984,7 +1999,27 @@ class MainWindow(QMainWindow):
         self.ps_top.setValue(ps.top_layers)
         self.ps_bottom.setValue(ps.bottom_layers)
         self.ps_layer.setValue(ps.layer_height)
+        self._show_gcode_state(ps)
         self._updating = False
+
+    def _show_gcode_state(self, ps):
+        has = bool(ps.gcode)
+        for wdg in (self.ps_wall, self.ps_infill, self.ps_pattern, self.ps_top, self.ps_bottom, self.ps_layer):
+            self.ps_form.setRowVisible(wdg, not has)
+        self.lbl_ps_hint.setVisible(not has)
+        self.btn_gcode_clear.setVisible(has)
+        self.lbl_gcode.setVisible(has)
+        self.btn_gcode.setText(os.path.basename(ps.gcode) if has else "G-Code laden …")
+        if has:
+            txt = "Datei nicht gefunden"
+            if os.path.exists(ps.gcode):
+                from .. import gcode
+                try:
+                    txt = gcode.load(ps.gcode).describe()
+                except Exception as ex:      # noqa: BLE001
+                    txt = str(ex)
+            self.lbl_gcode.setText(f"{txt}. Wände, Füllung und Lagen kommen aus dem G-Code; die Lage im Drucker "
+                                   "wird automatisch gesucht (siehe Zusammenfassung „G-Code-Lage“).")
 
     def _fill_material_combo(self):
         from ..materials import PRINTED, SOLID
@@ -2005,10 +2040,33 @@ class MainWindow(QMainWindow):
         from ..materials import PrintSettings
         ps = PrintSettings(wall=self.ps_wall.value(), infill=self.ps_infill.value(),
                            pattern=self.ps_pattern.currentText(), top_layers=self.ps_top.value(),
-                           bottom_layers=self.ps_bottom.value(), layer_height=self.ps_layer.value())
+                           bottom_layers=self.ps_bottom.value(), layer_height=self.ps_layer.value(),
+                           gcode=self.study.printing.gcode)
         for st in self.studies:      # gilt fuer das Bauteil, also alle Studien
             st.printing = replace(ps)
         self.log(f"Druckeinstellungen: {ps.describe()}")
+
+    def _choose_gcode(self):
+        start = os.path.dirname(self.study.printing.gcode or self.cad_path or "")
+        p, _ = QFileDialog.getOpenFileName(self, "G-Code öffnen", start, "G-Code (*.gcode *.gco *.g);;Alle Dateien (*)")
+        if p:
+            self._set_gcode(p)
+
+    def _set_gcode(self, path: str):
+        if path:
+            from .. import gcode
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                tp = gcode.load(path)
+            except Exception as ex:      # noqa: BLE001 – Meldung an den Nutzer
+                QApplication.restoreOverrideCursor()
+                QMessageBox.warning(self, "G-Code", f"G-Code kann nicht verwendet werden:\n{ex}")
+                return
+            QApplication.restoreOverrideCursor()
+            self.log(f"G-Code geladen: {tp.name} – {tp.describe()}")
+        for st in self.studies:
+            st.printing = replace(st.printing, gcode=path)
+        self._refresh_material()
 
     def _on_build_axis(self, i):
         if self._updating:

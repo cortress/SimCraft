@@ -95,10 +95,11 @@ class PrintSettings:
     top_layers: int = 5
     bottom_layers: int = 3
     layer_height: float = 0.2  # mm
+    gcode: str = ""            # G-Code-Datei: ersetzt Wand/Füllung/Lagen durch die echten Bahnen
 
     @property
     def solid(self) -> bool:
-        return self.infill >= 99.999
+        return self.infill >= 99.999 and not self.gcode
 
     @property
     def top(self) -> float:
@@ -109,10 +110,15 @@ class PrintSettings:
         return self.bottom_layers * self.layer_height
 
     def key(self):
+        import os
+        g = (self.gcode, os.path.getmtime(self.gcode) if self.gcode and os.path.exists(self.gcode) else 0)
         return (round(self.wall, 6), round(self.infill, 6), self.pattern, self.top_layers, self.bottom_layers,
-                round(self.layer_height, 6))
+                round(self.layer_height, 6), g)
 
     def describe(self) -> str:
+        if self.gcode:
+            import os
+            return f"G-Code {os.path.basename(self.gcode)}"
         return (f"Wand {self.wall:g} mm, Füllung {self.infill:g} % {self.pattern}, "
                 f"{self.top_layers} oben / {self.bottom_layers} unten × {self.layer_height:g} mm")
 

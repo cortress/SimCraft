@@ -29,6 +29,7 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
 - Nie `import vtk` (lädt alle VTK-Module, sprengt den Build) – gezielt aus `vtkmodules.vtkXxx` importieren. Braucht die
   EXE ein weiteres VTK-Modul: in `build/vtk_modules.txt` eintragen und mit `build\vtk_check.py <test>` prüfen.
 - STL-Import: `src/tests/stl_test.py`; die EXE prüft STL im Selbsttest (`--selftest`).
+- 3D-Druck: Druckeinstellungen/G-Code in `printing.py`, `gcode.py`; Tests `validate.py` (6b/6c) und `gcode_test.py`.
 - SU2-Konfiguration: Pfade mit `/` (`\` ist dort Zeilenfortsetzung). Fortschritt aus `history.csv` lesen, nicht aus
   der Bildschirmausgabe (in der Pipe blockweise gepuffert).
 - Nach jeder Phase einen Bericht in `docs/cfd/` und den Status in der Roadmap pflegen.

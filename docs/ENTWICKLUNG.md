@@ -26,7 +26,9 @@ src/simcraft/
   __init__.py                Version (__version__), Einheitensystem
   model.py                   Studie, Randbedingungen (BC), Werkstoffzuordnung – Datenklassen, JSON
   materials.py               Werkstoffbibliothek (Metalle, Kunststoffe, 3D-Druck transversal isotrop), PrintSettings
-  printing.py                3D-Druck: Hülle (Wände, Deck-/Bodenlagen) und Füllung je Element/Integrationspunkt
+  printing.py                3D-Druck: Hülle (Wände, Deck-/Bodenlagen) und Füllung je Element/Integrationspunkt,
+                             G-Code-Feld (Bahnen als Quader) und Ausrichtung im Drucker
+  gcode.py                   G-Code einlesen (Prusa/Orca/Bambu/Cura): Bahnen, Typ, Volumen, Kopfdaten, Füllmuster
   cad_import.py              STEP/IGES/BREP, SolidCraft .sc über solidcraft-cli
   geometry.py                gmsh/OpenCASCADE: Import (auch STL), Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
   elements.py                Numba-Kernel: Tet10-Steifigkeit/Masse/Wärmeleitung, Tri6-Flächenlasten
@@ -87,6 +89,7 @@ Ein Hintergrund-Thread wärmt beim Start die Numba-Kernel auf (`w._warm`).
 cd src
 ..\_tools\python\python.exe tests\validate.py                                    # Handrechnungen, Toleranz ≤ 2 %
 ..\_tools\python\python.exe tests\gui_smoke.py ..\samples\platte_bohrungen.step  # Oberfläche komplett
+..\_tools\python\python.exe tests\gcode_test.py                                   # 3D-Druck-G-Code
 ```
 
 - **Genauigkeitsziel: ≤ 2 % Abweichung für alle Validierungen** (Vorgabe des Nutzers, gilt auch für künftige
@@ -163,6 +166,8 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | 3D-Fenster: MSAA (8 Samples) statt SSAA; Legende selbst positionieren | SSAA macht VTK-Schrift unscharf; pyvista `map_loc_to_pos` nutzt bei „right“ die Höhe als Breite (Legende abgeschnitten) |
 | 2026-12-14 | Helles Design als zweites Thema mit Umschalter, Farben nur über Tokens | Wunsch des Nutzers; Tokens waren schon zentral, Rest (3D-Fenster, Icons, Diagramm) nachgezogen |
 | 2026-12-10 | Netz je Fläche nach Spalt (Klassen h/2^k), ruhige Flächen per Darcy-Abschätzung (k = d²) ausnehmen | einheitlich fein: 16,5 Mio. Zellen; Gewinde/Rändel sind eng, aber kaum durchströmt; reine Potentialströmung lief durch Passungsspalte |
+| 2026-12-14 | G-Code: Hülle = Punkt liegt in einer massiven Bahn (Quader), kein Dichteraster | 0,2-mm-Raster verschmierte die Bahnen über die Bauteiloberfläche, 7 % Hülle fehlten; exakt jetzt 1,3 % |
+| 2026-12-14 | G-Code-Lage per Suche (8 Lagen × Box-Mitte), Wahl nach Mittelwert, Anzeige Median | Median sieht kleine Merkmale (Schrift) nicht; Mittelwert auf 3 mm begrenzt gegen Ausreißer |
 | 2026-12-14 | 3D-Druck: Hülle/Füllung geometrisch je Element, an der Grenze Werkstoff je Integrationspunkt (64) | Voigt-Mischung je Element war 2–4 % zu weich (Hüllstränge durch weiche Mischelemente unterbrochen); Glätten half Zug, schadete Biegung |
 | 2026-12-14 | Füllung homogenisiert mit Richtwerten je Muster, f = c·ρⁿ·(1−ρ⁴)+ρ⁴ | kein Bahnmodell nötig, 100 % = massiv; Unsicherheit der Füllwerte ±20 %, Hülle meist maßgebend |
 | 2026-12-10 | gmsh `AbortOnError=1` um `generate(3)` | nach einer HXT-Ausnahme vernetzt gmsh im Prozess sonst nichts mehr |
@@ -195,7 +200,11 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
 - 3D-Druck: Füllwerte je Muster sind Literatur-Richtwerte, nicht gemessen. Spannungen und Layer-SF in
   Grenzelementen aus anteilig gemischten Werten (Steifigkeit je Integrationspunkt). Schichthöhe wirkt nur über die
-  Dicke der Deck-/Bodenlagen, nicht auf die Festigkeit. Idee: G-Code einlesen (echte Bahnen, Füllgrad je Element).
+  Dicke der Deck-/Bodenlagen, nicht auf die Festigkeit.
+- G-Code: Bahnrichtung (Anisotropie der Wände/Lagen) wird nicht genutzt, nur wo Material liegt. Überextrusion über
+  100 % zählt nicht. Mehrere Teile auf einer Platte: Lage über die Box aller Bahnen – dann passt sie nicht (Warnung
+  ab 0,6 mm). Skalierung im Slicer wird nicht erkannt. Nur mit Cura-Dateien des Nutzers und synthetischem G-Code
+  geprüft; Prusa/Orca/Bambu-Dialekt nur synthetisch.
 
 ## 8. Übergabe / Weitermachen (Stand 2026-12-10, Phase 4b und Rest von Phase 5 fertig)
 

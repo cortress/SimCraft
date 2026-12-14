@@ -52,9 +52,22 @@ class FEModel:
         props["printed"] = np.zeros(vt.size, dtype=bool)
         props["mi"] = np.zeros(vt.size, dtype=np.int64)
         Dm = []
+        dkey = {}
+
+        def d_index(key, make):
+            if key not in dkey:
+                dkey[key] = len(Dm)
+                Dm.append(make())
+            return dkey[key]
+
         ps = getattr(study, "printing", None)
+        axis = study.build_axis
         skin_vol = core_vol = 0.0
         mixed_el, mixed_mi = [], []          # Elemente mit Werkstoff je Integrationspunkt (Grenze Hülle/Füllung)
+        frac_all = np.ones(vt.size)          # Hüllanteil (nicht gedruckt: 1 = massiv)
+        infill_all = np.full(vt.size, 100.0)
+        gc_info = None
+        printed_vols = [int(v) for v in np.unique(vt) if study.material_for(int(v)).printed]
         for v in np.unique(vt):
             m = study.material_for(int(v))
             sel = np.flatnonzero(vt == v)
@@ -64,40 +77,66 @@ class FEModel:
             if m.printed and ps is not None and not ps.solid:
                 # 3D-Druck: Wände/Deck-/Bodenlagen massiv, Kern mit Füllung. Elemente an der Grenze: Steifigkeit
                 # je Integrationspunkt; Masse, Festigkeit, Wärmeleitung und Spannungsrückrechnung anteilig.
+                from dataclasses import replace as _rep
                 from .printing import LEVELS
-                frac_x, mixed, skin_q = self.skin_layout(int(v), sel, study.build_axis, ps)
-                inf = infill_material(m, ps)
-                i_skin, i_core = len(Dm), len(Dm) + 1
-                Dm += [m.D(study.build_axis), inf.D(study.build_axis)]
+                lay = self.print_layout(int(v), sel, study, ps, printed_vols)
+                frac_x, mixed, skin_q, infill = lay["frac"], lay["mixed"], lay["skin_q"], lay["infill"]
+                pattern = lay.get("pattern") or ps.pattern
+                gc_info = lay.get("info", gc_info)
+                inf_pct = np.clip(np.round(infill), 0, 100)
+                mats = {}
+
+                def inf_mat(r, m=m, pattern=pattern):
+                    if r not in mats:
+                        mats[r] = infill_material(m, _rep(ps, infill=float(r), pattern=pattern))
+                    return mats[r]
+
+                def mix_index(sk, r, m=m):
+                    return d_index((int(v), "q", sk, r), lambda: sk / 10 * m.D(axis) + (1 - sk / 10) *
+                                   inf_mat(r).D(axis))
+
                 if len(mixed):
+                    sq = np.round(np.asarray(skin_q, dtype=float) * 10).astype(np.int64)      # Zehntel
+                    rq = np.repeat(inf_pct[mixed][:, None], sq.shape[1], axis=1).astype(np.int64)
+                    combo = sq * 1000 + rq
+                    uc, inv = np.unique(combo, return_inverse=True)
+                    lut = np.array([mix_index(int(c // 1000), int(c % 1000)) for c in uc], dtype=np.int64)
                     mixed_el.append(sel[mixed])
-                    mixed_mi.append(np.where(skin_q, i_skin, i_core))
+                    mixed_mi.append(lut[inv.reshape(combo.shape)])
                 frac = np.round(frac_x * LEVELS) / LEVELS
                 vols = self.tet_volumes[sel]
                 skin_vol += float(frac_x @ vols)
                 core_vol += float((1 - frac_x) @ vols)
+                frac_all[sel] = frac_x
+                infill_all[sel] = infill
             else:
                 frac = np.ones(sel.size)
-                inf = m
-            for lev in np.unique(frac):
-                s2 = sel[frac == lev]
+                inf_pct = np.full(sel.size, 100.0)
+
+                def inf_mat(r, m=m):
+                    return m
+            pairs = np.unique(np.column_stack([frac, inf_pct]), axis=0)
+            for lev, r in pairs:
+                s2 = sel[(frac == lev) & (inf_pct == r)]
                 a, c = float(lev), 1.0 - float(lev)
+                inf = inf_mat(r)
                 props["E"][s2] = a * m.E + c * inf.E
                 props["rho"][s2] = a * m.rho_internal + c * inf.rho_internal
                 props["k"][s2] = a * m.k + c * inf.k              # W/(m K) == mW/(mm K)
                 props["fy"][s2] = a * m.yield_strength + c * inf.yield_strength
                 props["sz"][s2] = (a * m.strength_z + c * inf.strength_z) if m.printed else 0.0
                 props["tz"][s2] = (a * m.shear_z + c * inf.shear_z) if m.printed else 0.0
-                props["mi"][s2] = len(Dm)
-                Dm.append(a * m.D(study.build_axis) + c * inf.D(study.build_axis))
+                props["mi"][s2] = d_index((int(v), "e", a, r), lambda: a * m.D(axis) + c * inf.D(axis))
         props["Dm"] = np.array(Dm)
         if mixed_el:
             props["mixed"] = np.concatenate(mixed_el)
             props["mixed_mi"] = np.ascontiguousarray(np.concatenate(mixed_mi), dtype=np.int64)
         self.print_info = None
+        self.print_fields = None
         if skin_vol + core_vol > 0:
             mass = float(props["rho"] @ self.tet_volumes) * 1000      # t -> kg
-            self.print_info = (skin_vol, core_vol, ps, mass)
+            self.print_info = (skin_vol, core_vol, ps, mass, gc_info)
+            self.print_fields = (frac_all, infill_all)
         return props
 
     @property
@@ -106,15 +145,35 @@ class FEModel:
             self._tet_vol = el.tet10_volumes(self.mesh.nodes, self.mesh.tets, el.TET4_P, el.TET4_W)
         return self._tet_vol
 
-    def skin_layout(self, vol: int, sel, axis: int, ps):
-        """Hülle/Füllung eines Körpers (zwischengespeichert je Druckrichtung und Einstellung), siehe printing."""
-        from .printing import skin_layout
+    def print_layout(self, vol: int, sel, study, ps, printed_vols):
+        """Hülle/Füllung eines Körpers: aus den Druckeinstellungen oder aus dem G-Code (zwischengespeichert)."""
         cache = self.__dict__.setdefault("_skin_cache", {})
+        axis = study.build_axis
+        if ps.gcode:
+            from .gcode import load
+            from .printing import gcode_layout
+            key = ("gcode", axis, ps.key(), tuple(printed_vols))
+            if key not in cache:
+                allp = np.flatnonzero(np.isin(self.mesh.tet_volume, printed_vols))
+                tp = load(ps.gcode)
+                lay = gcode_layout(self.mesh.nodes, self.mesh.tets[allp], axis, tp, el.TETM_P, el.TETM_W,
+                                   log=self.log)
+                g_frac = np.zeros(self.mesh.n_elements)
+                g_inf = np.zeros(self.mesh.n_elements)
+                g_frac[allp] = lay["frac"]
+                g_inf[allp] = lay["infill"]
+                cache[key] = (g_frac, g_inf, allp[lay["mixed"]], lay["skin_q"], lay["info"])
+            g_frac, g_inf, g_mixed, g_sq, info = cache[key]
+            inb = np.isin(g_mixed, sel)
+            return {"frac": g_frac[sel], "infill": g_inf[sel], "mixed": np.searchsorted(sel, g_mixed[inb]),
+                    "skin_q": g_sq[inb], "info": info, "pattern": info.get("pattern")}
+        from .printing import skin_layout
         key = (vol, axis, ps.key())
         if key not in cache:
             cache[key] = skin_layout(self.mesh.nodes, self.mesh.tets[sel], axis, ps, el.TETM_P, el.TETM_W,
                                      log=self.log)
-        return cache[key]
+        frac, mixed, skin_q = cache[key]
+        return {"frac": frac, "mixed": mixed, "skin_q": skin_q, "infill": np.full(sel.size, float(ps.infill))}
 
     def face_data(self, faces):
         """Verkettete Tri6 + Integrale fuer eine Flaechenliste."""
@@ -865,11 +924,25 @@ def solve(fe: FEModel, study: Study, thermal: Result | None = None) -> Result:
         raise SolverError(f"Unbekannte Analyseart {study.kind}")
     info = getattr(fe, "print_info", None)
     if info:
-        skin, core, ps, mass = info
+        skin, core, ps, mass, gc = info
         tot = skin + core
-        r.summary["3D-Druck"] = (f"{ps.describe()} · Hülle {100 * skin / tot:.0f} %, Füllung {100 * core / tot:.0f} % "
-                                 f"des Volumens")
+        share = f"Hülle {100 * skin / tot:.0f} %, Füllung {100 * core / tot:.0f} % des Volumens"
+        if gc:
+            r.summary["3D-Druck"] = f"G-Code {gc['name']} ({gc['describe']}) · {share}, Fülldichte Ø {gc['r_glob']:.0f} %"
+            r.summary["G-Code-Lage"] = (f"{gc['align']}, Außenwand {gc['score']:.2f} mm von der Oberfläche (Median)"
+                                        + ("  – passt NICHT zum Modell, Ergebnis unbrauchbar" if gc["score"] > 0.6
+                                           else ""))
+            m0 = next((m for m in [*study.materials.values(), study.default_material] if m.printed),
+                      study.default_material)
+            r.summary["Masse laut G-Code"] = f"{gc['vol_gcode'] * m0.rho * 1e-6:.4g} g (ohne Stützen, Schürze)"
+        else:
+            r.summary["3D-Druck"] = f"{ps.describe()} · {share}"
         r.summary["Masse gedruckt"] = f"{mass * 1000:.4g} g"
+        if fe.print_fields is not None and r.fields:
+            fr, inf = fe.print_fields
+            nod = _nodal_average(fe.mesh, np.repeat(np.column_stack([fr, inf])[:, None, :], 10, axis=1))
+            r.fields["3D-Druck: Hüllanteil"] = 100 * nod[:, 0]
+            r.fields["3D-Druck: Fülldichte"] = nod[:, 1]
     r.summary["Rechenzeit"] = f"{time.perf_counter() - t0:.2f} s"
     r.summary["Netz"] = f"{fe.mesh.n_nodes:,} Knoten, {fe.mesh.n_elements:,} Tet10-Elemente"
     return r

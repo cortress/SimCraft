@@ -178,3 +178,218 @@ def skin_layout(nodes: np.ndarray, tets: np.ndarray, build_axis: int, ps, qp: np
         log(f"3D-Druck: Rand {cls.n_samples:,} Prüfpunkte (Abstand {cls.spacing:.2f} mm), {len(mixed):,} Elemente "
             f"an der Grenze Hülle/Füllung")
     return frac, mixed, skin_q
+
+
+# ====================================================================== G-Code
+_PERM = {2: (0, 1, 2), 0: (1, 2, 0), 1: (2, 0, 1)}     # Druckrichtung -> Drucker-Z
+_ROT = ((1, 0), (0, 1), (-1, 0), (0, -1))                # Drehung um Drucker-Z in 90°-Schritten
+
+
+class GcodeField:
+    """Abgelegtes Material eines G-Codes im Druckerkoordinatensystem.
+
+    Massive Bahnen (Wände, Deck-/Bodenlagen …) sind Quader: Mittellinie × Breite (aus dem Volumen: V / (L·h)) ×
+    Schichthöhe. Ein Punkt gehört zur Hülle, wenn er in einer massiven Bahn seiner Schicht liegt (exakt, ohne
+    Raster). Füllbahnen werden als Punkte mit Volumen für die örtliche Fülldichte gespeichert.
+    """
+
+    ZS = 50.0                  # Z-Streckung für die Suche: Nachbarschichten liegen weit außerhalb des Suchradius
+
+    def __init__(self, tp):
+        from scipy.spatial import cKDTree
+        from .gcode import SOLID, SPARSE, OUTER
+        self.tp = tp
+        self.tops = tp.tops
+        bot = tp.bottoms
+        il_all = np.clip(np.searchsorted(self.tops, tp.a[:, 2] - 1e-6), 0, len(self.tops) - 1)
+        h_all = self.tops[il_all] - bot[il_all]
+        self.z0 = float(bot[il_all.min()])                        # Unterkante des Bauteils im Drucker
+        self.mid = 0.5 * (self.tops + bot)
+        sel = np.flatnonzero((tp.kind == SOLID) | (tp.kind == OUTER))
+        a, b = tp.a[sel, :2], tp.b[sel, :2]
+        d = b - a
+        Ls = np.hypot(d[:, 0], d[:, 1])
+        ok = Ls > 1e-3
+        sel, a, b, d, Ls = sel[ok], a[ok], b[ok], d[ok], Ls[ok]
+        width = np.clip(tp.vol[sel] / (Ls * h_all[sel]), 0.05, 2.0)
+        self.sa, self.sd, self.sL, self.sw = a, d / Ls[:, None], Ls, width
+        self.sil = il_all[sel]
+        # Stützpunkte entlang der Mittellinien (Abstand ≤ halbe Bahnbreite) für die Nachbarsuche
+        step = np.maximum(0.5 * width, 0.05)
+        n = np.maximum(1, np.ceil(Ls / step).astype(np.int64)) + 1
+        idx = np.repeat(np.arange(len(sel)), n)
+        start = np.repeat(np.cumsum(n) - n, n)
+        t = (np.arange(idx.size) - start) / (n[idx] - 1).clip(min=1)
+        P = a[idx] + (t * Ls[idx])[:, None] * self.sd[idx]
+        self.sid = idx
+        self.tree = cKDTree(np.column_stack([P, self.mid[self.sil[idx]] * self.ZS]))
+        self.radius = float(np.sqrt((0.5 * step.max()) ** 2 + (0.5 * width.max()) ** 2)) + 1e-6
+        sp = np.flatnonzero(tp.kind == SPARSE)
+        self.sparse_pts, self.sparse_vol = self._splat(tp.a[sp], tp.b[sp], tp.vol[sp], h_all[sp], 0, 0.5)
+        self.vol_total = float(tp.vol.sum())
+        self.vol_sparse = float(tp.vol[sp].sum())
+        out = tp.kind == OUTER
+        if not out.any():
+            out = tp.kind == SOLID
+        mid, _ = self._splat(tp.a[out], tp.b[out], tp.vol[out], h_all[out], 0, 0.5)   # gleichmäßig nach Länge
+        if len(mid) > 40000:
+            mid = mid[np.random.default_rng(0).choice(len(mid), 40000, replace=False)]
+        self.outer = mid
+
+    @staticmethod
+    def _splat(a, b, vol, h, lateral, step):
+        """Punkte entlang der Bahnen mit Volumenanteil; z = Schichtmitte. lateral > 0: zusätzlich quer über die
+        Bahnbreite im Abstand `lateral` (gleichmäßig, damit jede Rasterzelle ihren Anteil bekommt)."""
+        if not len(a):
+            return np.zeros((0, 3)), np.zeros(0)
+        d = b - a
+        L = np.linalg.norm(d[:, :2], axis=1)
+        n = np.maximum(1, np.ceil(L / step).astype(np.int64))
+        idx = np.repeat(np.arange(len(a)), n)
+        start = np.repeat(np.cumsum(n) - n, n)
+        t = (np.arange(idx.size) - start + 0.5) / n[idx]
+        P = a[idx] + t[:, None] * d[idx]
+        P[:, 2] -= 0.5 * h[idx]
+        w = vol[idx] / n[idx]
+        if lateral:
+            width = np.minimum(vol / np.maximum(L * h, 1e-9), 3.0)
+            nl = max(1, int(np.ceil(np.percentile(width, 95) / lateral)))
+            nrm = np.column_stack([-d[:, 1], d[:, 0], np.zeros(len(d))]) / np.maximum(L, 1e-9)[:, None]
+            offs = (np.arange(nl) + 0.5) / nl - 0.5
+            P = np.concatenate([P + (o * width[idx])[:, None] * nrm[idx] for o in offs])
+            w = np.tile(w / nl, nl)
+        return P, w
+
+    def solid(self, Q, k=12):
+        """1, wenn der Punkt (Druckerkoordinaten) in einer massiven Bahn liegt, sonst 0."""
+        out = np.zeros(len(Q))
+        il = np.searchsorted(self.tops, Q[:, 2])
+        ok = np.flatnonzero((Q[:, 2] > self.z0 - 1e-6) & (il < len(self.tops)))
+        if not len(ok) or not len(self.sid):
+            return out
+        il = il[ok]
+        q = Q[ok, :2]
+        _, J = self.tree.query(np.column_stack([q, self.mid[il] * self.ZS]), k=k,
+                               distance_upper_bound=self.radius, workers=-1)
+        hit = np.zeros(len(ok), dtype=bool)
+        n_s = len(self.sid)
+        for c in range(J.shape[1]):
+            j = J[:, c]
+            valid = j < n_s
+            if not valid.any():
+                break
+            r = np.flatnonzero(valid & ~hit)
+            s = self.sid[j[r]]
+            rel = q[r] - self.sa[s]
+            along = np.einsum("ij,ij->i", rel, self.sd[s])
+            perp = np.abs(rel[:, 0] * self.sd[s, 1] - rel[:, 1] * self.sd[s, 0])
+            inside = (along >= 0) & (along <= self.sL[s]) & (perp <= 0.5 * self.sw[s]) & (self.sil[s] == il[r])
+            hit[r[inside]] = True
+        out[ok] = hit
+        return out
+
+
+class _Align:
+    def __init__(self, axis, flip, rot, t):
+        self.axis, self.flip, self.rot, self.t = axis, flip, rot, t
+
+    def rotate(self, P):
+        Q = P[:, _PERM[self.axis]].copy()
+        if self.flip:
+            Q[:, 1] *= -1
+            Q[:, 2] *= -1
+        c, s = _ROT[self.rot]
+        return np.column_stack([c * Q[:, 0] - s * Q[:, 1], s * Q[:, 0] + c * Q[:, 1], Q[:, 2]])
+
+    def __call__(self, P):
+        return self.rotate(P) + self.t
+
+    def describe(self):
+        txt = [f"gedreht {90 * self.rot}°"] if self.rot else []
+        if self.flip:
+            txt.append("kopfüber")
+        return ", ".join(txt) or "wie im CAD"
+
+
+def align_gcode(field: GcodeField, nodes, corners, build_axis):
+    """Lage des Bauteils im Drucker suchen: Druckrichtung -> Z, 4 Drehungen × aufrecht/kopfüber, Verschiebung über
+    die Begrenzungsbox. Maß: mittlerer Abstand der Außenwand-Bahnen zur Bauteiloberfläche (≈ halbe Linienbreite)."""
+    from scipy.spatial import cKDTree
+    tri, nrm = _boundary(nodes, corners)
+    S, _ = _sample_surface(nodes, tri, nrm, 0.3)
+    if len(S) > 400000:
+        S = S[np.random.default_rng(1).choice(len(S), 400000, replace=False)]
+    O = field.outer
+    oc = 0.5 * (O[:, :2].min(axis=0) + O[:, :2].max(axis=0))
+    best = None
+    for flip in (False, True):
+        for rot in range(4):
+            al = _Align(build_axis, flip, rot, np.zeros(3))
+            Q = al.rotate(S)
+            qc = 0.5 * (Q[:, :2].min(axis=0) + Q[:, :2].max(axis=0))
+            al.t = np.array([oc[0] - qc[0], oc[1] - qc[1], field.z0 - Q[:, 2].min()])
+            d, _ = cKDTree(Q + al.t).query(O, workers=-1)
+            fit = float(np.minimum(d, 3.0).mean())      # Auswahl: Mittelwert sieht auch kleine Merkmale (Schrift)
+            if best is None or fit < best[0] - 1e-4:
+                best = (fit, al, float(np.median(d)), float(np.percentile(d, 90)))
+    return best[2], best[1], best[3]
+
+
+def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None):
+    """Hülle/Füllung aller gedruckten Elemente aus einem G-Code.
+
+    Rückgabe wie skin_layout, dazu 'infill' (örtliche Fülldichte in % je Element) und 'info'.
+    Hüllanteil je Punkt = Dichte der massiven Bahnen (0…1, auf Zehntel gerundet); Fülldichte je Element aus den
+    Füllbahnen in Zellen von etwa 2,5 Bahnabständen (geglättet über 3×3×3 Zellen).
+    """
+    fld = getattr(tp, "_field", None)
+    if fld is None:
+        fld = tp._field = GcodeField(tp)
+    corners = tets[:, :4]
+    score, al, p90 = align_gcode(fld, nodes, corners, build_axis)
+    ne = len(tets)
+    s11 = np.round(fld.solid(al(_points(nodes, corners, BARY))) * 10).reshape(ne, len(BARY)) / 10
+    frac = s11.mean(axis=1)
+    mixed = np.flatnonzero(s11.min(axis=1) != s11.max(axis=1))
+    bq = np.column_stack([1 - qp.sum(axis=1), qp])
+    skin_q = np.empty((len(mixed), len(qp)))
+    for c in range(0, len(mixed), 20000):
+        m = mixed[c:c + 20000]
+        skin_q[c:c + len(m)] = np.round(fld.solid(al(_points(nodes, corners[m], bq))) * 10).reshape(len(m), -1) / 10
+    w = qw / qw.sum()
+    frac[mixed] = skin_q @ w
+    # örtliche Fülldichte
+    X = nodes[corners]
+    vol = np.abs(np.einsum("ij,ij->i", np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), X[:, 3] - X[:, 0])) / 6
+    core = vol * (1 - frac)
+    meta = tp.meta
+    r_glob = fld.vol_sparse / max(core.sum(), 1e-9)
+    if meta.get("density") is not None and r_glob <= 0:
+        r_glob = meta["density"] / 100
+    R = float(np.clip(2.5 * 0.45 / max(r_glob, 0.05), 2.0, 8.0))
+    C = al(X.mean(axis=1))
+    lo = np.minimum(C.min(axis=0), fld.sparse_pts.min(axis=0) if len(fld.sparse_pts) else C.min(axis=0)) - R
+    hi = np.maximum(C.max(axis=0), fld.sparse_pts.max(axis=0) if len(fld.sparse_pts) else C.max(axis=0)) + R
+    shape = tuple(int(np.ceil((hi[i] - lo[i]) / R)) + 1 for i in range(3))
+
+    def cell(P):
+        I = np.floor((P - lo) / R).astype(np.int64)
+        I = np.clip(I, 0, np.array(shape) - 1)
+        return (I[:, 0] * shape[1] + I[:, 1]) * shape[2] + I[:, 2]
+
+    n_cells = shape[0] * shape[1] * shape[2]
+    num = np.bincount(cell(fld.sparse_pts), weights=fld.sparse_vol, minlength=n_cells).reshape(shape) \
+        if len(fld.sparse_pts) else np.zeros(shape)
+    den = np.bincount(cell(C), weights=core, minlength=n_cells).reshape(shape)
+    from scipy.ndimage import uniform_filter
+    numf, denf = uniform_filter(num, 3, mode="constant"), uniform_filter(den, 3, mode="constant")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rr = np.where(denf > 0.05 * R ** 3 / 27, numf / denf, r_glob)
+    infill = np.clip(rr.ravel()[cell(C)], 0.0, 1.0) * 100
+    info = {"score": score, "p90": p90, "align": al.describe(), "r_glob": 100 * r_glob, "cell": R,
+            "vol_gcode": fld.vol_total, "name": tp.name, "describe": tp.describe(),
+            "pattern": meta.get("pattern")}
+    if log:
+        log(f"G-Code {tp.name}: Lage {al.describe()}, Abstand Außenwand–Oberfläche Median {score:.2f} mm "
+            f"(90 % < {p90:.2f} mm); Hülle {100 * (frac @ vol) / vol.sum():.0f} %, Füllung Ø {100 * r_glob:.0f} %")
+    return {"frac": frac, "mixed": mixed, "skin_q": skin_q, "infill": infill, "info": info}

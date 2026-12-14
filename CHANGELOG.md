@@ -17,6 +17,19 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - Ältere Projekte ohne Druckeinstellungen rechnen wie bisher massiv (100 %); neue Studien starten mit 0,8 mm Wand,
   15 % Gyroid, 5/3 Lagen à 0,2 mm.
 
+**G-Code statt Einstellungen**
+- *Druckeinstellungen › G-Code laden*: Die echten Bahnen aus PrusaSlicer, OrcaSlicer, Bambu Studio oder Cura
+  (Kommentare `;TYPE:` / `; FEATURE:`) bestimmen Wände, Deck-/Bodenlagen und die örtliche Fülldichte.
+  Schürze, Rand, Stützen und Reinigungsturm zählen nicht. G0/G1, G2/G3-Bögen, M82/M83, G92, G90/G91.
+- Lage im Drucker automatisch: Druckrichtung → Drucker-Z, 4 Drehungen × aufrecht/kopfüber, Verschiebung über die
+  Begrenzungsbox, Maß = Abstand der Außenwand zur Bauteiloberfläche. Die Zusammenfassung zeigt die Lage, den Abstand
+  (≈ halbe Linienbreite, wenn es passt) und warnt ab 0,6 mm.
+- Ein Punkt zählt zur Hülle, wenn er in einer massiven Bahn liegt (Quader aus Mittellinie, Breite aus dem Volumen,
+  Schichthöhe). Füllmuster aus dem Kopf oder aus den Bahnen erkannt (Cura schreibt den Standard nicht hin).
+- Neue Ergebnisfelder *3D-Druck: Hüllanteil* und *3D-Druck: Fülldichte*; Zusammenfassung mit Masse laut G-Code.
+- Test `gcode_test.py`: Volumen exakt, Hülle im Netz 1,3 %, Füllung 0,9 %, EA 0,8 %, Masse 0,8 %. Echter
+  Cura-Kalibrierwürfel: Hülle 3009 statt 3044 mm³ (Überlappung), Füllung 1479 statt 1473 mm³.
+
 ## 0.5.1 – 2026-12-14 (nicht als eigenes Release veröffentlicht, enthalten in 0.6.0)
 
 - Schrift im 3D-Fenster (Farbskala, Titel, Legende, Min/Max) ist wieder scharf. Kantenglättung jetzt MSAA statt SSAA;

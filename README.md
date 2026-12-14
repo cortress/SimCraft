@@ -48,6 +48,10 @@ transversal isotrop: in der Layer-Ebene gilt E, quer dazu das kleinere E_z.
   Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung. Die Zusammenfassung zeigt den Anteil Hülle/Füllung
   und die gedruckte Masse. Die Füllung ist mit Richtwerten je Muster gerechnet (Gyroid ≈ ρ^1,6, Gitter/Dreiecke in
   der Ebene ≈ 0,4·ρ bzw. ρ/3, quer ρ) – echte Füllungen streuen; Hülle und Wände sind meist maßgebend.
+- **G-Code laden** (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura): Dann zählen die echten Bahnen, also Wände, Lagen und die
+  örtliche Fülldichte. SimCraft sucht die Lage des Teils im Drucker selbst; die Zusammenfassung zeigt, wie gut der
+  G-Code zum Modell passt („G-Code-Lage“, Abstand ≈ halbe Linienbreite = passt). Ergebnisfelder *3D-Druck: Hüllanteil*
+  und *Fülldichte* zeigen, wo Wand und Füllung liegen. Im Slicer müssen die Bahn-Kommentare an sein (Standard).
 - Ergebnisse: *Layer: Normalspannung (quer)*, *Layer: Schubspannung*, *Layer: Sicherheitsfaktor*, *Sicherheitsfaktor gesamt*
   (Minimum aus Layerhaftung und Festigkeit in der Layer-Ebene, rot = kritisch).
 - Kriterium: (σ⊥/R_z)² + (τ/T_z)² = 1 bei Versagen; Druck quer zu den Layern zählt nicht.
