@@ -3284,6 +3284,18 @@ class MainWindow(QMainWindow):
             scale = {0: 0.06 * diag / mx, 1: 0.0, 2: 1.0, 3: 10.0, 4: 100.0, 5: 1000.0}[self.cmb_scale.currentIndex()]
             if self.cmb_scale.currentIndex() == 0 and r.kind == STATIC:
                 self.cmb_scale.setToolTip(f"Faktor {scale:.3g}")
+        note = None
+        if r.kind == STATIC and scale and self.cmb_scale.currentIndex() != 0 and scale * mx > 0.05 * diag:
+            # lineare Rechnung verschiebt geradlinig statt auf einem Bogen: große Verschiebungen "dehnen" das Teil
+            rel = 100 * mx / diag
+            if scale == 1.0:
+                note = (f"Lineare Rechnung: Verformung {rel:.0f} % der Bauteilgröße.\n"
+                        "Dafür ist die 1:1-Form verzerrt\n(das Teil scheint sich zu dehnen).")
+            else:
+                note = f"{scale:g}-fach überhöht: Form verzerrt, nur zur Anschauung."
+            sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
+            if sfk in r.fields and float(r.fields[sfk].min()) < 1.0 and scale == 1.0:
+                note += f"\nVersagen rechnerisch schon bei {100 * float(r.fields[sfk].min()):.0f} % der Last."
         u = unit_for(name, r.kind)
         title = f"{name} [{u}]" if u else name
         if r.kind == MODAL:
@@ -3299,7 +3311,7 @@ class MainWindow(QMainWindow):
                                 show_undeformed=self.chk_undeformed.isChecked(),
                                 banded=self.chk_banded.isChecked(), show_edges=self.chk_redges.isChecked(),
                                 reset_camera=reset_camera, clim=clim, cmap=cmap,
-                                scaling=scaling, anim="osc" if r.kind == MODAL else "load")
+                                scaling=scaling, anim="osc" if r.kind == MODAL else "load", note=note)
         self._draw_result_connectors(r)
         self.timeline.setEnabled(self.viewer.can_animate())
         self._on_anim_frame(1.0)

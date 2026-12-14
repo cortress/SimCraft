@@ -222,7 +222,7 @@ class Viewer(QObject):
     def show_result(self, scalars: np.ndarray, title: str, disp: np.ndarray | None = None,
                     scale: float = 0.0, show_undeformed: bool = False, banded: bool = True,
                     clim=None, show_edges=False, reset_camera=False, label_extrema=True, cmap=None,
-                    scaling="none", anim="load"):
+                    scaling="none", anim="load", note=None):
         """scaling: wie sich der Wert mit dem Lastfaktor aendert ("linear", "inverse", "none");
         anim: "load" (0 -> volle Last) oder "osc" (Eigenform schwingt)."""
         r = self._result
@@ -260,6 +260,8 @@ class Viewer(QObject):
                                  position_x=0.89, position_y=0.08, width=0.05, height=0.74,
                                  title_font_size=1, label_font_size=12, n_labels=7, shadow=False))
         self.plotter.add_text(title, position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
+        if note:                                     # Hinweis zur Darstellung (z. B. lineare Rechnung, große Verformung)
+            self.plotter.add_text(note, position="upper_left", font_size=11, color="#E8A33D", name="note")
         if show_undeformed and disp is not None and scale:
             ref = _polydata(r["X"], r["tris"])
             self.plotter.add_mesh(ref.extract_feature_edges(30), color="#9aa3ad", opacity=0.6,

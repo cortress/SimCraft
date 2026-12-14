@@ -16,6 +16,9 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 - Geprüft mit einem Bambu-Teil des Nutzers (ABS, 400 Schichten, 104 × 104 × 80 mm): Außenwand 0,21 mm von der
   Oberfläche (= halbe Linienbreite 0,42), Masse 105,4 g gegen 106,9 g laut G-Code (Überlappung zählt nicht doppelt).
 - Langer G-Code-Dateiname verbreitert das Panel nicht mehr.
+- 3D-Ansicht: Bei maßstäblicher (1:1) oder überhöhter Verformung über 5 % der Bauteilgröße erklärt ein Hinweis, dass
+  die lineare Rechnung die Form verzerrt (Punkte wandern geradlinig statt auf einem Bogen, das Teil scheint zu
+  wachsen), und ab wann das Teil rechnerisch versagt.
 - **3D-Druck in allen Analysearten geprüft:**
   - Wärmedehnung: Die Last wird an den Grenzen Hülle/Füllung je Integrationspunkt gerechnet wie die Steifigkeit.
     Vorher erzeugte freie Wärmedehnung Scheinspannungen (16 MPa bei 40 K an einem PLA-Stab, jetzt 0).
