@@ -3,6 +3,19 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.8.0 – 2026-12-14
+
+- **Automatische Updates:** Die EXE prüft beim Start (nach 4 s, im Hintergrund) das neueste Release auf GitHub
+  (`cortress/SimCraft`, öffentlich, ohne Anmeldung). Ist es neuer, lädt sie das ZIP in `_update` im Programmordner,
+  prüft Größe und SHA-256 und entpackt es. Oben rechts erscheint „Update x.y.z – neu starten“; sonst wird das Update
+  beim Beenden eingespielt. Ein Hilfsskript tauscht nach dem Beenden `SimCraft.exe`, `_internal`, `samples`, `su2`
+  und `README.md` per Umbenennen (Sekunden), leert den Numba-Cache und startet neu. `settings.json` und eigene
+  Dateien bleiben; bei einem Fehler (Datei gesperrt) stellt es den alten Stand wieder her (`_update\update.log`).
+- Datei-Menü: „Nach Updates suchen …“ und „Beim Start automatisch aktualisieren“ (abschaltbar).
+- Kein Schreibrecht im Programmordner oder zu wenig Speicher: kein Update, Hinweis bei der manuellen Suche.
+- Test `src/tests/updater_test.py` (kleines Test-Release, Austausch, Rückfall); Selbsttest der EXE prüft HTTPS.
+- Repo heißt jetzt `cortress/SimCraft`.
+
 ## 0.7.0 – 2026-12-14
 
 - **Große Verformung (geometrisch nichtlinear)** als Option der Statik („Rechnung“ → Häkchen). Total-Lagrange,

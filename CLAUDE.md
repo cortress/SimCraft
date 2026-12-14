@@ -30,6 +30,8 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
   EXE ein weiteres VTK-Modul: in `build/vtk_modules.txt` eintragen und mit `build\vtk_check.py <test>` prüfen.
 - STL-Import: `src/tests/stl_test.py`; die EXE prüft STL im Selbsttest (`--selftest`).
 - 3D-Druck: Druckeinstellungen/G-Code in `printing.py`, `gcode.py`; Tests `validate.py` (6b–6g) und `gcode_test.py`.
+- Updater: `updater.py` (GitHub-Releases, Austausch nach dem Beenden); Test `src/tests/updater_test.py`. Zum
+  Testen `SIMCRAFT_FAKE_VERSION` (ältere Version vortäuschen) und `SIMCRAFT_UPDATE_DIR` (Testordner).
 - Große Verformung: `solver._NonlinearStatic`, Kernel `elements.tet10_nl_batch`; Test `validate.py` 10 (Elastica).
 - SU2-Konfiguration: Pfade mit `/` (`\` ist dort Zeilenfortsetzung). Fortschritt aus `history.csv` lesen, nicht aus
   der Bildschirmausgabe (in der Pipe blockweise gepuffert).

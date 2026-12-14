@@ -51,7 +51,8 @@ a = Analysis(
     datas=datas,
     hiddenimports=["pyvistaqt", "qtpy", "vtkmodules.qt.QVTKRenderWindowInteractor",
                    "scipy.sparse.linalg", "pypardiso", "meshio",
-                   "simcraft.gui.main_window", "simcraft.solver", "simcraft.elements", "simcraft.assembly"]
+                   "simcraft.gui.main_window", "simcraft.solver", "simcraft.elements", "simcraft.assembly",
+                   "simcraft.updater"]
                   + ["vtkmodules." + m for m in vtk_used],
     excludes=excl,
     module_collection_mode={"simcraft": "py"},   # Quelltext mitliefern -> Numba-Cache funktioniert

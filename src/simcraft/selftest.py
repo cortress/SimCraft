@@ -128,6 +128,16 @@ def run(out_path: str) -> bool:
         r = solve(FEModel(m, log=lambda s: None), st)
         chk("Große Verformung v/L", -r.fields["Verschiebung Z"][np.isclose(m.nodes[:, 0], 100.0)].mean() / 100,
             0.49346, 0.03)
+        # Updater: HTTPS muss in der EXE gehen (Zertifikate aus Windows); ohne Netz kein Fehler
+        import ssl
+        from . import updater
+        ssl.create_default_context()
+        chk("Updater Versionsvergleich", float(updater.parse_version("v0.10.2") > updater.parse_version("0.9.12")), 1.0, 0)
+        try:
+            info = updater.check(timeout=5)
+            log(f"Update-Prüfung: {'neuer: ' + info['version'] if info else 'aktuell'}")
+        except Exception as ex:  # noqa: BLE001
+            log(f"Update-Prüfung ohne Netz: {type(ex).__name__}")
         log(f"Gesamtzeit: {time.perf_counter() - t:.1f} s")
     except Exception as ex:  # noqa: BLE001
         import traceback

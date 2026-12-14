@@ -48,6 +48,8 @@ transversal isotrop: in der Layer-Ebene gilt E, quer dazu das kleinere E_z.
   Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung. Die Zusammenfassung zeigt den Anteil Hülle/Füllung
   und die gedruckte Masse. Die Füllung ist mit Richtwerten je Muster gerechnet (Gyroid ≈ ρ^1,6, Gitter/Dreiecke in
   der Ebene ≈ 0,4·ρ bzw. ρ/3, quer ρ) – echte Füllungen streuen; Hülle und Wände sind meist maßgebend.
+- **Automatische Updates:** Beim Start sucht SimCraft nach einer neuen Version, lädt sie im Hintergrund und
+  installiert sie beim Neustart (Datei › Beim Start automatisch aktualisieren).
 - **Große Verformung** (Statik, Häkchen): für weiche oder dünne Teile wie Clips und Schnapphaken; die Last wird in
   Stufen aufgebracht und folgt der Drehung des Teils.
 - **G-Code laden** (PrusaSlicer, OrcaSlicer, Bambu Studio auch als `.gcode.3mf`, Cura): Dann zählen die echten Bahnen,

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 import sys
 
-from .. import __version__
+from .. import __version__, settings
 from .. import interpret
 from .. import project as proj
 from .. import geometry as geom
@@ -232,6 +232,9 @@ class MainWindow(QMainWindow):
         self._refresh_study()
         self._set_status("Bereit – CAD-Datei öffnen")
         self.log(f"SimCraft {__version__} – {os.cpu_count()} logische Prozessoren verfügbar")
+        from .. import updater
+        if updater.frozen() and settings.get("auto_update", True):
+            QTimer.singleShot(4000, self._check_update)
         cli = find_solidcraft_cli()
         self.log(f"SolidCraft-CLI: {cli or 'nicht gefunden (Datei › Pfad zu SolidCraft)'}")
         # Numba-Kernel im Hintergrund vorkompilieren (beim allerersten Start ~20 s, sonst < 1 s)
@@ -337,6 +340,12 @@ class MainWindow(QMainWindow):
         m.addAction(".simcraft-Dateien mit SimCraft öffnen", self.register_file_type)
         m.addAction("Pfad zu SolidCraft festlegen …", self.set_solidcraft_path)
         m.addSeparator()
+        m.addAction("Nach Updates suchen …", lambda: self._check_update(manual=True))
+        self.act_auto_update = m.addAction("Beim Start automatisch aktualisieren")
+        self.act_auto_update.setCheckable(True)
+        self.act_auto_update.setChecked(bool(settings.get("auto_update", True)))
+        self.act_auto_update.toggled.connect(lambda on: settings.set("auto_update", on))
+        m.addSeparator()
         m.addAction("Über SimCraft", self.about)
         fm.setMenu(m)
         l.addWidget(fm)
@@ -367,6 +376,13 @@ class MainWindow(QMainWindow):
         cores = QLabel(f"{os.cpu_count()} Threads")
         cores.setProperty("class", "badge")
         l.addWidget(cores)
+        self.btn_update = QPushButton()           # Update: lädt im Hintergrund, dann „jetzt neu starten“
+        self.btn_update.setObjectName("primary")
+        self.btn_update.setCursor(Qt.PointingHandCursor)
+        self.btn_update.setFocusPolicy(Qt.NoFocus)
+        self.btn_update.clicked.connect(self._restart_for_update)
+        self.btn_update.hide()
+        l.addWidget(self.btn_update)
         ver = QLabel(f"v{__version__}")
         ver.setObjectName("version")
         l.addWidget(ver)
@@ -3474,7 +3490,99 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             if QMessageBox.question(self, "Beenden", "Berechnung läuft noch. Trotzdem beenden?") != QMessageBox.Yes:
                 e.ignore()
+                self._update_restart = False
                 return
             self.worker.terminate()
+        if getattr(self, "_update_src", None):           # geladenes Update beim Beenden einspielen
+            from .. import updater
+            try:
+                updater.launch_install(self._update_src, restart=getattr(self, "_update_restart", False))
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"Update konnte nicht gestartet werden: {ex}")
         self.viewer.close()
         super().closeEvent(e)
+
+    # ------------------------------------------------------------ Updates
+    def _check_update(self, manual=False):
+        """Neuestes Release prüfen; in der EXE im Hintergrund laden und entpacken, dann Knopf „neu starten“."""
+        from .. import updater
+        if getattr(self, "_upd_worker", None) and self._upd_worker.isRunning():
+            return
+        if getattr(self, "_update_src", None):
+            if manual:
+                self._restart_for_update()
+            return
+        ok, why = updater.can_install()
+        if manual and not ok and not updater.frozen():
+            why = ""                                    # Quellcode: nur prüfen
+        holder = {}
+
+        def job(log):
+            try:
+                updater.cleanup()
+            except OSError:
+                pass
+            rd = updater.ready() if ok else None
+            if rd:
+                return {"ready": rd["src"], "version": rd["version"]}
+            info = updater.check()
+            if info is None or not ok:
+                return {"info": info}
+            w = holder["w"]
+            zp = updater.download(info, lambda g, n: w.progress.emit((info["version"], g, n)))
+            return {"ready": updater.stage(zp, info), "version": info["version"]}
+
+        w = Worker(job)
+        holder["w"] = w
+        self._upd_worker = w
+
+        def prog(t):
+            ver, g, n = t
+            self.btn_update.setText(f"Update {ver}: {100 * g / max(n, 1):.0f} %")
+            self.btn_update.setEnabled(False)
+            self.btn_update.show()
+
+        def done(r):
+            if r.get("ready"):
+                self._update_src = r["ready"]
+                self.btn_update.setText(f"Update {r['version']} – neu starten")
+                self.btn_update.setToolTip("Jetzt neu starten und installieren. Sonst wird das Update beim Beenden "
+                                           "eingespielt.")
+                self.btn_update.setEnabled(True)
+                self.btn_update.show()
+                self.log(f"Update auf SimCraft {r['version']} bereit (wird beim Beenden installiert)")
+                if manual:
+                    self._restart_for_update()
+                return
+            self.btn_update.hide()
+            info = r.get("info")
+            if not manual:
+                return
+            if info is None:
+                QMessageBox.information(self, "Updates", f"SimCraft {__version__} ist die neueste Version.")
+            else:
+                QMessageBox.information(self, "Updates", f"SimCraft {info['version']} ist verfügbar.<br>"
+                                        + (why or "Automatisch installieren geht nur in der EXE.")
+                                        + f"<br><a href='{info['html_url']}'>{info['html_url']}</a>")
+
+        def failed(msg):
+            self.btn_update.hide()
+            self.log(f"Update-Prüfung fehlgeschlagen: {msg.splitlines()[-1] if msg else ''}")
+            if manual:
+                QMessageBox.warning(self, "Updates", f"Keine Verbindung zu GitHub oder Update fehlgeschlagen:<br>"
+                                    f"{(msg.splitlines() or [''])[-1]}")
+
+        w.progress.connect(prog)
+        w.done.connect(done)
+        w.failed.connect(failed)
+        w.start()
+
+    def _restart_for_update(self):
+        if not getattr(self, "_update_src", None):
+            return
+        if QMessageBox.question(self, "Update installieren",
+                                "SimCraft jetzt beenden, das Update installieren und neu starten?<br>"
+                                "Nicht gespeicherte Änderungen am Projekt gehen verloren.") != QMessageBox.Yes:
+            return
+        self._update_restart = True
+        self.close()
