@@ -218,7 +218,7 @@ bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 **Umbenennung FEMSim → SimCraft**
 - Paket `src/femsim` → `src/simcraft`, `femsim_app.py` → `simcraft_app.py`, `build/femsim.spec` → `build/simcraft.spec`,
   EXE `dist\SimCraft\SimCraft.exe`, App-ID `SimCraft.SimCraft`, Einstellungen unter `%APPDATA%\SimCraft`.
-- GitHub-Repo heißt weiterhin `cortress/FEMSim` (Umbenennen nur auf github.com möglich).
+- GitHub-Repo heißt weiterhin `cortress/SimCraft` (Umbenennen nur auf github.com möglich).
 
 **Projektdatei `.simcraft`** (`src/simcraft/project.py`)
 - ZIP mit `project.json` (Studien, Lasten, Werkstoffe, Netz) und `cad/<datei>` – das CAD ist eingebettet,

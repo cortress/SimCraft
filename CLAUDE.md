@@ -7,7 +7,7 @@ nächstes großes Vorhaben: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
 ## Umgebung
 - Python nur das portable: `_tools\python\python.exe` (fehlt es: `build\setup.ps1`). Kein System-Python verwenden.
 - Git: `_tools\git\cmd\git.exe`, falls kein Git installiert ist. Für Push mit PortableGit `$env:GCM_INTERACTIVE="auto"`.
-- Repo: https://github.com/cortress/FEMSim (privat). Commit-Autor: cortress <cortress@users.noreply.github.com>.
+- Repo: https://github.com/cortress/SimCraft (öffentlich, bis 2026-12 „FEMSim“). Commit-Autor: cortress <cortress@users.noreply.github.com>.
 
 ## Regeln
 - `.py`-Dateien **nie** mit PowerShell `Get-Content`/`Set-Content` schreiben (PS 5.1 zerstört UTF-8). Edit-Werkzeug

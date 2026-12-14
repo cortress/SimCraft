@@ -6,8 +6,8 @@ Build, Release, Konventionen und die bisher getroffenen Entscheidungen.
 ## 1. Auf einem neuen Rechner einrichten
 
 ```powershell
-git clone https://github.com/cortress/FEMSim.git
-cd FEMSim
+git clone https://github.com/cortress/SimCraft.git
+cd SimCraft
 powershell -ExecutionPolicy Bypass -File build\setup.ps1      # portables Python 3.12.8 + Pakete nach _tools\python
 _tools\python\python.exe src\tests\validate.py                # muss "ALLE TESTS BESTANDEN" melden
 _tools\python\python.exe src\simcraft_app.py                  # Programm aus dem Quellcode starten

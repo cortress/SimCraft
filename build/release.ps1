@@ -8,7 +8,7 @@ Set-Location $root
 $git = Join-Path $root "_tools\git\cmd\git.exe"
 if (-not (Test-Path $git)) { $git = "git" }
 $env:GCM_INTERACTIVE = "auto"
-$repo = "cortress/FEMSim"
+$repo = "cortress/SimCraft"
 
 $ver = (Select-String "src\simcraft\__init__.py" -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
 $tag = "v$ver"
