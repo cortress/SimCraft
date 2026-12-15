@@ -69,6 +69,7 @@ class FlowResult:
     cd_band: float = 0.0                 # Schwankung von c_W im Mittelungsfenster [± %]
     rho: float = 0.0                     # Dichte [kg/m³]
     warnings: list = field(default_factory=list)
+    solver: str = "SU2"                    # SU2 oder OpenFOAM (Zusatzpaket)
 
     def save(self, path=None):
         with open(path or os.path.join(self.case_dir, "result.json"), "w", encoding="utf-8") as f:
@@ -77,7 +78,9 @@ class FlowResult:
     @staticmethod
     def load(path) -> "FlowResult":
         with open(path, encoding="utf-8") as f:
-            return FlowResult(**json.load(f))
+            d = json.load(f)
+        known = set(FlowResult.__dataclass_fields__)
+        return FlowResult(**{k: v for k, v in d.items() if k in known})
 
     @property
     def zeta(self) -> float:
@@ -126,7 +129,7 @@ class FlowResult:
         """Kennwerte als (Name, Wert) für die Wertetabelle."""
         rows = []
         state = "abgebrochen" if self.stopped else ("konvergiert" if self.converged else "nicht konvergiert")
-        rows.append(("Rechnung", f"{self.iterations} Iterationen, {state} ({self.seconds:.0f} s)"))
+        rows.append(("Rechnung", f"{self.solver}: {self.iterations} Iterationen, {state} ({self.seconds:.0f} s)"))
         rows.append(("Strömung", f"{'turbulent (SST)' if self.turbulent else 'laminar'}, "
                      f"Re = {grp(self.Re)}"))
         if self.kind == AERO:
@@ -421,7 +424,11 @@ def _start_stage(case, cfg, iters, log, stop, on_row, threads, on_line):
 
 def solve(study: Study, dom: FlowDomain, fmesh: FlowMesh, log=print, progress=None, stop=None,
           threads=None) -> FlowResult:
-    """Rechnet die Strömung im Netzordner (Unterordner `solve`) und wertet aus."""
+    """Rechnet die Strömung im Netzordner (Unterordner `solve`) und wertet aus. Löser: SU2, oder OpenFOAM
+    (Zusatzpaket), wenn die Studie es verlangt bzw. bei Austritt ins Freie (openfoam.wanted)."""
+    from . import openfoam
+    if openfoam.wanted(study):
+        return openfoam.solve(study, dom, fmesh, log=log, progress=progress, stop=stop)
     t0 = time.time()
     case = os.path.join(os.path.dirname(fmesh.su2), "solve")
     os.makedirs(case, exist_ok=True)
@@ -498,7 +505,8 @@ def _plane_pressure(P, p, c0, n, R, L=0.0):
     return None
 
 
-def evaluate(res: FlowResult, study: Study, dom: FlowDomain, fmesh: FlowMesh, cfg: dict, averaged=False):
+def evaluate(res: FlowResult, study: Study, dom: FlowDomain, fmesh: FlowMesh, cfg: dict, averaged=False,
+             converged: bool | None = None, solver_log: str = "su2.log"):
     """Kennwerte aus history.csv und restart.csv. averaged: c_W statistisch eingeschwungen (Kräfte gemittelt)."""
     h = su2.read_csv(os.path.join(res.case_dir, "history.csv"))
     hs = os.path.join(res.case_dir, "history_start.csv")
@@ -510,8 +518,10 @@ def evaluate(res: FlowResult, study: Study, dom: FlowDomain, fmesh: FlowMesh, cf
     res.history = {"iter": h["Inner_Iter"].tolist(), "rms_p": h["rms[P]"].tolist()}
     if "CD" in h:
         res.history["cd"] = h["CD"].tolist()
-    log_txt = open(os.path.join(res.case_dir, "su2.log"), encoding="utf-8", errors="replace").read()
-    res.converged = averaged or "All convergence criteria satisfied" in log_txt
+    if converged is None:
+        log_txt = open(os.path.join(res.case_dir, solver_log), encoding="utf-8", errors="replace").read()
+        converged = "All convergence criteria satisfied" in log_txt
+    res.converged = averaged or converged
     if not res.converged and not res.stopped:
         res.warnings.append(f"Nach {res.iterations} Iterationen nicht konvergiert – Ergebnis unsicher. "
                             "Mehr Iterationen oder feineres Netz.")

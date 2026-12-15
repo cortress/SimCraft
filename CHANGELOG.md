@@ -3,6 +3,31 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.10.0 – 2026-12-15
+
+- **Zusatzpakete:** Große, nicht von allen gebrauchte Programme lädt SimCraft erst bei Bedarf von GitHub
+  (Datei › Einstellungen › Zusatzpakete: Installieren / Aktualisieren / Entfernen mit Fortschritt). Eigenes
+  GitHub-Release je Paket (Vorabversion, Tag `addon-<id>-<version>`), Größe und SHA-256 geprüft, nur Pfade im
+  Paketordner, Austausch atomar über `.new`/`.old`. Ordner `addons` neben der EXE; Updates lassen ihn stehen.
+  `simcraft/addons.py`, `gui/addons_ui.py`, Test `tests/addons_test.py`.
+- **OpenFOAM als zweiter Strömungslöser (Zusatzpaket, 50 MB Download):** rechnet Düsen und Sprinkler mit Austritt
+  ins Freie, an denen SU2 nicht konvergiert (Sprinkler 2 l/min: Massenbilanz 0,00 % statt 66 % daneben).
+  Druckrand mit Rückströmung (`totalPressure`), Volumenstrom exakt (`flowRateInletVelocity`), Polyedernetz um die
+  Knoten (polyDualMesh, auf Tetraedern sonst 18 % zu viel Wandreibung), zweistufig robust → genau. Ergebnis in
+  SU2-Form, Auswertung, Felder und Anzeige bleiben gleich. Ein Prozessorkern (MS-MPI bräuchte Adminrechte).
+- Karte Strömung: **Löser** automatisch / SU2 / OpenFOAM. Automatisch = OpenFOAM bei Austritt ins Freie, wenn
+  installiert; ohne Paket empfiehlt SimCraft es einmal. Umströmung rechnet immer SU2. Kennwertetabelle nennt den Löser.
+- Paketbau `build/make_addon_openfoam.py` (aus dem offiziellen Windows-Installer, ohne ihn auszuführen; 65 von
+  414 Dateien, 209 MB statt 650 MB), Upload `build/release_addon.ps1`. Bericht `docs/cfd/OPENFOAM.md`.
+- Konvergenz bei OpenFOAM auch über den Kennwert: Einlassdruck 100 Iterationen auf 0,2 % fest (Residuen bleiben bei
+  Strahlen ins Freie bei 10⁻⁵ stehen).
+- Tests: `cfd_run_test.py rohr_of` (Hagen-Poiseuille 1,85 %, Netz mittel), `duese_frei_of` (Massenbilanz 0,00 %;
+  Ausflusszahl grob 0,82, mittel 0,87, erwartet ~0,9 – KI-26). `duese_frei` (SU2) prüft jetzt, dass das nicht
+  konvergierte Ergebnis als unbrauchbar gekennzeichnet wird (war schon in 0.9.0 89 % daneben).
+- Empfehlungen in der Karte Strömung: Überschriften jetzt auch auf Englisch.
+- Lizenzen: `LICENSES.md` Abschnitt „Optional add-ons“ (OpenFOAM GPL-3.0 mit Quellcode-Link, GCC-Laufzeit,
+  winpthreads, zlib, Scotch, METIS; MS-MPI nicht enthalten). `CONTRIBUTING.md`/`AGENTS.md`: Zusatzpakete.
+
 ## 0.9.0 – 2026-12-14
 
 - **Englische Oberfläche:** Datei › Einstellungen › Sprache (Automatisch nach Windows-Sprache, Deutsch, English).

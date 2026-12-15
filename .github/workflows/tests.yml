@@ -34,3 +34,6 @@ jobs:
       - name: Updater
         working-directory: src
         run: python tests/updater_test.py
+      - name: Add-ons
+        working-directory: src
+        run: python tests/addons_test.py

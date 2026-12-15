@@ -38,7 +38,13 @@ Diese Datei ergänzt sie um die Arbeitsweise mit dem Maintainer.
 - Sprachen: Texte im Code deutsch, Englisch in `src/simcraft/locale/en.json` (`i18n.py` übersetzt an der
   Qt-Grenze). Neue Texte dort eintragen, `build\i18n_check.py` muss 0 melden; Oberfläche auf Deutsch und Englisch
   prüfen (`i18n.init("en"); i18n.install_qt()` vor dem Import von `main_window`). Tests laufen auf Deutsch.
-- Einstellungen: `gui/settings_dialog.py` (Sprache, Design, Projektion, Threads, Updates, SolidCraft-Pfad).
+- Einstellungen: `gui/settings_dialog.py` (Sprache, Design, Projektion, Threads, Updates, Zusatzpakete,
+  SolidCraft-Pfad).
+- Zusatzpakete: `addons.py` (Download aus eigenem GitHub-Release, Tag `addon-<id>-<ver>`, Vorabversion), Oberfläche
+  `gui/addons_ui.py`, Test `addons_test.py` (`SIMCRAFT_ADDON_INDEX` statt GitHub). OpenFOAM: Paket bauen mit
+  `build\make_addon_openfoam.py <Installer>` (installiert nach `src\addons\openfoam` und packt `dist\addons\*.zip`),
+  hochladen mit `build\release_addon.ps1 -Id openfoam` (nur mit Zustimmung). Löser `cfd/openfoam.py`, Bericht
+  `docs/cfd/OPENFOAM.md`.
 - Neue Abhängigkeiten in `LICENSES.md` eintragen (nur GPL-3.0-kompatibel).
 - Updater: `updater.py` (GitHub-Releases, Austausch nach dem Beenden); Test `src/tests/updater_test.py`. Zum
   Testen `SIMCRAFT_FAKE_VERSION` (ältere Version vortäuschen) und `SIMCRAFT_UPDATE_DIR` (Testordner).

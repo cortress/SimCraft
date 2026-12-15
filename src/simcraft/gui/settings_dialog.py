@@ -78,6 +78,11 @@ class SettingsDialog(QDialog):
         f.addWidget(b, 0, Qt.AlignLeft)
         v.addWidget(g)
 
+        # ---- Zusatzpakete (z. B. OpenFOAM)
+        from .addons_ui import AddonsBox
+        self.addons_box = AddonsBox()
+        v.addWidget(self.addons_box)
+
         # ---- Programme und Dateien
         g = QGroupBox("Programme und Dateien")
         f = QFormLayout(g)

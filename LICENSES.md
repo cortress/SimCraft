@@ -48,6 +48,28 @@ component that is used by the source code or shipped inside the portable Windows
 | Microsoft Visual C++ runtime (VCRUNTIME140) | 14.x | Microsoft redistributable license | runtime of Python/extensions | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
 | SU2 (`su2\SU2_CFD.exe`) | 8.6.0 | LGPL-2.1 (license copied to `su2\LICENSE.md`) | flow solver (CFD), run as separate program | https://su2code.github.io · https://github.com/su2code/SU2 |
 
+## Optional add-ons (downloaded on demand)
+
+Not part of the SimCraft ZIP. SimCraft downloads an add-on only when the user installs it (File › Settings ›
+Add-ons) from a separate GitHub release of this repository (tag `addon-<id>-<version>`), checks size and SHA-256,
+and unpacks it to `SimCraft\addons\<id>`. The package is built by `build/make_addon_openfoam.py` from the
+official upstream binaries without modifying them.
+
+| Component | Version | License | Used for | Source |
+|---|---|---|---|---|
+| OpenFOAM (ESI-OpenCFD, openfoam.com) – `simpleFoam`, `gmshToFoam`, `polyDualMesh`, `checkMesh`, `foamToVTK`, `postProcess`, `foamDictionary` and their libraries | v2606 (Windows MinGW build) | GPL-3.0-or-later (text in the package as `COPYING`) | second flow solver for nozzles / discharge into open space, run as separate programs | binaries: https://dl.openfoam.com/source/v2606/ (`OpenFOAM-v2606-windows-mingw.exe`) · source: https://dl.openfoam.com/source/v2606/OpenFOAM-v2606.tgz · https://develop.openfoam.com/Development/openfoam |
+| GCC runtime (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`) | 13.x | GPL-3.0 with GCC Runtime Library Exception | runtime of the MinGW build | https://gcc.gnu.org |
+| mingw-w64 winpthreads (`libwinpthread-1.dll`) | – | MIT / BSD | runtime of the MinGW build | https://www.mingw-w64.org |
+| zlib (`libz.dll`) | 1.x | zlib License | compression (OpenFOAM) | https://zlib.net |
+| Scotch (`libscotch.dll`) | 7.x | CeCILL-C (LGPL-compatible) | graph partitioning (loaded by OpenFOAM, unused in serial runs) | https://gitlab.inria.fr/scotch/scotch |
+| METIS (inside `libmetisDecomp.dll`) | 5.x | Apache-2.0 | graph partitioning (unused in serial runs) | https://github.com/KarypisLab/METIS |
+
+Changes against upstream: only a subset of programs and libraries is included, and `libPstream.dll` is replaced
+by the serial variant shipped in the same upstream package (`libPstream.dll-dummy`), so OpenFOAM runs without
+MS-MPI. Microsoft MPI is **not** redistributed. SimCraft itself talks to OpenFOAM only through files and
+command lines (separate programs, no linking). The package contains `SOURCE.txt` with these notes. If the
+upstream source link ever goes away, ask in an issue and the maintainer provides the corresponding source.
+
 ## Build tools (not part of the program)
 
 | Component | License | Note |
@@ -55,6 +77,7 @@ component that is used by the source code or shipped inside the portable Windows
 | PyInstaller 6.22 | GPL-2.0-or-later with bootloader exception | packs the EXE; the exception allows any license for the packed program |
 | pyinstaller-hooks-contrib, altgraph, pefile, pywin32-ctypes | Apache-2.0 / GPL-2 (hooks), MIT, MIT, BSD-3 | PyInstaller dependencies |
 | PortableGit (optional, `_tools\git`) | GPL-2.0 | only for development |
+| py7zr (only for `build/make_addon_openfoam.py`) | LGPL-2.1-or-later | unpacks the OpenFOAM installer archive when building the add-on |
 
 ## Own work
 

@@ -6,8 +6,9 @@ This file tells AI agents (Claude Code, Codex, Copilot, Cursor, …) how to work
 ## What SimCraft is
 
 Portable FEM and CFD simulation for Windows (Python 3.12, PySide6, VTK/PyVista, gmsh, Numba, Intel MKL PARDISO,
-SU2). Users unzip and run `SimCraft.exe` – no installation. Linear statics, modal, steady thermal, large
-deformation, bolts/welds, 3D-print (FDM) material model with G-code import, internal/external flow with SU2.
+SU2; OpenFOAM as optional add-on). Users unzip and run `SimCraft.exe` – no installation. Linear statics, modal,
+steady thermal, large deformation, bolts/welds, 3D-print (FDM) material model with G-code import, internal/external
+flow with SU2, nozzles/discharge into open space with OpenFOAM (downloaded on demand).
 
 Start here: [README.md](README.md) (features), [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) (architecture,
 conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md), [TODO.md](TODO.md).
@@ -30,8 +31,9 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
      types (maintainer's requirement). A new feature needs a new validation case.
    - `tests\gui_smoke.py ..\samples\platte_bohrungen.step` – GUI end to end.
    - Touching CFD: `cfd_validate.py`, `cfd_domain_test.py`, `cfd_mesh_test.py`, `cfd_run_test.py`,
-     `cfd_fields_test.py`, `gui_flow_smoke.py`. Touching STL/G-code/updater: `stl_test.py`, `gcode_test.py`,
-     `updater_test.py`.
+     `cfd_fields_test.py`, `gui_flow_smoke.py`; OpenFOAM: `cfd_run_test.py rohr_of duese_frei_of` (needs the
+     add-on: `build\make_addon_openfoam.py`). Touching STL/G-code/updater/add-ons: `stl_test.py`, `gcode_test.py`,
+     `updater_test.py`, `addons_test.py`.
 3. **Never `import vtk`** – it loads all ~170 VTK modules and breaks the build size. Import from
    `vtkmodules.vtkXxx`. A new VTK module for the EXE goes into `build/vtk_modules.txt` (check with
    `build\vtk_check.py`).
@@ -41,7 +43,8 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
 6. **GUI changes must be checked with a screenshot** (render the window with `widget.grab()`; set
    `Qt.WA_ShowWithoutActivating` so no window steals focus) – in German *and* English.
 7. **Do not push, tag, or publish releases** unless the human you work for explicitly asks. Releases are made by
-   the maintainer only (`build\build.ps1`, then `build\release.ps1`).
+   the maintainer only (`build\build.ps1`, then `build\release.ps1`; add-ons `build\release_addon.ps1`).
+   Never put add-on programs (OpenFOAM) into the SimCraft ZIP or into git (`addons/` is ignored).
 8. No secrets, tokens, personal paths or personal data in code, tests, docs or commit messages.
 9. After a module rename, delete the Numba cache (`*.nbi`, `*.nbc` under `src`).
 
@@ -73,9 +76,9 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
 | Solvers | `solver.py` (static, modal, thermal, `_NonlinearStatic` large deformation), `connectors.py` (bolts, welds) |
 | Materials, 3D printing | `materials.py`, `printing.py` (infill homogenisation, G-code layout), `gcode.py` |
 | Assessment, report | `interpret.py` (plain-language verdict), `report.py` (PDF) |
-| CFD | `cfd/domain.py`, `cfd/mesh.py`, `cfd/run.py`, `cfd/su2.py`, `cfd/fields.py`, `cfd/advice.py` |
+| CFD | `cfd/domain.py`, `cfd/mesh.py`, `cfd/run.py`, `cfd/su2.py`, `cfd/openfoam.py` (add-on solver), `cfd/fields.py`, `cfd/advice.py` |
 | GUI | `gui/main_window.py`, `gui/viewer.py`, `gui/style.py`, `gui/settings_dialog.py` |
-| App services | `settings.py`, `i18n.py`, `updater.py`, `project.py`, `selftest.py` (`SimCraft.exe --selftest`) |
+| App services | `settings.py`, `i18n.py`, `updater.py`, `addons.py` (on-demand add-ons), `project.py`, `selftest.py` (`SimCraft.exe --selftest`) |
 
 ## Definition of done
 

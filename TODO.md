@@ -10,8 +10,10 @@ CFD details: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md) (German).
       convergence), separation detection, forces per part face (`cfd/fields.py`, `cfd/run.py`).
 - [ ] **Turbulent reference cases** with exact/benchmark solutions: flat plate, NACA 0012 (NASA TMR) →
       `tests/cfd_validate.py` (≤ 2 %).
-- [ ] **Nozzles/sprinklers** (KI-13): small ambient region only around the outlet; Bernoulli check K = Q/√p with
-      C_d · A as plausibility value.
+- [ ] **Nozzles/sprinklers** (KI-13): OpenFOAM add-on works; validate it against a nozzle with measured C_d and
+      tune the SU2 path (small ambient region only around the outlet).
+- [ ] **OpenFOAM add-on:** multi-core runs without MS-MPI install (KI-25); better polyhedral mesh where wall layers
+      are squeezed (KI-26); host the matching OpenFOAM source archive next to the add-on release.
 - [ ] Investigate STL meshing failure at 2.5 mm (KI-01).
 
 ## FEM features

@@ -45,12 +45,16 @@ for humans too.
    ..\_tools\python\python.exe tests\validate.py
    ..\_tools\python\python.exe tests\gui_smoke.py ..\samples\platte_bohrungen.step
    ```
-   plus the CFD/STL/G-code/updater tests if you touched those areas (list in [AGENTS.md](AGENTS.md)).
+   plus the CFD/STL/G-code/updater/add-on tests if you touched those areas (list in [AGENTS.md](AGENTS.md)).
 3. **UI text** is German in the code; add the English translation to `src/simcraft/locale/en.json` and run
    `..\_tools\python\python.exe ..\build\i18n_check.py`. Check UI changes in both languages
    (Settings › Language, or `SIMCRAFT_LANG=en`).
 4. Use the pinned packages from `requirements.txt`. Adding a dependency needs a good reason (EXE size!) and an
    entry in [LICENSES.md](LICENSES.md) with its license – only licenses compatible with GPL-3.0.
+   Large optional programs (like OpenFOAM) do not go into the ZIP but become an **add-on** (`simcraft/addons.py`):
+   a separate GitHub release that SimCraft downloads on demand. Build the package with a script in `build/`
+   from the official upstream binaries, put the license text and a source link into it, and list it in
+   LICENSES.md under "Optional add-ons". Add-on releases are made by the maintainer (`build\release_addon.ps1`).
 5. Do not edit `.py` files with Windows PowerShell `Set-Content`/`Out-File` (breaks UTF-8).
 6. Keep pull requests focused; one topic per PR. Update `CHANGELOG.md` (German is fine; English accepted).
 

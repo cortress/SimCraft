@@ -44,6 +44,8 @@ src/simcraft/
   cfd/domain.py              Strömungsgebiet: Windkanal (AERO), Hohlraum mit Deckeln / Bauteil als Fluid (FLUID)
   cfd/mesh.py                Strömungsnetz: Tetraeder + eigene Prismenschichten (y⁺-Rechner), Stufen, .su2
   cfd/run.py                 Strömung rechnen: SU2-Konfiguration aus der Studie, Lauf mit Fortschritt/Stopp, Kennwerte
+  cfd/openfoam.py            Zweiter Löser OpenFOAM (Zusatzpaket): Netz → OpenFOAM, simpleFoam zweistufig, Ergebnis in SU2-Form
+  addons.py                  Zusatzpakete: Download aus GitHub-Release, Prüfsumme, Installieren/Entfernen (addons\<id>)
   cfd/fields.py              Strömungsfelder für die Anzeige: Wandschubspannung/y⁺, Schnitt, Stromlinien
   gui/convergence.py         Live-Verlauf (Residuum, c_W) im Reiter „Verlauf“
   selftest.py                Kragbalken statisch/modal/thermisch gegen Handrechnung
@@ -113,6 +115,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 ```
 
 - Die ZIP ist ≈ 420 MB (VTK, Qt, MKL). GitHub erlaubt bis 2 GB je Release-Datei.
+- Zusatzpakete (OpenFOAM) gehören **nicht** in die ZIP: `build\make_addon_openfoam.py <OpenFOAM-v2606-windows-mingw.exe>`
+  baut `dist\addons\SimCraft-Addon-OpenFOAM-<ver>-win64.zip` (braucht einmalig `pip install py7zr`),
+  `build\release_addon.ps1 -Id openfoam` lädt es als eigenes Vorab-Release hoch. Neue Paketversion: `version`/`tag`/
+  `asset` in `addons.CATALOG` erhöhen – Nutzer sehen dann „Aktualisieren“.
 - `release.ps1` holt das Token aus dem Git Credential Manager (`git credential fill`). Einmal `git push`
   mit Anmeldung im Browser genügt. Mit PortableGit `GCM_INTERACTIVE=auto` setzen.
 
@@ -177,6 +183,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-14 | G-Code: Druckrichtung automatisch (24 Lagen), exakter Punkt-Dreieck-Abstand, ein KD-Baum über Dreiecksschwerpunkte | Nutzerteil war mit X nach oben gedruckt; Stichproben-Abstand bei großen Teilen zu grob |
 | 2026-12-14 | G-Code: alle Elemente mit massiven Bahnen an 64 Punkten prüfen | echte Bahnen lassen Lücken (~10 %); 11-Punkte-Vorsieben hielt sie für voll |
 | 2026-12-14 | G-Code: Hülle = Punkt liegt in einer massiven Bahn (Quader), kein Dichteraster | 0,2-mm-Raster verschmierte die Bahnen über die Bauteiloberfläche, 7 % Hülle fehlten; exakt jetzt 1,3 % |
+| 2026-12-15 | OpenFOAM als Zusatzpaket für Austritt ins Freie, SU2 bleibt Hauptlöser und eingebaut | SU2 ist auf SimCraft-Netzen genauer (Rohr 0,99 % vs. 1,85 %, Kugel 1,44 % vs. 2,77 %) und nutzt alle Kerne; OpenFOAM konvergiert am Sprinkler (Druckrand mit Rückströmung), ist aber 209 MB und einkernig – nicht jeder braucht es |
+| 2026-12-15 | Zusatzpakete als eigene Vorab-Releases im selben Repo, Download nach `addons\<id>` | kein zweiter Server; Vorabversion stört `/releases/latest` des Updaters nicht; Ordner überlebt Updates |
+| 2026-12-15 | OpenFOAM auf polyDualMesh, Ergebnis als SU2-`restart.csv` je Knoten | Tetraeder zellzentriert +18 % Wandreibung; Polyeder je Knoten passen zur Knotenauswertung; Zuordnung Zelle→Knoten über Mittelpunkte (Ränder umsortiert) |
+| 2026-12-15 | OpenFOAM zweistufig: Upwind ohne Konvergenzkriterium, dann linearUpwind; laminar ohne Begrenzer + SIMPLEC | Sprinkler divergiert mit 2. Ordnung von Anfang an; Upwind „konvergiert“ zu früh (Rohr 9,8 %); Begrenzer 5 % |
 | 2026-12-14 | G-Code-Lage per Suche (8 Lagen × Box-Mitte), Wahl nach Mittelwert, Anzeige Median | Median sieht kleine Merkmale (Schrift) nicht; Mittelwert auf 3 mm begrenzt gegen Ausreißer |
 | 2026-12-14 | 3D-Druck: Hülle/Füllung geometrisch je Element, an der Grenze Werkstoff je Integrationspunkt (64) | Voigt-Mischung je Element war 2–4 % zu weich (Hüllstränge durch weiche Mischelemente unterbrochen); Glätten half Zug, schadete Biegung |
 | 2026-12-14 | Füllung homogenisiert mit Richtwerten je Muster, f = c·ρⁿ·(1−ρ⁴)+ρ⁴ | kein Bahnmodell nötig, 100 % = massiv; Unsicherheit der Füllwerte ±20 %, Hülle meist maßgebend |
@@ -214,7 +224,10 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
   anders); Spannungsrückrechnung in Mischelementen mit dem Elementmittel.
 - STL des Nutzers (Bambu-Teil) lässt sich mit 2,5 mm nicht vernetzen, mit 2,0 mm schon (gmsh „unable to find“).
 - Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
-- **Sprinkler rechnet nicht verlässlich:** Mit großem Umgebungsraum (114 mm um einen 0,5-mm-Schlitz) bleibt das Residuum stehen, die Massenbilanz bleibt offen (alle Begrenzer, 1. Ordnung, ILU getestet). Nächste Ansätze: kleiner Umgebungsraum nur um den Austritt, Bernoulli-Abschätzung K = Q/√p mit C_d · A_Schlitz als Prüfwert ([cfd/DUESEN.md](cfd/DUESEN.md)).
+- **Sprinkler mit SU2 nicht verlässlich** (Residuum steht, Massenbilanz offen); mit dem Zusatzpaket OpenFOAM
+  konvergiert er (Massenbilanz 0,00 %) – [cfd/OPENFOAM.md](cfd/OPENFOAM.md). Offen: OpenFOAM nur einkernig (MS-MPI
+  bräuchte Adminrechte), auf grobem SimCraft-Netz 3,8 % (mittel 1,85 %), Polyedernetz scheitert an zusammengedrückten
+  Wandschichten (dann ursprüngliches Netz), Quellcode-Archiv von OpenFOAM nur verlinkt, nicht selbst gehostet.
 - Düsen: Schichten in den engsten Spalten (Klasse ≥ 2) fallen bei Schnitt an kleinen Rundungen weg (Tetraeder dort). Ursache: Schichtoberflächen schneiden sich, gmsh meldet den Punkt nur auf stdout.
 - Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Massenbilanz-Prüfung mit 2 %).
 - 3D-Druck: Füllwerte je Muster sind Literatur-Richtwerte, nicht gemessen. Spannungen und Layer-SF in

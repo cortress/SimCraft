@@ -29,7 +29,8 @@ from .. import geometry as geom
 from ..cad_import import open_cad, FILE_FILTER, ImportError_, find_solidcraft_cli
 from ..materials import LIBRARY, Material
 from ..model import Study, BC, BC_TYPES, FACE_TYPES, FORCE_DIR_MODES, STATIC, MODAL, THERMAL, STUDY_NAMES
-from ..model import AERO, FLUID, INLET_SPECS, FLOW_DIRS, GROUND_MODES, FLUID_DOMAINS, TURB_MODELS, FLOW_MESH_LEVELS
+from ..model import AERO, FLUID, INLET_SPECS, FLOW_DIRS, GROUND_MODES, FLUID_DOMAINS, TURB_MODELS, FLOW_MESH_LEVELS, \
+    FLOW_SOLVERS
 from ..fluids import FLUIDS, FLUID_LIB
 from .. import connectors as cn
 from ..solver import FEModel, solve, SolverError, Result
@@ -1554,10 +1555,11 @@ class MainWindow(QMainWindow):
             "domain": cb(list(FLUID_DOMAINS.items()), "domain"),
             "turbulence": cb(list(TURB_MODELS.items()), "turbulence"),
             "mesh_level": cb(list(FLOW_MESH_LEVELS.items()), "mesh_level"),
+            "solver": cb(list(FLOW_SOLVERS.items()), "solver"),
         }
         labels = {"velocity": "Anströmung", "direction": "Richtung", "ground": "Boden", "upstream": "Vorlauf",
                   "downstream": "Nachlauf", "side": "Seitlich/oben", "domain": "Fluidraum",
-                  "turbulence": "Strömungsart", "mesh_level": "Netz"}
+                  "turbulence": "Strömungsart", "mesh_level": "Netz", "solver": "Löser"}
         self.flow_w["mesh_level"].setToolTip(
             "Feinheit des Strömungsnetzes. Grob zum Ausprobieren, Mittel als Standard, Fein für das Endergebnis.\n"
             "Alle Größen skalieren gemeinsam (Wand, Nachlauf, außen).")
@@ -1571,6 +1573,10 @@ class MainWindow(QMainWindow):
                        ("downstream", "Abstand des Auslasses hinter dem Bauteil in Bauteillängen L"),
                        ("side", "Abstand der Kanalwände seitlich und oben in Bauteillängen L")):
             self.flow_w[k].setToolTip(tip)
+        self.flow_w["solver"].setToolTip(
+            "SU2 (eingebaut, alle Prozessorkerne) rechnet Rohre, Kanäle und Umströmung.\n"
+            "OpenFOAM (Zusatzpaket, ein Kern) rechnet Düsen und Sprinkler mit Austritt ins Freie stabil, an denen "
+            "SU2 scheitert.\nAutomatisch: OpenFOAM bei Austritt ins Freie, wenn installiert, sonst SU2.")
         self._flow_aero_rows = ("velocity", "direction", "ground", "upstream", "downstream", "side")
         for k, w in self.flow_w.items():
             f.addRow(QLabel(labels[k]), w)
@@ -1657,7 +1663,8 @@ class MainWindow(QMainWindow):
                 c = self._advice_color(a.level)
                 extra = f"<br><i style='color:{style.ACCENT_INK}'>Übernehmen: {a.describe_apply()}</i>" if a.apply else ""
                 rows.append(f"<p style='margin:0 0 6px 0'><b style='color:{c}'>{self.ADVICE_MARKS[a.level]} "
-                            f"{a.title}</b><br><span style='color:{style.TEXT_BODY}'>{a.text}</span>{extra}</p>")
+                            f"{tr(a.title)}</b><br><span style='color:{style.TEXT_BODY}'>{tr(a.text)}</span>"
+                            f"{extra}</p>")
             self.lbl_advice.setText("".join(rows))
         n = len(advice.merged_apply(self._advice))
         self.btn_advice.setVisible(n > 0)
@@ -1692,6 +1699,7 @@ class MainWindow(QMainWindow):
         for k in self._flow_aero_rows:
             self.flow_form.setRowVisible(self.flow_w[k], aero)
         self.flow_form.setRowVisible(self.flow_w["domain"], not aero)
+        self.flow_form.setRowVisible(self.flow_w["solver"], not aero)
         self.flow_form.setRowVisible(self.chk_free, not aero)
         self.chk_free.setChecked(fs.free_outlet)
         self.chk_free.setEnabled(fs.domain == "cavity")
@@ -1774,7 +1782,7 @@ class MainWindow(QMainWindow):
                 b.pop("value", None)
                 b.pop("flow_spec", None)
         if d.get("flow"):
-            for k in ("velocity", "turbulence", "iterations", "mesh_level", "layers", "v_wall"):
+            for k in ("velocity", "turbulence", "iterations", "mesh_level", "layers", "v_wall", "solver"):
                 d["flow"].pop(k, None)
             d["flow"]["fluid"] = None
         return json.dumps(d, sort_keys=True)
@@ -2926,6 +2934,26 @@ class MainWindow(QMainWindow):
         self._start(job, (self.fe, st, thermal), done, "Rechne …")
 
     # ================================================== Strömung rechnen
+    def _check_flow_solver(self, st) -> bool:
+        """OpenFOAM gewählt, aber nicht installiert -> anbieten. Austritt ins Freie ohne OpenFOAM -> einmal
+        empfehlen. False: nicht rechnen."""
+        from ..cfd import openfoam
+        from . import addons_ui
+        fs = st.flow
+        if openfoam.available() or st.kind != FLUID:
+            return True
+        if fs.solver == "openfoam":
+            return addons_ui.install(self, "openfoam")
+        if fs.solver == "auto" and fs.free_outlet and not settings.get("hint_openfoam_free", False):
+            settings.set("hint_openfoam_free", True)
+            if QMessageBox.question(
+                    self, "OpenFOAM empfohlen",
+                    "Bei Austritt ins Freie (Düse, Sprinkler) konvergiert SU2 oft nicht. Der zweite Löser OpenFOAM "
+                    "rechnet solche Fälle stabil und ist als Zusatzpaket erhältlich (etwa 50 MB Download).<br>"
+                    "Jetzt installieren? Mit „Nein“ rechnet SimCraft mit SU2.") == QMessageBox.Yes:
+                addons_ui.install(self, "openfoam")
+        return True
+
     def run_flow(self):
         """Phase 4: SU2 im Hintergrund auf dem aktuellen Strömungsnetz; Fortschritt im Reiter „Verlauf“."""
         if self._busy():
@@ -2935,6 +2963,8 @@ class MainWindow(QMainWindow):
         if ent is None or dent is None:
             return
         from ..cfd import run as cfd_run
+        if not self._check_flow_solver(st):
+            return
         fmesh, dom, sig = ent[0], dent[0], ent[2]
         self._stop_flow = False
         self.conv_plot.clear()

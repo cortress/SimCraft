@@ -46,6 +46,7 @@ GROUND_MODES = {"none": "kein Boden (frei)", "fixed": "fester Boden", "moving": 
 FLUID_DOMAINS = {"cavity": "Hohlraum im Bauteil", "solid": "Bauteil = Fluidkörper"}
 TURB_MODELS = {"auto": "automatisch (Re)", "laminar": "laminar", "sst": "turbulent (SST)"}
 FLOW_MESH_LEVELS = {"coarse": "grob (schnell)", "medium": "mittel", "fine": "fein (genau)"}
+FLOW_SOLVERS = {"auto": "automatisch", "su2": "SU2", "openfoam": "OpenFOAM (Zusatzpaket)"}
 
 FORCE_DIR_MODES = {"components": "Komponenten X/Y/Z", "vector": "Betrag + Richtungsvektor",
                    "normal": "Betrag, senkrecht zur Fläche"}
@@ -120,6 +121,7 @@ class FlowSettings:
     mesh_level: str = "medium"           # Netzstufe: coarse / medium / fine (cfd/mesh.py LEVELS)
     layers: bool = True                  # Prismenschichten an haftenden Wänden (y⁺ ≈ 1 bei turbulent)
     v_wall: float = 0.0                  # Bezugsgeschwindigkeit der Wandschichten [m/s], 0 = automatisch
+    solver: str = "auto"                 # siehe FLOW_SOLVERS (OpenFOAM: Zusatzpaket, cfd/openfoam.py)
 
     def to_dict(self) -> dict:
         d = asdict(self)

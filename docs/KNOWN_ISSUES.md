@@ -32,7 +32,7 @@ Severity: **bug** = wrong behaviour · **accuracy** = result may be off · **lim
 
 | ID | Type | Description |
 |---|---|---|
-| KI-13 | bug | Sprinkler/nozzle discharging into open air does not converge reliably (residual stalls, mass balance open) with a large ambient region around a small slot. Experimental. See [cfd/DUESEN.md](cfd/DUESEN.md). |
+| KI-13 | bug | With **SU2**, sprinklers/nozzles discharging into open air do not converge reliably (residual stalls, mass balance open). Workaround since 0.10.0: install the OpenFOAM add-on (Settings › Add-ons); the solver "automatic" then uses OpenFOAM for these cases. See [cfd/DUESEN.md](cfd/DUESEN.md), [cfd/OPENFOAM.md](cfd/OPENFOAM.md). |
 | KI-14 | bug | Boundary layers are dropped in the narrowest gaps at small fillets (layer surfaces intersect; gmsh reports the location only on stdout). |
 | KI-15 | accuracy | Flow rate from nodal values on coarse boundary meshes is ~1 % off (mass balance check uses 2 %). |
 | KI-16 | accuracy | Turbulent cases validated only against Blasius (pipe, 8 %) and mass balance; reference cases with exact solutions (flat plate, NACA 0012) are missing. Behind bluff bodies the steady solution oscillates; forces are averaged. |
@@ -48,6 +48,8 @@ Severity: **bug** = wrong behaviour · **accuracy** = result may be off · **lim
 | KI-21 | limit | Language and thread count changes need a restart. |
 | KI-22 | limit | Auto-update needs a writable program folder (not `C:\Program Files`) and ~1.2 GB free space. Versions before 0.8.0 have no updater. |
 | KI-23 | test | View cube tested by script and screenshot only, not with a real mouse. |
+| KI-25 | limit | OpenFOAM add-on runs on **one CPU core** (MS-MPI would need an admin install) – large meshes take long (sprinkler 917 k cells: ~3.7 s per iteration). |
+| KI-26 | accuracy | OpenFOAM needs the medium mesh for ≤ 2 % (pipe: coarse 3.8 %, medium 1.85 %); SU2 is more accurate on SimCraft meshes. Where squeezed wall layers break the polyhedral (dual) mesh, OpenFOAM falls back to the tetrahedral mesh (wall friction up to ~18 % high). Test nozzle: discharge coefficient 0.82 (coarse) / 0.87 (medium) where ~0.9 is expected – use at least the medium mesh and treat K-factors as estimates. |
 | KI-24 | i18n | English translation covers the texts found by `build/i18n_check.py` and the GUI tests; rarely shown messages may still appear in German. Please report them. |
 
 ## Fixed

@@ -11,7 +11,7 @@ Oberfläche auf **Deutsch und Englisch** (Datei › Einstellungen › Sprache).
 > **English:** SimCraft is a portable FEM and CFD tool for Windows – unzip a
 > [release](https://github.com/cortress/SimCraft/releases) and run `SimCraft.exe`. Linear statics, modal and steady
 > thermal analysis, large deformation, bolts and welds, a 3D-printing (FDM) material model with G-code import, and
-> internal/external flow (SU2). Results come with a plain-language assessment and a PDF report. The user interface is
+> internal/external flow (SU2; OpenFOAM as optional add-on for nozzles and sprinklers). Results come with a plain-language assessment and a PDF report. The user interface is
 > available in German and English (File › Settings › Language). Free software under the GPL-3.0 –
 > **contributions are welcome**: see [CONTRIBUTING.md](CONTRIBUTING.md), [TODO.md](TODO.md) and
 > [known issues](docs/KNOWN_ISSUES.md). AI agents: [AGENTS.md](AGENTS.md).
@@ -25,6 +25,7 @@ Oberfläche auf **Deutsch und Englisch** (Datei › Einstellungen › Sprache).
 | Elemente | Quadratische Tetraeder (Tet10), gekrümmte Kanten folgen der CAD-Fläche |
 | Lasten / RB | Feste Einspannung, Lager je Richtung (auch vorgegebene Verschiebung), Kraft, Druck, Schwerkraft, Wärmedehnung, Temperatur, Wärmestromdichte, Wärmeleistung, Konvektion, Volumen-Wärmequelle |
 | Ergebnisse | Verschiebung, Von-Mises, Hauptspannungen, Spannungskomponenten, Sicherheitsfaktor, Reaktionskräfte, Temperatur, Wärmestrom, Energiebilanz; Animation; Export VTU (ParaView) und CSV |
+| Strömung | Durch- und Umströmung mit SU2 (eingebaut); Düsen und Sprinkler mit Austritt ins Freie mit **OpenFOAM** als Zusatzpaket – lädt SimCraft erst bei Bedarf (Datei › Einstellungen › Zusatzpakete, 50 MB) |
 | Mehrkern | Vernetzung (gmsh HXT), Elementmatrizen (Numba), Löser (Intel MKL PARDISO) laufen parallel auf allen Kernen |
 
 ## Kräfte, Schrauben und Schweißnähte
@@ -152,17 +153,18 @@ Verhalten: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · Sicherheitslücken: [SECU
 ## Lizenz
 
 GNU General Public License v3.0 oder später ([LICENSE](LICENSE)). Verwendete Open-Source-Komponenten, ihre Lizenzen
-und Danksagungen: [LICENSES.md](LICENSES.md).
+und Danksagungen: [LICENSES.md](LICENSES.md) – Zusatzpakete (OpenFOAM, GPL-3.0) dort unter „Optional add-ons“.
 
 ## Entwicklung
 
 ```
 src\simcraft\      Quellcode (geometry, elements, assembly, solver, interpret, report, gui …)
-src\tests\         validate.py (Handrechnungen), gui_smoke.py (Oberflächentest), CFD-, STL-, G-Code-, Updater-Tests
+src\tests\         validate.py (Handrechnungen), gui_smoke.py (Oberflächentest), CFD-, STL-, G-Code-, Updater-, Zusatzpaket-Tests
 src\simcraft\locale\  Übersetzungen (en.json); build\i18n_check.py findet fehlende
 build\setup.ps1    richtet _tools\python auf einem neuen Rechner ein
 build\build.ps1    erzeugt dist\SimCraft
 build\release.ps1  GitHub-Release mit ZIP
+build\make_addon_openfoam.py, release_addon.ps1   Zusatzpaket OpenFOAM bauen und hochladen
 _tools\python\     portables Python mit allen Paketen (nicht im Git)
 ```
 
