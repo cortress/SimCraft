@@ -8,6 +8,12 @@ import time
 import numpy as np
 
 
+def el_vol(m):
+    """Volumen je Tet10 aus den Eckknoten (gerade Kanten genügen für den Quader)."""
+    p = m.nodes[m.tets[:, :4]]
+    return np.abs(np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), p[:, 3] - p[:, 0])) / 6
+
+
 def run(out_path: str) -> bool:
     lines = []
     ok = True
@@ -128,6 +134,13 @@ def run(out_path: str) -> bool:
         r = solve(FEModel(m, log=lambda s: None), st)
         chk("Große Verformung v/L", -r.fields["Verschiebung Z"][np.isclose(m.nodes[:, 0], 100.0)].mean() / 100,
             0.49346, 0.03)
+        # gmsh-Hilfsprozess (Issue 1): Vorschau und Netz außerhalb des Hauptprozesses, in der EXE über --gmsh-worker
+        from . import gmsh_worker
+        geo = g.make_box(50.0, 20.0, 10.0)
+        pts, ft = gmsh_worker.preview(geo)
+        chk("Hilfsprozess Vorschau (Flächen)", float(len(ft)), float(len(geo.faces)), 0)
+        m = gmsh_worker.mesh(geo, 5.0)
+        chk("Hilfsprozess Netz Volumen", float(sum(el_vol(m))), 50.0 * 20.0 * 10.0, 1e-6)
         # Updater: HTTPS muss in der EXE gehen (Zertifikate aus Windows); ohne Netz kein Fehler
         import ssl
         from . import updater

@@ -3,6 +3,26 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.10.1 – 2026-12-15
+
+- **Große STEP-Baugruppen stürzen nicht mehr ab** ([Issue 1](https://github.com/cortress/SimCraft/issues/1)):
+  gmsh trianguliert die Vorschau und erzeugt das Rechennetz in einem Hilfsprozess (`simcraft/gmsh_worker.py`, EXE:
+  `SimCraft.exe --gmsh-worker`). Stürzt gmsh ab, bleibt SimCraft offen: die Vorschau wird dann Fläche für Fläche in
+  mehreren Hilfsprozessen erzeugt, abstürzende Flächen fehlen in der Ansicht und werden im Protokoll mit Nummer
+  gemeldet; beim Rechennetz erscheint eine Meldung mit Abhilfe. Flächen und Körper werden nach dem BREP-Umweg über
+  Inhalt und Schwerpunkt zugeordnet (gmsh nummeriert dort bis zu 44 % der Flächen anders).
+- **Flächennetz mit einem Thread** (`Mesh.MaxNumThreads2D = 1`, Volumennetz weiter parallel): das parallele
+  Flächennetz von gmsh 4.15 scheitert an großen Baugruppen („unable to find“, „Identical points“) oder stürzt ab.
+- **Vorschau in Gruppen und gröber:** die Flächen werden in Gruppen zu 64 trianguliert (große Modelle in 4
+  Hilfsprozessen parallel); scheitert eine Gruppe, wird sie halbiert, stürzt gmsh ab oder hängt eine Fläche länger als
+  60 s, wird sie einzeln wiederholt bzw. ausgelassen. Große Baugruppen bekommen eine gröbere Vorschau (Mindestgröße,
+  Randgröße nicht ins Innere übernommen). 37 Körper/2746 Flächen: vorher Fehler bzw. Absturz, jetzt 40 000 Dreiecke in
+  27 s, alle Flächen da. 342 Körper/12 792 Flächen: 893 000 Dreiecke in 5 min, 152 Flächen ausgelassen und gemeldet.
+- Meldung bei gescheitertem Rechennetz („HXT 3D mesh failed“ u. ä.) verständlich mit Abhilfe.
+- EXE-Selbsttest prüft Vorschau und Netz über den Hilfsprozess.
+- Test `tests/gmsh_worker_test.py` (erzwungene Zugriffsverletzung im Hilfsprozess über `SIMCRAFT_GMSH_CRASH`,
+  Zuordnung vertauschter Flächennummern, Netz und STL über den Hilfsprozess); auch in der CI.
+
 ## 0.10.0 – 2026-12-15
 
 - **Zusatzpakete:** Große, nicht von allen gebrauchte Programme lädt SimCraft erst bei Bedarf von GitHub

@@ -63,6 +63,7 @@ class Geometry:
     face_vols: dict[int, list[int]] = field(default_factory=dict)
     kind: str = "cad"                 # "cad" (OpenCASCADE) oder "stl" (Dreiecksnetz)
     note: str = ""                    # Hinweis zum Import (z. B. STL ausgedünnt)
+    preview_missing: list[int] = field(default_factory=list)   # Flächen ohne Vorschau (gmsh gescheitert)
 
     def touching_pairs(self) -> list[tuple[int, int]]:
         """Koerperpaare mit gemeinsamer Flaeche (fuer Schweissnaehte)."""
@@ -85,6 +86,9 @@ def _init():
     gmsh.option.setNumber("General.Terminal", 0)
     gmsh.option.setNumber("General.Verbosity", 2)
     gmsh.option.setNumber("General.NumThreads", os.cpu_count() or 1)
+    # Flächennetz nur mit einem Thread: parallel scheitert/abstürzt gmsh 4.15 an großen Baugruppen (Issue 1:
+    # 37 Körper, 2746 BSpline-Flächen – 16 Threads "unable to find"/Zugriffsverletzung, 1 Thread fehlerfrei).
+    gmsh.option.setNumber("Mesh.MaxNumThreads2D", 1)
     gmsh.option.setString("Geometry.OCCTargetUnit", "MM")  # alles in mm
     gmsh.model.add("simcraft")
 
@@ -349,7 +353,7 @@ def export_step(path: str):
     gmsh.write(path)
 
 
-def face_triangulation(face_tags=None, size=None):
+def face_triangulation(face_tags=None, size=None, curvature=12, size_min=0.0):
     """Grobe Visualisierungs-Triangulierung jeder Flaeche (vor dem Vernetzen)."""
     if _stl is not None:                      # STL: die Dreiecke der Datei selbst
         P, T, L, _ = _stl
@@ -357,9 +361,9 @@ def face_triangulation(face_tags=None, size=None):
     gmsh.model.mesh.clear()
     if size:
         gmsh.option.setNumber("Mesh.MeshSizeMax", size)
-        gmsh.option.setNumber("Mesh.MeshSizeMin", 0)
+        gmsh.option.setNumber("Mesh.MeshSizeMin", size_min)
     gmsh.option.setNumber("Mesh.ElementOrder", 1)
-    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 12)
+    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature)
     gmsh.model.mesh.generate(2)
     out = {}
     node_tags, coords, _ = gmsh.model.mesh.getNodes()

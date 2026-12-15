@@ -50,10 +50,12 @@ Severity: **bug** = wrong behaviour · **accuracy** = result may be off · **lim
 | KI-23 | test | View cube tested by script and screenshot only, not with a real mouse. |
 | KI-25 | limit | OpenFOAM add-on runs on **one CPU core** (MS-MPI would need an admin install) – large meshes take long (sprinkler 917 k cells: ~3.7 s per iteration). |
 | KI-26 | accuracy | OpenFOAM needs the medium mesh for ≤ 2 % (pipe: coarse 3.8 %, medium 1.85 %); SU2 is more accurate on SimCraft meshes. Where squeezed wall layers break the polyhedral (dual) mesh, OpenFOAM falls back to the tetrahedral mesh (wall friction up to ~18 % high). Test nozzle: discharge coefficient 0.82 (coarse) / 0.87 (medium) where ~0.9 is expected – use at least the medium mesh and treat K-factors as estimates. |
+| KI-27 | perf | Large assemblies: STEP import and merging of touching bodies (`occ.fragment`) run single-threaded in the main process without progress or cancel (37 bodies ~140 s; one 73-body assembly took over 15 min). See [issues/ISSUE-1.md](issues/ISSUE-1.md). |
+| KI-28 | bug | The flow domain (`cfd/domain.py`) still meshes in the main process, so a gmsh crash there would close SimCraft (preview and FEM meshing run in a helper process since 0.10.1). |
 | KI-24 | i18n | English translation covers the texts found by `build/i18n_check.py` and the GUI tests; rarely shown messages may still appear in German. Please report them. |
 
 ## Fixed
 
 | ID | Fixed in | Description |
 |---|---|---|
-| – | – | – |
+| [#1](https://github.com/cortress/SimCraft/issues/1) | 0.10.1 | Opening larger STEP assemblies crashed SimCraft (gmsh access violation while building the 3D preview). gmsh now runs in a helper process, 2D meshing is single-threaded, faces that still fail are skipped and reported. |

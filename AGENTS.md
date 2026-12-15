@@ -33,7 +33,7 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
    - Touching CFD: `cfd_validate.py`, `cfd_domain_test.py`, `cfd_mesh_test.py`, `cfd_run_test.py`,
      `cfd_fields_test.py`, `gui_flow_smoke.py`; OpenFOAM: `cfd_run_test.py rohr_of duese_frei_of` (needs the
      add-on: `build\make_addon_openfoam.py`). Touching STL/G-code/updater/add-ons: `stl_test.py`, `gcode_test.py`,
-     `updater_test.py`, `addons_test.py`.
+     `updater_test.py`, `addons_test.py`. Touching CAD import, preview or meshing: `gmsh_worker_test.py`.
 3. **Never `import vtk`** – it loads all ~170 VTK modules and breaks the build size. Import from
    `vtkmodules.vtkXxx`. A new VTK module for the EXE goes into `build/vtk_modules.txt` (check with
    `build\vtk_check.py`).
@@ -78,7 +78,7 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
 | Assessment, report | `interpret.py` (plain-language verdict), `report.py` (PDF) |
 | CFD | `cfd/domain.py`, `cfd/mesh.py`, `cfd/run.py`, `cfd/su2.py`, `cfd/openfoam.py` (add-on solver), `cfd/fields.py`, `cfd/advice.py` |
 | GUI | `gui/main_window.py`, `gui/viewer.py`, `gui/style.py`, `gui/settings_dialog.py` |
-| App services | `settings.py`, `i18n.py`, `updater.py`, `addons.py` (on-demand add-ons), `project.py`, `selftest.py` (`SimCraft.exe --selftest`) |
+| App services | `settings.py`, `i18n.py`, `updater.py`, `addons.py` (on-demand add-ons), `gmsh_worker.py` (gmsh preview/meshing in a helper process), `project.py`, `selftest.py` (`SimCraft.exe --selftest`) |
 
 ## Definition of done
 

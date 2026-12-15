@@ -45,6 +45,9 @@ Diese Datei ergänzt sie um die Arbeitsweise mit dem Maintainer.
   `build\make_addon_openfoam.py <Installer>` (installiert nach `src\addons\openfoam` und packt `dist\addons\*.zip`),
   hochladen mit `build\release_addon.ps1 -Id openfoam` (nur mit Zustimmung). Löser `cfd/openfoam.py`, Bericht
   `docs/cfd/OPENFOAM.md`.
+- gmsh-Hilfsprozess (Issue 1): Vorschau und Rechennetz der Oberfläche laufen in `gmsh_worker.py` (eigener Prozess,
+  EXE: `SimCraft.exe --gmsh-worker`), damit ein gmsh-Absturz SimCraft nicht mitreißt. Absturz testen mit
+  `SIMCRAFT_GMSH_CRASH=all` oder `=3,7` (Flächen); Test `gmsh_worker_test.py`. Bericht `docs/issues/ISSUE-1.md`.
 - Neue Abhängigkeiten in `LICENSES.md` eintragen (nur GPL-3.0-kompatibel).
 - Updater: `updater.py` (GitHub-Releases, Austausch nach dem Beenden); Test `src/tests/updater_test.py`. Zum
   Testen `SIMCRAFT_FAKE_VERSION` (ältere Version vortäuschen) und `SIMCRAFT_UPDATE_DIR` (Testordner).

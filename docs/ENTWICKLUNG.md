@@ -31,6 +31,8 @@ src/simcraft/
   gcode.py                   G-Code einlesen (Prusa/Orca/Bambu/Cura): Bahnen, Typ, Volumen, Kopfdaten, Füllmuster
   cad_import.py              STEP/IGES/BREP, SolidCraft .sc über solidcraft-cli
   geometry.py                gmsh/OpenCASCADE: Import (auch STL), Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
+  gmsh_worker.py             Vorschau und Rechennetz der Oberfläche in einem Hilfsprozess (gmsh-Absturz reißt SimCraft
+                             nicht mit), Vorschau notfalls Fläche für Fläche; Zuordnung der Flächen nach dem BREP-Umweg
   elements.py                Numba-Kernel: Tet10-Steifigkeit/Masse/Wärmeleitung, Tri6-Flächenlasten
   assembly.py                paralleles Assemblieren (Block-CSR), PARDISO-Anbindung
   connectors.py              Schrauben (Balken + RBE3) und Schweißnähte, Nachweise
@@ -92,6 +94,7 @@ cd src
 ..\_tools\python\python.exe tests\validate.py                                    # Handrechnungen, Toleranz ≤ 2 %
 ..\_tools\python\python.exe tests\gui_smoke.py ..\samples\platte_bohrungen.step  # Oberfläche komplett
 ..\_tools\python\python.exe tests\gcode_test.py                                   # 3D-Druck-G-Code
+..\_tools\python\python.exe tests\gmsh_worker_test.py                             # gmsh-Hilfsprozess, erzwungene Abstürze
 ```
 
 - **Genauigkeitsziel: ≤ 2 % Abweichung für alle Validierungen** (Vorgabe des Nutzers, gilt auch für künftige
@@ -187,6 +190,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-15 | Zusatzpakete als eigene Vorab-Releases im selben Repo, Download nach `addons\<id>` | kein zweiter Server; Vorabversion stört `/releases/latest` des Updaters nicht; Ordner überlebt Updates |
 | 2026-12-15 | OpenFOAM auf polyDualMesh, Ergebnis als SU2-`restart.csv` je Knoten | Tetraeder zellzentriert +18 % Wandreibung; Polyeder je Knoten passen zur Knotenauswertung; Zuordnung Zelle→Knoten über Mittelpunkte (Ränder umsortiert) |
 | 2026-12-15 | OpenFOAM zweistufig: Upwind ohne Konvergenzkriterium, dann linearUpwind; laminar ohne Begrenzer + SIMPLEC | Sprinkler divergiert mit 2. Ordnung von Anfang an; Upwind „konvergiert“ zu früh (Rohr 9,8 %); Begrenzer 5 % |
+| 2026-12-15 | gmsh-Vorschau und Rechennetz der Oberfläche im Hilfsprozess (Issue 1), Austausch über Dateien | Zugriffsverletzung in gmsh riss SimCraft mit; abgefangen im selben Prozess bleibt gmsh beschädigt. Import und Verschmelzen bleiben im Hauptprozess (dort kein Absturz beobachtet, sonst doppelte Ladezeit) |
+| 2026-12-15 | Flächen/Körper nach BREP-Umweg über Inhalt + Schwerpunkt zuordnen | gmsh nummeriert nach `gmsh.write`/`importShapes` nicht stabil (2746 Flächen: 1204 anders) |
+| 2026-12-15 | Flächennetz mit einem Thread (`Mesh.MaxNumThreads2D = 1`), Vorschau mit Mindestgröße | parallel 2D scheitert/abstürzt an großen Baugruppen, mit 1 Thread fehlerfrei in 16 s; BSpline-Flächen ohne Mindestgröße über 1 Mio. Dreiecke |
 | 2026-12-14 | G-Code-Lage per Suche (8 Lagen × Box-Mitte), Wahl nach Mittelwert, Anzeige Median | Median sieht kleine Merkmale (Schrift) nicht; Mittelwert auf 3 mm begrenzt gegen Ausreißer |
 | 2026-12-14 | 3D-Druck: Hülle/Füllung geometrisch je Element, an der Grenze Werkstoff je Integrationspunkt (64) | Voigt-Mischung je Element war 2–4 % zu weich (Hüllstränge durch weiche Mischelemente unterbrochen); Glätten half Zug, schadete Biegung |
 | 2026-12-14 | Füllung homogenisiert mit Richtwerten je Muster, f = c·ρⁿ·(1−ρ⁴)+ρ⁴ | kein Bahnmodell nötig, 100 % = massiv; Unsicherheit der Füllwerte ±20 %, Hülle meist maßgebend |
@@ -222,6 +228,9 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 - 3D-Druck und Temperatur: Werkstoffwerte gelten bei Raumtemperatur, temperaturabhängiger E-Modul fehlt (nur Warnung
   über der Gebrauchstemperatur). Wärmeleitung und Wärmedehnung isotrop (quer zu den Layern in Wirklichkeit etwas
   anders); Spannungsrückrechnung in Mischelementen mit dem Elementmittel.
+- Große Baugruppen (Issue 1): Import und Verschmelzen (`occ.fragment`) laufen noch im Hauptprozess, einkernig und
+  ohne Abbruch (37 Körper 140 s, 342 Körper ~120 s, 73 Körper über 15 min). Strömungsgebiet (`cfd/domain.py`)
+  vernetzt ebenfalls noch im Hauptprozess. Bericht [issues/ISSUE-1.md](issues/ISSUE-1.md).
 - STL des Nutzers (Bambu-Teil) lässt sich mit 2,5 mm nicht vernetzen, mit 2,0 mm schon (gmsh „unable to find“).
 - Mehrgitter (`MGLEVEL`) nicht gemessen; Cauchy, CFL und Threads gemessen ([cfd/PHASE4.md](cfd/PHASE4.md)).
 - **Sprinkler mit SU2 nicht verlässlich** (Residuum steht, Massenbilanz offen); mit dem Zusatzpaket OpenFOAM

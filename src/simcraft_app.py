@@ -43,6 +43,13 @@ def _setup_env():
 
 
 def main():
+    if "--gmsh-worker" in sys.argv:        # gmsh-Hilfsprozess (Issue 1): ohne Qt, ohne Einstellungen
+        try:                               # kein Fehlerfenster der EXE: der Hauptprozess meldet den Fehler
+            from simcraft import gmsh_worker
+            code = gmsh_worker.main(sys.argv[sys.argv.index("--gmsh-worker") + 1:])
+        except BaseException:  # noqa: BLE001
+            code = 2
+        os._exit(code)
     base = _setup_env()
     if "--selftest" in sys.argv:
         from simcraft.selftest import run

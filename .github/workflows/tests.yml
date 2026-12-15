@@ -37,3 +37,6 @@ jobs:
       - name: Add-ons
         working-directory: src
         run: python tests/addons_test.py
+      - name: gmsh helper process (crash isolation)
+        working-directory: src
+        run: python tests/gmsh_worker_test.py

@@ -26,6 +26,7 @@ from ..i18n import tr
 from .. import interpret
 from .. import project as proj
 from .. import geometry as geom
+from .. import gmsh_worker
 from ..cad_import import open_cad, FILE_FILTER, ImportError_, find_solidcraft_cli
 from ..materials import LIBRARY, Material
 from ..model import Study, BC, BC_TYPES, FACE_TYPES, FORCE_DIR_MODES, STATIC, MODAL, THERMAL, STUDY_NAMES
@@ -1220,8 +1221,10 @@ class MainWindow(QMainWindow):
     def load_cad(self, path, keep_studies=False, then=None):
         def job(path, log):
             geo, src = open_cad(path, log=log)
-            size = geo.diagonal / 60
-            pts, ftris = geom.face_triangulation(size=size)
+            if geo.kind == "stl":                       # Vorschau = Dreiecke der Datei, ohne gmsh
+                pts, ftris = geom.face_triangulation()
+            else:                                       # gmsh im Hilfsprozess: Absturz reißt SimCraft nicht mit
+                pts, ftris = gmsh_worker.preview(geo, log=log)
             return geo, src, pts, ftris
 
         def done(r):
@@ -2824,7 +2827,7 @@ class MainWindow(QMainWindow):
 
         def job(size, curv, log):
             t = time.perf_counter()
-            m = geom.generate_mesh(size, curvature=curv, progress=log)
+            m = gmsh_worker.mesh(self.geo, size, curvature=curv, log=log)
             log(f"Netz: {m.n_nodes:,} Knoten, {m.n_elements:,} Tet10 ({time.perf_counter() - t:.1f} s)")
             q = el.tet10_min_jacobian(m.nodes, m.tets, el.TET_NODE_P)
             bad = int((q < 0.05).sum())
