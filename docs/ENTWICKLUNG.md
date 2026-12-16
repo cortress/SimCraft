@@ -31,6 +31,7 @@ src/simcraft/
   gcode.py                   G-Code einlesen (Prusa/Orca/Bambu/Cura): Bahnen, Typ, Volumen, Kopfdaten, Füllmuster
   cad_import.py              STEP/IGES/BREP, SolidCraft .sc über solidcraft-cli
   geometry.py                gmsh/OpenCASCADE: Import (auch STL), Flächen-IDs, Tet10-Netz, Oberflächen-Dreiecke je Fläche
+  mesh_repair.py             Gussteile: schlechte Flächen schließen, Durchdringungen beseitigen, flache Elemente aufrichten
   gmsh_worker.py             Vorschau und Rechennetz der Oberfläche in einem Hilfsprozess (gmsh-Absturz reißt SimCraft
                              nicht mit), Vorschau notfalls Fläche für Fläche; Zuordnung der Flächen nach dem BREP-Umweg
   elements.py                Numba-Kernel: Tet10-Steifigkeit/Masse/Wärmeleitung, Tri6-Flächenlasten
@@ -205,6 +206,7 @@ powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-n
 | 2026-12-09 | Auslässe um 5 D_h verlängern, Druck an der Bauteil-Öffnung messen | Rückströmung am Druckauslass hinter Bögen machte SU2 instabil |
 | 2026-12-09 | Fluid-Ergebnis mit > 5 % Massenbilanzfehler als „unbrauchbar“ kennzeichnen | nicht auskonvergierte Felder lieferten z. B. −23 bar |
 | 2026-12-09 | Fester Boden mit Prismenschichten statt Wandfunktion | ohne Schichten verstopft die SST-Bodengrenzschicht den Kanal; Wandfunktionen stürzen ab |
+| 2026-12-16 | Durchdringungen im Flächennetz selbst reparieren, Volumennetz aus eigenem diskretem Hüllenmodell | andere Netzgrößen, Algorithmen, OCC-Reparatur halfen bei Gussteilen nicht; gmsh vernetzt im CAD-Modell leere Flächen beim 3D-Schritt neu und reißt die Hülle auf |
 
 ## 7. Offene Punkte
 

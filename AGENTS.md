@@ -33,7 +33,8 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
    - Touching CFD: `cfd_validate.py`, `cfd_domain_test.py`, `cfd_mesh_test.py`, `cfd_run_test.py`,
      `cfd_fields_test.py`, `gui_flow_smoke.py`; OpenFOAM: `cfd_run_test.py rohr_of duese_frei_of` (needs the
      add-on: `build\make_addon_openfoam.py`). Touching STL/G-code/updater/add-ons: `stl_test.py`, `gcode_test.py`,
-     `updater_test.py`, `addons_test.py`. Touching CAD import, preview or meshing: `gmsh_worker_test.py`.
+     `updater_test.py`, `addons_test.py`. Touching CAD import, preview or meshing: `gmsh_worker_test.py`,
+     `mesh_repair_test.py`.
 3. **Never `import vtk`** – it loads all ~170 VTK modules and breaks the build size. Import from
    `vtkmodules.vtkXxx`. A new VTK module for the EXE goes into `build/vtk_modules.txt` (check with
    `build\vtk_check.py`).

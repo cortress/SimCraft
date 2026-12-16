@@ -862,7 +862,7 @@ def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
     cnt = np.maximum(np.bincount(idx, minlength=nn), 1).astype(float)
     sA = np.stack([np.bincount(idx, weights=flat[:, j], minlength=nn) for j in range(6)], axis=1) / cnt[:, None]
 
-    tri = np.vstack([mesh.face_tris[f] for f in faces]).copy()
+    tri = np.vstack([mesh.face_tris[f] for f in faces if f in mesh.face_tris]).copy()
     _orient_face_tris(mesh.nodes, tetsA, {0: tri})              # Normale aus Koerper A heraus
     _, iNn, _, area = el.tri6_integrals(mesh.nodes, tri, el.TRI_P, el.TRI_W)
     s = sA[tri]                                                  # (nt,6,6 Voigt)

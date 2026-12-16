@@ -21,6 +21,8 @@ import numpy as np
 
 import gmsh
 
+from . import mesh_repair
+
 OCC_EXTENSIONS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
 STL_EXTENSIONS = (".stl",)
 CAD_EXTENSIONS = OCC_EXTENSIONS + STL_EXTENSIONS
@@ -420,27 +422,39 @@ def generate_mesh(size: float, size_min: float | None = None,
         gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 0 if stl else curvature)
         gmsh.option.setNumber("Mesh.Algorithm", 6)       # Frontal-Delaunay 2D
         gmsh.option.setNumber("Mesh.Algorithm3D", alg3d)  # 10 = HXT, parallel; 1 = Delaunay
-        gmsh.option.setNumber("Mesh.ElementOrder", 2)
+        # linear vernetzen, erst das fertige Volumennetz wird quadratisch (setOrder unten): gmsh optimiert sonst
+        # schon das Flächennetz quadratisch und kommt an Gussteilen damit nicht zu Ende
+        gmsh.option.setNumber("Mesh.ElementOrder", 1)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 1 if stl else 0)  # Mittelknoten auf CAD-Flaeche
-        gmsh.option.setNumber("Mesh.HighOrderOptimize", 0 if stl else 1)
+        gmsh.option.setNumber("Mesh.HighOrderOptimize", 0)  # dafür mesh_repair.straighten
         gmsh.option.setNumber("Mesh.Optimize", 1)
     opts()
+    cad_faces = [t for _, t in gmsh.model.getEntities(2)]
+    cad_model, hull = gmsh.model.getCurrent(), False
+    cad_vols = {} if stl else {f: [int(v) for v in gmsh.model.getAdjacencies(2, f)[0]] for f in cad_faces}
     try:
         if progress:
             progress("Flaechennetz ...")
-        gmsh.model.mesh.generate(2)
+        if stl:
+            gmsh.model.mesh.generate(2)
+        else:
+            mesh_repair.mesh_surfaces(progress)
+            hull = mesh_repair.untangle_model(progress)
         if progress:
             progress("Volumennetz (alle Kerne) ...")
         gmsh.model.mesh.generate(3)
     except Exception as ex:  # noqa: BLE001
         if not stl:
+            mesh_repair.drop_hull(cad_model)
             raise
         raise ValueError("Die STL-Oberfläche lässt sich nicht mit Tetraedern füllen (vermutlich überschneiden sich "
                          "Dreiecke). Bitte das Netz reparieren oder das Modell als STEP exportieren.\n\n"
                          f"gmsh: {ex}") from ex
+    finally:
+        gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
     if progress:
         progress("Quadratische Elemente ...")
-    # setOrder wird bei ElementOrder=2 automatisch ausgefuehrt
+    gmsh.model.mesh.setOrder(2)
 
     node_tags, coords, _ = gmsh.model.mesh.getNodes()
     coords = coords.reshape(-1, 3)
@@ -468,6 +482,15 @@ def generate_mesh(size: float, size_min: float | None = None,
         for t, en in zip(types, enodes):
             if t == 9:  # Tri6
                 face_tris[f] = lut[np.asarray(en, dtype=np.int64)].reshape(-1, 6)
+    if hull:
+        mesh_repair.drop_hull(cad_model)
+        faces = cad_faces
+        mesh_repair.curve_midnodes(coords, face_tris)
+    if not stl:
+        n_flat, left = mesh_repair.lift_slivers(coords, tets)
+        mesh_repair.straighten(coords, tets)
+        if n_flat and progress:
+            progress(f"Netz: {n_flat} sehr flache Elemente aufgerichtet, {left} bleiben flach.")
 
     # unbenutzte Knoten (z.B. von Kurven/Punkten) entfernen und neu nummerieren
     used = np.zeros(coords.shape[0], dtype=bool)
@@ -479,6 +502,9 @@ def generate_mesh(size: float, size_min: float | None = None,
     _orient_face_tris(nodes, tets, face_tris)
     face_vols = {}
     for f in faces:
+        if not stl:
+            face_vols[f] = cad_vols[f]
+            continue
         try:
             up, _ = gmsh.model.getAdjacencies(2, f)
             face_vols[f] = [int(v) for v in up]

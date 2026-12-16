@@ -203,15 +203,19 @@ def _export(base) -> tuple[str, str]:
 
 
 def preview_size(geo) -> tuple[float, int, float, bool]:
-    """Grobe Vorschau: größte und kleinste Elementgröße, Krümmungsauflösung, Größe vom Rand ins Innere übernehmen.
+    """Vorschau: größte und kleinste Elementgröße, Krümmungsauflösung, Größe vom Rand ins Innere übernehmen.
 
     Bis ~300 Flächen wie bisher (Diagonale/60, 12 je Vollkreis). Große Baugruppen (Issue 1) gröber: die Mindestgröße
     bremst die Krümmungsverfeinerung auf BSpline-Flächen (eine 914-mm²-Fläche bekam sonst 7203 Dreiecke), und ohne
-    Übernahme der Randgröße bleibt eine Platte mit vielen Bohrungen innen grob (sonst 7000 Dreiecke je Platte)."""
+    Übernahme der Randgröße bleibt eine Platte mit vielen Bohrungen innen grob (sonst 7000 Dreiecke je Platte).
+    Einzelne große Teile (Gussteile, bis 20 Körper und 5000 Flächen) fein genug, dass Rundungen rund aussehen:
+    Gussteil mit 3957 Flächen 300 000 statt 78 000 Dreiecke, wenige Sekunden mehr."""
     n = max(len(geo.faces), 1)
     if n <= 300:
         size = geo.diagonal / 60
         return size, 12, size / 60, True
+    if n <= 5000 and len(geo.volumes) <= 20:
+        return geo.diagonal / 60, 36, geo.diagonal / 1000, False
     k = min(math.sqrt(n / 300), 3.0)
     size = geo.diagonal / 60 * k
     return size, max(6, int(round(12 / k))), size / 20, False
@@ -242,6 +246,21 @@ def preview(geo, log=None, stop=None) -> tuple[np.ndarray, dict]:
         opts = {"brep": brep, "sig": sig, "size": size, "curvature": curv, "size_min": size_min,
                 "extend": extend}
         got, bad = _preview_faces(base, opts, list(geo.faces), log, stop)
+        hung = [f for f, why in bad.items() if why == "hängt"]
+        src = _source(geo)
+        if hung and src:                  # dieselbe Fläche aus der Originaldatei hängt meist nicht
+            log(f"Vorschau: {len(hung)} Flächen aus der Originaldatei nachholen ...")
+            work = os.path.join(base, "src")
+            try:
+                run(dict(opts, src=src, job="preview_faces", faces=hung, singles=hung), work, stop=stop,
+                    stall=FACE_STALL)
+            except (WorkerCrash, ValueError) as ex:
+                if str(ex) == "Abgebrochen.":
+                    raise
+            for f, item in read_faces(work).items():
+                if item is not None and not isinstance(item, str):
+                    got[f] = item
+                    del bad[f]
         return _merge(geo, got, bad, log)
     finally:
         shutil.rmtree(base, ignore_errors=True)
@@ -347,6 +366,13 @@ def _merge(geo, got, bad, log):
     return pts, ftris
 
 
+def _source(geo) -> str | None:
+    """Originaldatei (STEP/IGES), falls noch vorhanden: gmsh bleibt an der BREP-Kopie mancher Gussteile hängen."""
+    p = geo.path if geo.kind != "stl" else ""
+    return os.path.abspath(p) if p and os.path.isfile(p) and p.lower().endswith((".step", ".stp", ".iges", ".igs")) \
+        else None
+
+
 def mesh(geo, size, curvature=12, log=None, stop=None):
     """Rechennetz (geometry.generate_mesh) im Hilfsprozess. Absturz -> WorkerCrash mit verständlicher Meldung."""
     from .geometry import Mesh
@@ -358,8 +384,29 @@ def mesh(geo, size, curvature=12, log=None, stop=None):
         else:
             task["brep"], task["sig"] = _export(base)
         work = os.path.join(base, "mesh")
+        src = _source(geo)
+        first = None
         try:
-            info = run(task, work, log=log, stop=stop)
+            info, limit, t0 = None, None, time.time()
+            if src:
+                # zuerst die Originaldatei: an der BREP-Kopie bleibt gmsh bei manchem Gussteil hängen
+                try:
+                    info = run(dict(task, src=src), work, log=log, stop=stop)
+                except (WorkerCrash, ValueError) as ex:
+                    if str(ex) == "Abgebrochen.":
+                        raise
+                    if log:
+                        log("Netz aus der Originaldatei gescheitert, neuer Versuch mit der Kopie ...")
+                    work = os.path.join(base, "mesh2")
+                    limit = max(120.0, 2 * (time.time() - t0))
+                    first = ex
+            if info is None:                # Zeitlimit: dieselbe Kopie kann gmsh endlos beschäftigen
+                try:
+                    info = run(task, work, log=log, stop=stop, timeout=limit)
+                except (WorkerCrash, ValueError) as ex:
+                    if first is None or str(ex) == "Abgebrochen.":
+                        raise
+                    raise first from ex     # die Ursache an der Originaldatei nennen
         except WorkerCrash as ex:
             if str(ex) == "Abgebrochen.":
                 raise
@@ -377,9 +424,10 @@ def mesh(geo, size, curvature=12, log=None, stop=None):
             if "zuordnen" in str(ex):
                 raise
             raise ValueError(
-                "Das Netz ließ sich nicht erzeugen. Häufige Ursache bei Baugruppen: Körper überschneiden sich oder "
-                "Flächen sind im CAD fehlerhaft. Abhilfe: andere Netzgröße versuchen, Überschneidungen im CAD "
-                f"beseitigen oder die Körper einzeln rechnen.\n\ngmsh: {ex}") from ex
+                "Das Netz ließ sich nicht erzeugen. Häufige Ursachen: winzige oder fehlerhafte Flächen (Gussteile), bei "
+                "Baugruppen sich überschneidende Körper. Abhilfe: gröbere oder andere Netzgröße versuchen, kleine "
+                "Verrundungen im CAD unterdrücken, Überschneidungen beseitigen oder die Körper einzeln rechnen."
+                f"\n\ngmsh: {ex}") from ex
         with np.load(os.path.join(work, "result.npz")) as d:
             face_tris = {int(f): d[f"f{f}"] for f in info["faces"]}
             nodes, tets, tet_volume = d["nodes"], d["tets"], d["tet_volume"]
@@ -435,8 +483,11 @@ def _load(task):
     geometry._init()
     if task.get("threads"):
         gmsh.option.setNumber("General.NumThreads", int(task["threads"]))
-    gmsh.model.occ.importShapes(task["brep"], highestDimOnly=True)
-    gmsh.model.occ.synchronize()
+    if task.get("src"):
+        geometry.load_cad(task["src"])
+    else:
+        gmsh.model.occ.importShapes(task["brep"], highestDimOnly=True)
+        gmsh.model.occ.synchronize()
     with open(task["sig"], encoding="utf-8") as fh:
         parent = json.load(fh)
     own = signature()
@@ -470,6 +521,20 @@ def _triangles(c, nodes):
     return coords[used], inv.reshape(-1, 3)
 
 
+def _area(item) -> float:
+    p = item[0][item[1]]
+    return 0.5 * float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum())
+
+
+def _patched(c, total):
+    """Nicht vernetzbare Fläche aus ihrem Rand schließen, damit in der Ansicht kein Loch bleibt; None = geht nicht."""
+    from . import mesh_repair
+    try:
+        return _triangles(c, _all_nodes()) if mesh_repair._patch_face(c, total) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _job_preview_faces(task, out):
     """Flächen in Gruppen triangulieren; scheitert eine Gruppe, halbieren. Ergebnis je Fläche in faces.pkl."""
     import gmsh
@@ -489,6 +554,9 @@ def _job_preview_faces(task, out):
     b = max(1, int(task.get("batch", 1)))
     stack = [rest[i:i + b] for i in range(0, len(rest), b)][::-1] + [[f] for f in singles][::-1]
     n_done = 0
+    retry = set()                              # mit MeshAdapt wiederholte Flächen
+    cad = {c: gmsh.model.occ.getMass(2, c) for c in (_P2C[2].get(f) for f in task["faces"]) if c is not None}
+    total = sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
     with open(os.path.join(out.work, "faces.pkl"), "ab") as fh:
         def put(f, item):
             pickle.dump((f, item), fh)
@@ -525,8 +593,17 @@ def _job_preview_faces(task, out):
                     if item is None and len(group) > 1:
                         stack.append([f])                # leer in der Gruppe: einzeln nochmal
                         continue
+                    if item is not None and f not in retry and _area(item) > 1.05 * cad[c] + 1e-6 * total:
+                        # auf der falschen Seite des Randes gefüllt (siehe mesh_repair._fix_wrong_faces)
+                        retry.add(f)
+                        gmsh.model.mesh.setAlgorithm(2, c, 1)
+                        stack.append([f])
+                        continue
+                    if item is None:
+                        item = _patched(c, total)
                     put(f, item if item is not None else "leer")
                     n_done += 1
+            patch = _patched(vis[0][1], total) if err is not None and not fatal and len(vis) == 1 else None
             gmsh.model.setVisibility(vis, 0, recursive=True)
             gmsh.model.mesh.clear()
             if fatal:                 # gmsh nach abgefangener Zugriffsverletzung nicht weiterverwenden
@@ -537,7 +614,7 @@ def _job_preview_faces(task, out):
                     h = len(ok) // 2
                     stack += [ok[h:], ok[:h]]
                 else:
-                    put(ok[0], err)
+                    put(ok[0], patch if patch is not None else err)
                     n_done += 1
     out.current(0)
     out.result({"ok": True})

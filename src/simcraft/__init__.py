@@ -2,4 +2,4 @@
 
 Einheitensystem intern: mm, N, s, t (Tonne), MPa, mJ, mW, K.
 """
-__version__ = "0.10.1"
+__version__ = "0.10.2"

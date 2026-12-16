@@ -111,11 +111,15 @@ mp = w._match(par, chi, 1000.0)
 ok = all(mp.get(t) == int(n) for t, n in zip(range(2, 301), perm[1:])) and 1 not in mp and 999 not in mp
 check("Zuordnung vertauschter Flächennummern", ok, f"{len(mp)} von {len(par)} zugeordnet")
 
-# 8. Vorschaugröße: kleine Modelle wie bisher, große gröber
+# 8. Vorschaugröße: kleine Modelle wie bisher, große Baugruppen gröber, einzelne große Teile fein
 class G:
     diagonal = 600.0
     faces = list(range(2400))
+    volumes = list(range(37))
 s, c, mn, ext = w.preview_size(G)
+G.volumes = [1]
+fine = w.preview_size(G)
+check("Vorschau großer Einzelteile fein", fine[0] == 10 and fine[1] >= 16 and fine[2] < 1)
 check("Vorschau großer Baugruppen gröber", s > 600 / 60 * 2 and c < 12 and 0 < mn < s / 10 and not ext,
       f"Größe {s:.1f}, Krümmung {c}, Mindestgröße {mn:.2f}")
 

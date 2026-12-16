@@ -3,6 +3,28 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.10.2 – 2026-12-16
+
+- **Gussteile vernetzen** (`simcraft/mesh_repair.py`): Eine winzige Restfläche, die gmsh nicht vernetzen kann,
+  verhindert nicht mehr das Netz des ganzen Teils; sie wird aus ihren Randknoten geschlossen.
+- **Falsch vernetzte Flächen erkannt:** gmsh füllte manche Zylinderfläche ohne Fehlermeldung auf der falschen Seite
+  des Randes (9510 statt 2398 mm²). Jede Fläche wird jetzt mit dem CAD verglichen und bei Abweichung neu vernetzt;
+  bleibt sie auffällig, steht ihre Nummer im Protokoll.
+- **Durchdringungen im Flächennetz** („HXT 3D mesh failed“): An schmalen Spalten durchdringen, falten oder berühren sich
+  Dreiecke. SimCraft findet sie, schneidet sie samt Nachbarn heraus und schließt das Loch neu; das Volumennetz entsteht
+  dann aus dieser Hülle in einem eigenen gmsh-Modell, die Mittelknoten kommen zurück auf die CAD-Fläche. Geht auch bei
+  mehreren Körpern mit gemeinsamen Kontaktflächen. Vier Gussteile (2229–3957 Flächen) vernetzen jetzt bei allen
+  getesteten Größen.
+- **Feinere Anzeige großer Teile:** bis 20 Körper und 5000 Flächen 36 statt 6 Teilstücke je Vollkreis; Bohrungen
+  sahen vorher sechseckig aus. Falsch oder gar nicht gefüllte Flächen werden auch in der Anzeige repariert.
+- **Sehr flache Elemente** werden aufgerichtet (Eckknoten um wenige Prozent der kürzesten Kante verschoben), sonst
+  war das Gleichungssystem nicht lösbar (PARDISO -4).
+- Vernetzt wird linear, erst das fertige Volumennetz wird quadratisch; umgestülpte Elemente werden begradigt statt
+  mit der gmsh-Optimierung, die an Gussteilen abstürzte.
+- Der Hilfsprozess vernetzt die Original-STEP/IGES-Datei, die BREP-Kopie nur ersatzweise und mit Zeitlimit (gmsh blieb
+  an der Kopie eines Gussteils hängen).
+- Test `tests/mesh_repair_test.py`, auch in der CI.
+
 ## 0.10.1 – 2026-12-15
 
 - **Große STEP-Baugruppen stürzen nicht mehr ab** ([Issue 1](https://github.com/cortress/SimCraft/issues/1)):

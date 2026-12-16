@@ -40,3 +40,6 @@ jobs:
       - name: gmsh helper process (crash isolation)
         working-directory: src
         run: python tests/gmsh_worker_test.py
+      - name: Mesh repair (castings)
+        working-directory: src
+        run: python tests/mesh_repair_test.py
