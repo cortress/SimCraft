@@ -294,11 +294,13 @@ def _jacobians(X):
     return np.array(out)
 
 
-def straighten(coords, tets, limit=0.1, rounds=30) -> int:
-    """Elemente mit (fast) umgestülpter Krümmung begradigen: Mittelknoten in die Kantenmitte (ändert coords).
+def straighten(coords, tets, limit=0.1, ratio=0.2, rounds=30) -> int:
+    """Elemente mit (fast) umgestülpter oder stark verzerrter Krümmung begradigen: Mittelknoten in die
+    Kantenmitte (ändert coords).
 
-    Ersetzt die gmsh-Optimierung quadratischer Netze, die an Gussteilen nicht endet oder abstürzt. Da sich
-    Nachbarn Mittelknoten teilen, in Runden, bis nichts mehr umgestülpt ist."""
+    Ersetzt die gmsh-Optimierung quadratischer Netze, die an Gussteilen nicht endet oder abstürzt. ratio: kleinste
+    / größte Jacobi-Determinante; darunter liefert das Element Scheinspannungen (Spitzen um ein Vielfaches über den
+    Nachbarn). Da sich Nachbarn Mittelknoten teilen, in Runden, bis nichts mehr auffällig ist."""
     todo = np.arange(len(tets))
     fixed = np.zeros(len(tets), dtype=bool)
     for _ in range(rounds):
@@ -306,7 +308,9 @@ def straighten(coords, tets, limit=0.1, rounds=30) -> int:
         for part in np.array_split(todo, max(1, len(todo) // 200_000)):
             X = coords[tets[part]]
             lin = np.abs(np.linalg.det(X[:, 1:4] - X[:, :1]))
-            bad.append(part[_jacobians(X).min(axis=0) < limit * lin])
+            J = _jacobians(X)
+            jmin = J.min(axis=0)
+            bad.append(part[(jmin < limit * lin) | (jmin < ratio * J.max(axis=0))])
         bad = np.concatenate(bad)
         bad = bad[~fixed[bad]]
         if not len(bad):

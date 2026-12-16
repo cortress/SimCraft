@@ -253,6 +253,13 @@ class Viewer(QObject):
             lams, Us = steps
             r["steps"] = (np.asarray(lams, dtype=float), np.stack([U[ids] for U in Us]))
         lo, hi = (float(vals.min()), float(vals.max())) if clim is None else clim
+        if clim is None and len(vals) > 1000:
+            # einzelne Spitzen (Kerben, Einspannkanten) machten sonst das ganze Bauteil einfarbig
+            top = float(np.percentile(vals, 99.9))
+            if hi > 1.5 * top > lo:
+                hi = top
+                clip = f"Farbskala bis {hi:.4g} begrenzt: Werte darüber rot\n(einzelne Spitzen bis {vals.max():.4g})."
+                note = f"{note}\n{clip}" if note else clip
         if hi - lo < 1e-30:
             hi = lo + 1e-30
         if scaling == "linear":          # Farbskala bleibt bei 0 verankert, damit f*Wert sichtbar waechst

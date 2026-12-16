@@ -43,3 +43,6 @@ jobs:
       - name: Mesh repair (castings)
         working-directory: src
         run: python tests/mesh_repair_test.py
+      - name: Assessment (stress peaks)
+        working-directory: src
+        run: python tests/assess_test.py

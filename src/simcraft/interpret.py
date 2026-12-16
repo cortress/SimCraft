@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .i18n import num
+from .i18n import grp, num
 from .model import STATIC, MODAL, THERMAL
 
 # Stufen, von gut nach schlecht sortiert; Farbe fuer Oberflaeche/Bericht
@@ -97,12 +97,16 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
         req_node[nodes] = np.maximum(req_node[nodes], required_sf(m))
     req_node[req_node == 0] = 1.5
     ratio = sf / req_node                       # >= 1: Mindestsicherheit eingehalten
-    i = int(np.argmin(sf))
+    out = peak_outliers(mesh, sf)
+    keep = np.ones(len(sf), dtype=bool)
+    keep[out] = False
+    i = int(np.flatnonzero(keep)[np.argmin(sf[keep])])
     sf_min, req = float(sf[i]), float(req_node[i])
     m_crit = next((m for v, m in mats.items() if i in set(mesh.tets[mesh.tet_volume == v].ravel())),
                   study.default_material)
     kind = _material_kind(m_crit)
-    vm_max = float(res.fields["Von-Mises-Spannung"].max())
+    vm = res.fields["Von-Mises-Spannung"]
+    vm_max = float(vm[keep].max())
     u_max = float(res.fields["Verschiebung |u|"].max())
 
     # --- Festigkeit Bauteil
@@ -160,6 +164,20 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
                 F.append(Finding("warn", "Nahe der Temperaturgrenze",
                                  f"{_fmt(t_hi)} °C bei {who} (Grenze etwa {lim} °C). Kunststoffe werden schon vorher "
                                  "merklich weicher; Verformungen sind dann größer als berechnet."))
+    if len(out):
+        j = int(out[0])
+        v_pk, sf_pk, jump = grp(float(vm[j])), _fmt(float(sf[j])), _fmt(PEAK_JUMP)
+        if len(out) == 1:
+            txt = (f"An einem Netzknoten springt die Spannung auf bis zu {v_pk} MPa (Sicherheitsfaktor {sf_pk}), mehr "
+                   f"als das {jump}-Fache der Nachbarknoten. Echte Spannungen steigen nicht so sprunghaft an; meist "
+                   "ist es ein verzerrtes Element oder eine scharfe Kante. Die Bewertung nutzt den Wert ohne diese "
+                   "Knoten. Die Stelle mit feinerem Netz nachrechnen; bleibt die Spitze, ist sie echt.")
+        else:
+            txt = (f"An {len(out)} Netzknoten springt die Spannung auf bis zu {v_pk} MPa (Sicherheitsfaktor {sf_pk}), "
+                   f"mehr als das {jump}-Fache der Nachbarknoten. Echte Spannungen steigen nicht so sprunghaft an; "
+                   "meist ist es ein verzerrtes Element oder eine scharfe Kante. Die Bewertung nutzt den Wert ohne "
+                   "diese Knoten. Die Stelle mit feinerem Netz nachrechnen; bleibt die Spitze, ist sie echt.")
+        F.append(Finding("warn", "Einzelne Spannungsspitze", txt))
     # Spannungsspitze an Lasteinleitung/Einspannung -> Singularitaet moeglich
     hot = [name for name, nodes in bc_nodes.items() if i in nodes]
     if hot and sf_min < 4 * req:
@@ -242,6 +260,29 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
              "Lastfälle das zulassen.")
     c += f" Höchste Vergleichsspannung {_fmt(vm_max)} MPa."
     return Assessment(lvl, head, c, F, load_factor=lf)
+
+
+# ------------------------------------------------------------------- Ausreißer
+PEAK_JUMP = 1.5         # Knoten so viel kritischer als alle Nachbarn: physikalisch unplausibel
+PEAK_MAX = 10           # höchstens so viele Ausreißer; mehr ist ein echtes Spannungsfeld
+
+
+def peak_outliers(mesh, sf) -> np.ndarray:
+    """Einzelne Knoten, deren Sicherheitsfaktor um mehr als PEAK_JUMP unter allen Nachbarn liegt.
+
+    Echte Kerbspannungen steigen über mehrere Knoten an; ein Sprung an einem einzelnen Knoten kommt von
+    verzerrten Elementen oder Singularitäten. Werden nicht gestrichen, sondern in der Bewertung gemeldet."""
+    sf = np.asarray(sf, dtype=float)
+    out: list[int] = []
+    for c in np.argsort(sf)[:PEAK_MAX + 1]:
+        nb = np.unique(mesh.tets[(mesh.tets == c).any(axis=1)])
+        nb = nb[(nb != c) & ~np.isin(nb, out)]
+        if not len(nb) or sf[nb].min() <= PEAK_JUMP * sf[c]:
+            break
+        out.append(int(c))
+    if len(out) > PEAK_MAX:
+        return np.zeros(0, dtype=np.int64)
+    return np.asarray(out, dtype=np.int64)
 
 
 # ------------------------------------------------------------------- Modal

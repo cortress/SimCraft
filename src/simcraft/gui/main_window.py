@@ -3364,7 +3364,12 @@ class MainWindow(QMainWindow):
         note = None
         self._load_cap = 1.0
         sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
-        sf_min = float(r.fields[sfk].min()) if r.kind == STATIC and sfk in r.fields else np.inf
+        sf_min = np.inf
+        if r.kind == STATIC and sfk in r.fields:     # wie die Bewertung: ohne einzelne Ausreißer-Knoten
+            sf_all = r.fields[sfk]
+            keep = np.ones(len(sf_all), dtype=bool)
+            keep[interpret.peak_outliers(r.mesh, sf_all)] = False
+            sf_min = float(sf_all[keep].min())
         steps = None
         if nl and r.steps and scale:
             lam_end = 1.0

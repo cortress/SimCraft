@@ -3,6 +3,12 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.10.4 – 2026-12-16
+
+- Bewertung: einzelne Knoten, deren Spannung mehr als 1,5-mal über allen Nachbarn liegt, gelten als Ausreißer. Sie werden als „Einzelne Spannungsspitze“ gemeldet (mit Wert), das Urteil nutzt den Wert ohne sie. Test `assess_test.py`.
+- Gussteile: stark verzerrte quadratische Elemente werden gerade gezogen; sie erzeugten einzelne Scheinspannungen (z. B. 5.900 MPa neben 950 MPa) und damit eine falsche Bewertung „Versagen“.
+- Ergebnisanzeige: liegen einzelne Spitzen weit über dem Rest, endet die Farbskala beim 99,9-%-Wert; ein Hinweis nennt die Spitze.
+
 ## 0.10.3 – 2026-12-16
 
 - Neuer Werkstoff **Sphäroguss EN-GJS-400-15** (duktil, Mindestsicherheit 1,5).
