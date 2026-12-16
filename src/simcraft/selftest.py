@@ -145,7 +145,7 @@ def run(out_path: str) -> bool:
         import ssl
         from . import updater
         ssl.create_default_context()
-        chk("Updater Versionsvergleich", float(updater.parse_version("v0.10.2") > updater.parse_version("0.9.12")), 1.0, 0)
+        chk("Updater Versionsvergleich", float(updater.parse_version("v0.10.3") > updater.parse_version("0.9.12")), 1.0, 0)
         try:
             info = updater.check(timeout=5)
             log(f"Update-Prüfung: {'neuer: ' + info['version'] if info else 'aktuell'}")

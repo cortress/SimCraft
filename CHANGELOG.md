@@ -3,6 +3,12 @@
 Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
 bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
 
+## 0.10.3 – 2026-12-16
+
+- Neuer Werkstoff **Sphäroguss EN-GJS-400-15** (duktil, Mindestsicherheit 1,5).
+- STL-Teile werden wieder wie bis 0.10.1 direkt quadratisch vernetzt; die Umstellung in 0.10.2 war nur für
+  CAD-Gussteile nötig.
+
 ## 0.10.2 – 2026-12-16
 
 - **Gussteile vernetzen** (`simcraft/mesh_repair.py`): Eine winzige Restfläche, die gmsh nicht vernetzen kann,

@@ -26,7 +26,8 @@ _RANK = {"info": 0, "over": 1, "ok": 2, "warn": 3, "crit": 4}
 SERVICE_TEMP = {
     "PLA": 50, "PLA-CF": 55, "PETG": 65, "PETG-CF": 70, "ASA": 85, "ABS": 80,
     "PA6": 80, "POM": 95, "Aluminium": 150, "Kupfer": 200, "Messing": 200,
-    "Baustahl": 350, "Vergütungsstahl": 350, "Edelstahl": 450, "Grauguss": 350, "Titan": 400,
+    "Baustahl": 350, "Vergütungsstahl": 350, "Edelstahl": 450, "Grauguss": 350,
+    "Sphäroguss": 350, "Titan": 400,
 }
 
 

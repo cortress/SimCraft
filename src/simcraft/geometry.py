@@ -424,7 +424,8 @@ def generate_mesh(size: float, size_min: float | None = None,
         gmsh.option.setNumber("Mesh.Algorithm3D", alg3d)  # 10 = HXT, parallel; 1 = Delaunay
         # linear vernetzen, erst das fertige Volumennetz wird quadratisch (setOrder unten): gmsh optimiert sonst
         # schon das Flächennetz quadratisch und kommt an Gussteilen damit nicht zu Ende
-        gmsh.option.setNumber("Mesh.ElementOrder", 1)
+        # (STL bleibt wie bis 0.10.1 direkt quadratisch, die Umstellung betrifft nur CAD-Teile)
+        gmsh.option.setNumber("Mesh.ElementOrder", 2 if stl else 1)
         gmsh.option.setNumber("Mesh.SecondOrderLinear", 1 if stl else 0)  # Mittelknoten auf CAD-Flaeche
         gmsh.option.setNumber("Mesh.HighOrderOptimize", 0)  # dafür mesh_repair.straighten
         gmsh.option.setNumber("Mesh.Optimize", 1)
@@ -454,7 +455,8 @@ def generate_mesh(size: float, size_min: float | None = None,
         gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
     if progress:
         progress("Quadratische Elemente ...")
-    gmsh.model.mesh.setOrder(2)
+    if not stl:
+        gmsh.model.mesh.setOrder(2)
 
     node_tags, coords, _ = gmsh.model.mesh.getNodes()
     coords = coords.reshape(-1, 3)

@@ -174,6 +174,7 @@ SOLID = [
     Material("Aluminium EN AW-7075 T6", 71700, 0.33, 2810, 455, 130, 23.4e-6, 960),
     Material("Aluminium EN AW-5083", 71000, 0.33, 2660, 125, 117, 23.8e-6, 900),
     Material("Grauguss EN-GJL-250", 110000, 0.26, 7200, 165, 48, 10e-6, 460),
+    Material("Sphäroguss EN-GJS-400-15", 169000, 0.275, 7100, 250, 36.2, 12.5e-6, 515),   # EN 1563, Wand ≤ 60 mm
     Material("Titan Ti-6Al-4V", 114000, 0.34, 4430, 880, 6.7, 8.6e-6, 526),
     Material("Kupfer Cu-ETP", 117000, 0.34, 8940, 70, 390, 17e-6, 385),
     Material("Messing CuZn39Pb3", 97000, 0.34, 8470, 250, 120, 20.5e-6, 380),
