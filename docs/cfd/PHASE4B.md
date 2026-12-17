@@ -1,99 +1,101 @@
-# Phase 4b: Turbulente Strömung robust (2026-12-10)
+# Phase 4b: robust turbulent flow (2026-12-10)
 
-Ziel: Der Rohrbogen mit SST (Wasser 10 l/min, Re ≈ 10 600) konvergierte nicht ([PHASE4.md](PHASE4.md#turbulente-durchströmung-mit-umlenkung-offen)).
+Goal: the pipe bend with SST (water 10 l/min, Re ≈ 10,600) did not converge ([PHASE4.md](PHASE4.md#turbulent-internal-flow-with-deflection-solved-in-phase-4b)).
 
-## Ursache
+## Cause
 
-Das Residuum war gar nicht das Problem. Das Feld war unphysikalisch:
+The residual was not the problem at all. The field was unphysical:
 
-- Durch den Auslass floss das 5-Fache des Einlasses.
-- In der Auslass-Verlängerung lagen 6 m/s statt 0,7 m/s.
-- Das Residuum fiel trotzdem auf 10⁻⁴·⁹.
+- 5 times the inlet flow went through the outlet.
+- In the outlet extension there were 6 m/s instead of 0.7 m/s.
+- The residual still dropped to 10⁻⁴·⁹.
 
-Auslöser ist die Rekonstruktion 2. Ordnung mit dem Venkatakrishnan-Begrenzer (Koeffizient 20) an den sehr flachen
-Wandzellen. Sie läuft aus dem homogenen Anfangsfeld in eine falsche Lösung.
+The trigger is the 2nd-order reconstruction with the Venkatakrishnan limiter (coefficient 20) at the very flat wall
+cells. Starting from the homogeneous initial field it runs into a wrong solution.
 
-Varianten am groben Netz (Werkzeug: Skript im Scratchpad, je 300 Iterationen, wenn nicht anders angegeben):
+Variants on the coarse mesh (tool: script in the scratchpad, 300 iterations each unless stated otherwise):
 
-| Variante | Massenbilanz | v_max [m/s] | Bemerkung |
+| Variant | Mass balance | v_max [m/s] | Remark |
 |---|---|---|---|
-| bisher (Venkatakrishnan 20, adaptive CFL) | +421 % | 6,2 | Residuum gut, Feld falsch |
-| feste CFL 5 | +338 % | 44 | |
-| Green-Gauss-Gradienten | +1519 % | 306 | |
-| Least-Squares (ungewichtet) für die Rekonstruktion | +215 % | 3,1 | |
-| Venkatakrishnan 0,05 (stark begrenzend) | +59 % | 1,2 | |
-| Barth-Jespersen | +36 % | 1,0 | nach 1000 It.: −2,7 %, 0,69 m/s |
-| 1. Ordnung | +22 % | 0,89 | nach 800 It.: −5 %, 0,65 m/s |
-| Venkatakrishnan 20 ab der Barth-Lösung (1000 It.) | −1,6 % | 0,70 | Residuum fällt weiter |
+| before (Venkatakrishnan 20, adaptive CFL) | +421 % | 6.2 | residual good, field wrong |
+| fixed CFL 5 | +338 % | 44 | |
+| Green-Gauss gradients | +1519 % | 306 | |
+| least squares (unweighted) for the reconstruction | +215 % | 3.1 | |
+| Venkatakrishnan 0.05 (strongly limiting) | +59 % | 1.2 | |
+| Barth-Jespersen | +36 % | 1.0 | after 1000 it.: −2.7 %, 0.69 m/s |
+| 1st order | +22 % | 0.89 | after 800 it.: −5 %, 0.65 m/s |
+| Venkatakrishnan 20 from the Barth solution (1000 it.) | −1.6 % | 0.70 | residual keeps falling |
 
-Barth-Jespersen startet robust, rechnet aber zu „zäh“. Beim Körper (120 mm, 30 m/s, fester Boden, je 600 Iterationen):
+Barth-Jespersen starts robustly but computes too "viscously". For the body (120 mm, 30 m/s, fixed floor, 600
+iterations each):
 
-| Variante | c_W | c_A | Residuum |
+| Variant | c_D | c_L | Residual |
 |---|---|---|---|
-| 1. Ordnung | 1,87 | 0,89 | 10⁻⁸·² |
-| Barth-Jespersen | 0,55 | 0,89 | 10⁻⁵·¹ |
-| Venkatakrishnan 20 | 0,30 | 0,49 | 10⁻²·³ (Ablösung pendelt) |
-| Venkatakrishnan 20 ab der Barth-Lösung | 0,27 | 0,46 | 10⁻²·³ |
+| 1st order | 1.87 | 0.89 | 10⁻⁸·² |
+| Barth-Jespersen | 0.55 | 0.89 | 10⁻⁵·¹ |
+| Venkatakrishnan 20 | 0.30 | 0.49 | 10⁻²·³ (separation oscillates) |
+| Venkatakrishnan 20 from the Barth solution | 0.27 | 0.46 | 10⁻²·³ |
 
-Die numerische Zähigkeit des strengen Begrenzers verdoppelt den Widerstand. Venkatakrishnan bleibt die genaue Wahl,
-braucht aber einen vernünftigen Start.
+The numerical viscosity of the strict limiter doubles the drag. Venkatakrishnan stays the accurate choice but needs a
+reasonable start.
 
-## Lösung
+## Solution
 
-**Zweistufiger Start für SST** (`run.START_ITERS`, `run._start_stage`):
+**Two-stage start for SST** (`run.START_ITERS`, `run._start_stage`):
 
-1. **Stufe 1:** 400 Iterationen mit Barth-Jespersen, ohne Abbruchkriterium.
-2. **Stufe 2:** Venkatakrishnan 20 ab der Stufe-1-Lösung (Restart).
-   - Das relative Residuenkriterium der Durchströmung wird absolut auf den Anfang von Stufe 1 bezogen. Ein
-     relatives Kriterium zählt sonst ab dem Neustart.
-   - Der Verlauf beider Stufen wird zusammengefügt (`history_start.csv` + `history.csv`).
-   - Kurze Rechnungen (bis 500 Iterationen) laufen ganz mit Barth-Jespersen: robust, aber zäher.
-   - „Stopp“ in Stufe 1 wertet den Zwischenstand von Stufe 1 aus.
+1. **Stage 1:** 400 iterations with Barth-Jespersen, without stopping criterion.
+2. **Stage 2:** Venkatakrishnan 20 from the stage 1 solution (restart).
+   - The relative residual criterion for internal flow is referred absolutely to the start of stage 1. A relative
+     criterion otherwise counts from the restart.
+   - The histories of both stages are joined (`history_start.csv` + `history.csv`).
+   - Short computations (up to 500 iterations) run entirely with Barth-Jespersen: robust but more viscous.
+   - "Stop" in stage 1 evaluates the intermediate state of stage 1.
 
-**Turbulenzgrad am Einlass bei Durchströmung: 5 %** statt 1 %.
+**Turbulence intensity at the inlet for internal flow: 5 %** instead of 1 %.
 
-- Mit 1 % klang die Turbulenz im geraden Rohr ab etwa 20 D ab, Δp/L sank auf 80 % von Blasius.
-- 5 % ist der übliche Wert für Rohrströmungen. Aero bleibt bei 1 % (ruhige Anströmung).
+- With 1 % the turbulence in a straight pipe decayed after about 20 D, Δp/L dropped to 80 % of Blasius.
+- 5 % is the usual value for pipe flows. Aero stays at 1 % (calm free stream).
 
-**Mitlaufender Boden als echte bewegte Wand:**
+**Moving floor as a real moving wall:**
 
-- Bisher war der Boden reibungsfrei angenähert. Jetzt ist er eine haftende Wand, die mit der Anströmung mitläuft
+- Until now the floor was approximated as frictionless. Now it is a no-slip wall that moves with the free stream
   (SU2 `SURFACE_MOVEMENT= MOVING_WALL`, `MARKER_MOVING`, `SURFACE_TRANSLATION_RATE`).
-- Der Boden bekommt Wandschichten wie beim festen Boden.
+- The floor gets wall layers as with the fixed floor.
 
-## Ergebnisse (`src/tests/cfd_run_test.py`)
+## Results (`src/tests/cfd_run_test.py`)
 
-| Fall | vorher | jetzt |
+| Case | before | now |
 |---|---|---|
-| Rohrbogen 10 l/min, SST, grob | 2000 It. nicht konvergiert, Massenbilanz > 5 % → „unbrauchbar“ | **konvergiert nach 664 It. (123 s)**, Massenbilanz 0,76 %, Volumenstrom 0,89 %, v_max 0,69 m/s, ζ = 0,60 |
-| Körper fester Boden, SST, grob | c_W 0,282–0,336 | c_W 0,293 (gemittelt, ±3,4 %, Ablösung pendelt) |
-| Gerades Rohr Re 10 600, SST, grob | – | Δp/L (7,5–15 D) gegen Blasius **2,69 %**, Massenbilanz 0,09 % |
-| Mitlaufender Boden | reibungsfrei | Bodengeschwindigkeit = 30 m/s (0,00 %) |
+| Pipe bend 10 l/min, SST, coarse | 2000 it. not converged, mass balance > 5 % → "unusable" | **converged after 664 it. (123 s)**, mass balance 0.76 %, flow rate 0.89 %, v_max 0.69 m/s, ζ = 0.60 |
+| Body fixed floor, SST, coarse | c_D 0.282–0.336 | c_D 0.293 (averaged, ±3.4 %, separation oscillates) |
+| Straight pipe Re 10,600, SST, coarse | – | Δp/L (7.5–15 D) against Blasius **2.69 %**, mass balance 0.09 % |
+| Moving floor | frictionless | floor velocity = 30 m/s (0.00 %) |
 
-**Gerades Rohr gegen Blasius** (λ = 0,3164 Re^−0,25), Ø 20 mm, mit 1 % Turbulenzgrad, Druckgefälle je 50 mm:
+**Straight pipe against Blasius** (λ = 0.3164 Re^−0.25), Ø 20 mm, with 1 % turbulence intensity, pressure gradient per
+50 mm:
 
-| Abschnitt | Δp/L gegen Blasius |
+| Section | Δp/L against Blasius |
 |---|---|
-| 50–100 mm | 0,934 (Einlauf) |
-| 100–150 mm | 1,036 |
-| 150–200 mm | 1,000 |
-| 200–250 mm | 0,996 |
-| 250–300 mm | 1,002 |
-| 300–350 mm | 0,985 |
-| ab 350 mm | 0,94 → 0,80 (Turbulenz klingt ab) |
+| 50–100 mm | 0.934 (entrance) |
+| 100–150 mm | 1.036 |
+| 150–200 mm | 1.000 |
+| 200–250 mm | 0.996 |
+| 250–300 mm | 1.002 |
+| 300–350 mm | 0.985 |
+| from 350 mm | 0.94 → 0.80 (turbulence decays) |
 
-Zwischen 7,5 D und 17,5 D trifft SST Blasius auf unter 1,5 %; danach klingt die Turbulenz bei 1 % Turbulenzgrad ab.
-Mit 5 % (jetzt Vorgabe für Durchströmung) liegt Δp/L zwischen 150 und 300 mm 2,69 % unter Blasius. Das Residuum
-erreicht in 1500 Iterationen das Ziel nicht ganz (Rohr 400 mm, 116 000 Knoten, 496 s); Δp und Durchfluss stehen.
+Between 7.5 D and 17.5 D SST matches Blasius to within 1.5 %; after that the turbulence decays at 1 % intensity. With
+5 % (now the default for internal flow) Δp/L between 150 and 300 mm is 2.69 % below Blasius. The residual does not
+quite reach the target in 1500 iterations (pipe 400 mm, 116,000 nodes, 496 s); Δp and flow rate are stable.
 
-## Testfall
+## Test case
 
-`cfd_run_test.py rohr_turb`: Rohr Ø 20 × 400 mm, 10 l/min Wasser, Netz grob, 1500 Iterationen. Gemessen wird Δp
-zwischen 150 und 300 mm, die Toleranz ist 8 %. Blasius ist eine Messkorrelation mit ±3 % Streuung; SST trifft glatte
-Rohre typisch auf 5 %.
+`cfd_run_test.py rohr_turb`: pipe Ø 20 × 400 mm, 10 l/min water, coarse mesh, 1500 iterations. Δp is measured between
+150 and 300 mm, the tolerance is 8 %. Blasius is a measured correlation with ±3 % scatter; SST typically matches
+smooth pipes to 5 %.
 
-## Offen
+## Open
 
-- Turbulente Validierung mit genauer Referenz (ebene Platte, NACA 0012 aus NASA TMR) → mit Phase 6.
-- Stumpfe Körper: Die stationäre Rechnung pendelt hinter der Ablösung. Die Kräfte werden gemittelt; genauer wird es
-  erst instationär (Phase 10).
+- Turbulent validation with an exact reference (flat plate, NACA 0012 from NASA TMR) → with phase 6.
+- Bluff bodies: the steady computation oscillates behind the separation. The forces are averaged; it only gets more
+  accurate with a transient computation (phase 10).

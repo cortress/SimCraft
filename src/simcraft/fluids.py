@@ -1,5 +1,5 @@
-"""Fluid-Bibliothek für Strömungsstudien. Werte in SI-Einheiten (wie SU2):
-ρ [kg/m³], μ [Pa·s], c_p [J/(kg·K)], k [W/(m·K)]. Quelle: VDI-Wärmeatlas / Herstellerangaben (Richtwerte)."""
+"""Fluid library for flow studies. Values in SI units (as SU2):
+ρ [kg/m³], μ [Pa·s], c_p [J/(kg·K)], k [W/(m·K)]. Source: VDI Heat Atlas / manufacturer data (guide values)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
@@ -8,17 +8,17 @@ from dataclasses import dataclass, asdict
 @dataclass(frozen=True)
 class Fluid:
     name: str
-    rho: float          # Dichte [kg/m³]
-    mu: float           # dynamische Viskosität [Pa·s]
-    cp: float           # spez. Wärmekapazität [J/(kg·K)]
-    k: float            # Wärmeleitfähigkeit [W/(m·K)]
-    T: float = 20.0     # Bezugstemperatur [°C]
-    gas: bool = False   # Gas: Machzahl prüfen (inkompressibel nur bis Ma 0,3)
-    c_sound: float = 0.0  # Schallgeschwindigkeit [m/s] (für Machzahl)
+    rho: float          # density [kg/m³]
+    mu: float           # dynamic viscosity [Pa·s]
+    cp: float           # specific heat capacity [J/(kg·K)]
+    k: float            # thermal conductivity [W/(m·K)]
+    T: float = 20.0     # reference temperature [°C]
+    gas: bool = False   # gas: check the Mach number (incompressible only up to Ma 0.3)
+    c_sound: float = 0.0  # speed of sound [m/s] (for the Mach number)
 
     @property
     def nu(self) -> float:
-        """kinematische Viskosität [m²/s]"""
+        """kinematic viscosity [m²/s]"""
         return self.mu / self.rho
 
     def to_dict(self) -> dict:

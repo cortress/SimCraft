@@ -1,13 +1,13 @@
-"""3D-Druck-G-Code einlesen: Extrusionsbahnen mit Bahntyp und Volumen.
+"""Read 3D-printing G-code: extrusion paths with path type and volume.
 
-Unterstützt die Kommentare der gängigen Slicer:
+Supports the comments of the common slicers:
   PrusaSlicer / SuperSlicer / OrcaSlicer:  ;TYPE:External perimeter, ;TYPE:Internal infill, ;TYPE:Outer wall …
   Bambu Studio:                             ; FEATURE: Outer wall, ; FEATURE: Sparse infill …
   Cura:                                     ;TYPE:WALL-OUTER, ;TYPE:FILL, ;TYPE:SKIN …
-Bewegungen G0/G1 (auch G2/G3-Bögen), absolute/relative Extrusion (M82/M83, G92), G90/G91.
+Moves G0/G1 (also G2/G3 arcs), absolute/relative extrusion (M82/M83, G92), G90/G91.
 
-Bahntypen: SOLID (Wände, massive Lagen, Brücken, Spaltfüllung), SPARSE (Füllung), OUTER (Außenwand, zählt
-massiv und dient zum Ausrichten). Schürze, Rand, Stützen, Reinigungsturm usw. werden nicht berücksichtigt.
+Path types: SOLID (walls, solid layers, bridges, gap fill), SPARSE (infill), OUTER (outer wall, counts as
+solid and is used for alignment). Skirt, brim, supports, wipe tower etc. are ignored.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ _SKIP_WORDS = ("skirt", "brim", "support", "wipe", "prime", "tower", "custom", "
 _OUTER_WORDS = ("external perimeter", "outer wall", "wall-outer", "outer perimeter")
 _SPARSE_NAMES = ("internal infill", "sparse infill", "fill", "infill", "sparse")
 
-# Füllmuster der Slicer -> SimCraft-Muster (materials.INFILL_PATTERNS)
+# slicer infill patterns -> SimCraft patterns (materials.INFILL_PATTERNS)
 _PATTERN_MAP = {
     "gyroid": "Gyroid", "tpmsd": "Gyroid", "tpmsfk": "Gyroid",
     "grid": "Gitter", "rectilinear": "Gitter", "alignedrectilinear": "Gitter", "line": "Gitter", "lines": "Gitter",
@@ -53,11 +53,11 @@ def classify(name: str) -> int:
 @dataclass
 class Toolpath:
     path: str
-    a: np.ndarray            # (n, 3) Bahnanfang, mm
-    b: np.ndarray            # (n, 3) Bahnende
-    vol: np.ndarray          # (n,) abgelegtes Volumen, mm³
+    a: np.ndarray            # (n, 3) path start, mm
+    b: np.ndarray            # (n, 3) path end
+    vol: np.ndarray          # (n,) deposited volume, mm³
     kind: np.ndarray         # (n,) SOLID / SPARSE / OUTER
-    tops: np.ndarray         # Oberkanten der Schichten (aufsteigend), mm
+    tops: np.ndarray         # top edges of the layers (ascending), mm
     meta: dict = field(default_factory=dict)
 
     @property
@@ -100,7 +100,7 @@ _CACHE: dict = {}
 
 
 def load(path: str) -> Toolpath:
-    """G-Code einlesen (zwischengespeichert je Datei und Änderungszeit)."""
+    """Read G-code (cached per file and modification time)."""
     key = (os.path.abspath(path), os.path.getmtime(path))
     if key not in _CACHE:
         _CACHE.clear()
@@ -109,7 +109,7 @@ def load(path: str) -> Toolpath:
 
 
 def _open_text(path: str):
-    """G-Code als Textstrom; Bambu Studio / OrcaSlicer speichern als .gcode.3mf (ZIP mit Metadata/plate_N.gcode)."""
+    """G-code as a text stream; Bambu Studio / OrcaSlicer save as .gcode.3mf (ZIP with Metadata/plate_N.gcode)."""
     import io
     import zipfile
     if zipfile.is_zipfile(path):
@@ -128,7 +128,7 @@ def parse(path: str) -> Toolpath:
     rel_xyz = False
     kind = SKIP
     typed = False
-    A, B, V, K = [], [], [], []           # Bahnen: Anfang (x,y), Ende (x,y), z, dE, Typ
+    A, B, V, K = [], [], [], []           # paths: start (x,y), end (x,y), z, dE, type
     header = []
     with _open_text(path) as fh:
         for raw in fh:
@@ -263,11 +263,11 @@ def parse(path: str) -> Toolpath:
 
 
 def guess_pattern(a, b) -> str | None:
-    """Füllmuster aus den Füllbahnen erkennen (wenn der Slicer es nicht in den Kopf schreibt, z. B. Cura-Standard).
+    """Detect the infill pattern from the infill paths (if the slicer does not write it into the header, e.g. Cura default).
 
-    Richtungen (Länge gewichtet, modulo 180°, 5°-Klassen, je ±5° zusammengefasst): zwei Hauptrichtungen -> Gitter
-    (Linien/Raster), drei -> Dreiecke, wenn die Bahnen in jeder Schicht gleich liegen, sonst Kubisch (die Linien
-    wandern mit der Höhe); ohne ausgeprägte Richtungen -> Gyroid.
+    Directions (length-weighted, modulo 180°, 5° bins, merged within ±5°): two main directions -> grid
+    (lines/rectilinear), three -> triangles if the paths lie the same in every layer, otherwise cubic (the lines
+    move with the height); without distinct directions -> gyroid.
     """
     if len(a) < 20:
         return None
@@ -292,8 +292,8 @@ def guess_pattern(a, b) -> str | None:
 
 
 def _shifts_with_height(a, b) -> bool:
-    """True, wenn die Füllbahnen zweier ~2 mm auseinanderliegender Schichten (gerader Abstand) nicht übereinander
-    liegen (räumliche Muster wie Kubisch), False bei prismatischen Mustern."""
+    """True if the infill paths of two layers ~2 mm apart (even distance) do not lie on top of each other
+    (spatial patterns such as cubic), False for prismatic patterns."""
     from scipy.spatial import cKDTree
     z = np.unique(a[:, 2]) if a.shape[1] > 2 else None
     if z is None or len(z) < 6:

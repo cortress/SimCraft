@@ -1,7 +1,7 @@
-"""Test Zusatzpakete (simcraft/addons.py): Laden über einen lokalen Paketindex, Prüfsumme, Größe, unsichere Pfade,
-Ersetzen, Entfernen. Ohne Netz – die GitHub-Abfrage wird über SIMCRAFT_ADDON_INDEX ersetzt.
+"""Test add-ons (simcraft/addons.py): download via a local package index, checksum, size, unsafe paths, replacement,
+removal. Without network – the GitHub query is replaced via SIMCRAFT_ADDON_INDEX.
 
-Aufruf:  ..\\_tools\\python\\python.exe tests\\addons_test.py
+Usage:  ..\\_tools\\python\\python.exe tests\\addons_test.py
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="simcraft_addons_")
-os.environ["SIMCRAFT_UPDATE_DIR"] = os.path.join(TMP, "app")          # Programmordner des Tests
+os.environ["SIMCRAFT_UPDATE_DIR"] = os.path.join(TMP, "app")          # program folder of the test
 os.makedirs(os.environ["SIMCRAFT_UPDATE_DIR"])
 from simcraft import addons, updater  # noqa: E402
 
@@ -102,7 +102,7 @@ try:
     addons.remove("openfoam")
     ok("entfernt", addons.installed("openfoam") is None and not os.path.exists(addons.addon_dir("openfoam")))
 
-    # Oberfläche: Installieren über den Dialog (Rückfragen automatisch „Ja“), Liste in den Einstellungen
+    # UI: install via the dialog (questions answered "Yes" automatically), list in the settings
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QMessageBox
     app = QApplication.instance() or QApplication([])

@@ -1,19 +1,19 @@
-"""gmsh in einem eigenen Prozess (Issue 1).
+"""gmsh in a separate process (issue 1).
 
-gmsh kann an einzelnen CAD-Flächen mit einer Zugriffsverletzung abstürzen. Im Prozess der Oberfläche reißt das
-SimCraft mit, und auch eine abgefangene Ausnahme lässt gmsh beschädigt zurück. Deshalb laufen die Flächen-
-triangulierung der Vorschau und das Rechennetz in einem Hilfsprozess:
+gmsh can crash with an access violation on individual CAD faces. In the GUI process this takes SimCraft
+down, and even a caught exception leaves gmsh damaged. Therefore the face triangulation of the preview and
+the analysis mesh run in a helper process:
 
-- Quellcode: ``python -m simcraft.gmsh_worker <auftrag.json>``
-- EXE: ``SimCraft.exe --gmsh-worker <auftrag.json>`` (``simcraft_app.main`` springt vor Qt hierher)
+- source: ``python -m simcraft.gmsh_worker <job.json>``
+- EXE: ``SimCraft.exe --gmsh-worker <job.json>`` (``simcraft_app.main`` jumps here before Qt)
 
-Das Modell kommt als BREP aus dem Hauptprozess (``gmsh.write``); beim Wiedereinlesen bleiben die Flächennummern
-gleich (geprüft über Fläche und Schwerpunkt jeder Fläche, ``signature``). Die EXE hat kein Konsolenfenster und keine
-Standardausgabe, darum läuft der Austausch über Dateien im Auftragsordner:
+The model comes from the main process as BREP (``gmsh.write``); on re-reading the face numbers stay the same
+(checked via area and centroid of every face, ``signature``). The EXE has no console window and no
+standard output, so the exchange goes via files in the job folder:
 
-- ``log.txt``     Fortschrittszeilen (Hilfsprozess schreibt, Hauptprozess liest mit)
-- ``current.txt`` Fläche, die gerade trianguliert wird (zeigt nach einem Absturz die Schuldige)
-- ``faces.pkl``   Ergebnis je Fläche als Pickle-Strom (bleibt bis zum Absturz lesbar)
+- ``log.txt``     progress lines (the helper process writes, the main process reads along)
+- ``current.txt`` face currently being triangulated (names the culprit after a crash)
+- ``faces.pkl``   result per face as a pickle stream (stays readable up to the crash)
 - ``result.npz`` / ``result.json``
 """
 from __future__ import annotations
@@ -31,24 +31,24 @@ import time
 
 import numpy as np
 
-CRASH_TEST_ENV = "SIMCRAFT_GMSH_CRASH"       # Test: "all" oder Flächennummern "3,7" -> Hilfsprozess stürzt ab
-HANG_TEST_ENV = "SIMCRAFT_GMSH_HANG"         # Test: Flächennummern "5" -> Hilfsprozess hängt an dieser Fläche
+CRASH_TEST_ENV = "SIMCRAFT_GMSH_CRASH"       # test: "all" or face numbers "3,7" -> the helper process crashes
+HANG_TEST_ENV = "SIMCRAFT_GMSH_HANG"         # test: face numbers "5" -> the helper process hangs on this face
 _FLAGS = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
 _CRASH_WORDS = ("access violation", "segmentation", "signal", "abort")
 
 
 class WorkerCrash(RuntimeError):
-    """Der Hilfsprozess ist abgestürzt, hing oder hat kein Ergebnis geliefert."""
+    """The helper process crashed, hung or delivered no result."""
 
     def __init__(self, msg, code=None, face=None, hung=False):
         super().__init__(msg)
         self.code, self.face, self.hung = code, face, hung
 
 
-FACE_STALL = 60.0       # s: so lange darf eine einzelne Fläche der Vorschau dauern, dann gilt sie als hängend
+FACE_STALL = 60.0       # s: a single preview face may take this long, then it counts as hanging
 
 
-# ============================================================================ Hauptprozess
+# ============================================================================ main process
 def _command(task_path: str) -> tuple[list[str], dict]:
     env = dict(os.environ)
     if getattr(sys, "frozen", False):
@@ -68,10 +68,10 @@ def _code_text(rc) -> str:
 
 
 def run(task: dict, work: str, log=None, stop=None, timeout=None, stall=None) -> dict:
-    """Startet einen Auftrag im Hilfsprozess und wartet. Absturz -> WorkerCrash (mit Fläche, falls bekannt).
+    """Starts a job in the helper process and waits. Crash -> WorkerCrash (with the face, if known).
 
-    timeout: Sekunden für den ganzen Auftrag; stall: Sekunden, die eine Fläche (current.txt) höchstens dauern darf.
-    Beides beendet den Hilfsprozess (gmsh hängt an manchen Flächen, ohne abzustürzen)."""
+    timeout: seconds for the whole job; stall: seconds a face (current.txt) may take at most.
+    Both end the helper process (gmsh hangs on some faces without crashing)."""
     os.makedirs(work, exist_ok=True)
     for f in ("log.txt", "current.txt", "faces.pkl", "result.json", "result.npz"):
         try:
@@ -94,7 +94,7 @@ def run(task: dict, work: str, log=None, stop=None, timeout=None, stall=None) ->
                 with open(logp, encoding="utf-8", errors="replace") as fh:
                     fh.seek(pos)
                     chunk = fh.read()
-                    if chunk.endswith("\n") or rc is not None:   # nur ganze Zeilen weiterreichen
+                    if chunk.endswith("\n") or rc is not None:   # pass on only complete lines
                         pos += len(chunk.encode("utf-8"))
                         for line in chunk.splitlines():
                             if line.strip():
@@ -126,7 +126,7 @@ def run(task: dict, work: str, log=None, stop=None, timeout=None, stall=None) ->
         if out.get("error"):
             raise ValueError(out["error"])
         return out
-    face = None                               # Flächen der Gruppe, an der gmsh abgestürzt ist / hängt
+    face = None                               # faces of the group on which gmsh crashed / hangs
     try:
         with open(os.path.join(work, "current.txt"), encoding="utf-8") as fh:
             face = [int(x) for x in fh.read().split(",") if x.strip() not in ("", "0")] or None
@@ -143,7 +143,7 @@ def run(task: dict, work: str, log=None, stop=None, timeout=None, stall=None) ->
 
 
 def read_faces(work: str) -> dict:
-    """Bis zum Absturz geschriebene Flächen: {Fläche: (Punkte, Dreiecke)} oder {Fläche: None} (Fehler)."""
+    """Faces written up to the crash: {face: (points, triangles)} or {face: None} (error)."""
     out = {}
     try:
         with open(os.path.join(work, "faces.pkl"), "rb") as fh:
@@ -159,10 +159,10 @@ def read_faces(work: str) -> dict:
 
 
 def signature() -> dict:
-    """{"2"/"3": {Nummer: [Inhalt, Schwerpunkt x, y, z]}} aller Flächen und Körper des aktuellen Modells.
+    """{"2"/"3": {number: [content, centroid x, y, z]}} of all faces and bodies of the current model.
 
-    gmsh nummeriert nach dem BREP-Umweg nicht immer gleich (Baugruppe mit 2746 Flächen: 479 Flächen anders); der
-    Hilfsprozess ordnet seine Flächen und Körper darüber denen des Hauptprozesses zu (_match)."""
+    After the BREP detour gmsh does not always number the same way (assembly with 2746 faces: 479 faces differ); the
+    helper process maps its faces and bodies to those of the main process with it (_match)."""
     import gmsh
     out = {}
     for dim in (2, 3):
@@ -172,8 +172,8 @@ def signature() -> dict:
 
 
 def _match(parent: dict, child: dict, diag: float) -> dict[int, int]:
-    """Nummer im Hauptprozess -> Nummer im Hilfsprozess über Schwerpunkt (Abstand ≤ 1e-6·Diagonale) und Inhalt
-    (relativ ≤ 1e-6). Nicht eindeutig zuordenbare Einträge fehlen in der Rückgabe."""
+    """Number in the main process -> number in the helper process via centroid (distance ≤ 1e-6·diagonal) and content
+    (relative ≤ 1e-6). Entries that cannot be mapped uniquely are missing from the result."""
     from scipy.spatial import cKDTree
     if not parent or not child:
         return {}
@@ -193,7 +193,7 @@ def _match(parent: dict, child: dict, diag: float) -> dict[int, int]:
 
 
 def _export(base) -> tuple[str, str]:
-    """Modell des Hauptprozesses als BREP plus Signatur für den Hilfsprozess."""
+    """Model of the main process as BREP plus signature for the helper process."""
     import gmsh
     brep, sig = os.path.join(base, "model.brep"), os.path.join(base, "sig.json")
     gmsh.write(brep)
@@ -203,13 +203,13 @@ def _export(base) -> tuple[str, str]:
 
 
 def preview_size(geo) -> tuple[float, int, float, bool]:
-    """Vorschau: größte und kleinste Elementgröße, Krümmungsauflösung, Größe vom Rand ins Innere übernehmen.
+    """Preview: largest and smallest element size, curvature resolution, carry the boundary size into the interior.
 
-    Bis ~300 Flächen wie bisher (Diagonale/60, 12 je Vollkreis). Große Baugruppen (Issue 1) gröber: die Mindestgröße
-    bremst die Krümmungsverfeinerung auf BSpline-Flächen (eine 914-mm²-Fläche bekam sonst 7203 Dreiecke), und ohne
-    Übernahme der Randgröße bleibt eine Platte mit vielen Bohrungen innen grob (sonst 7000 Dreiecke je Platte).
-    Einzelne große Teile (Gussteile, bis 20 Körper und 5000 Flächen) fein genug, dass Rundungen rund aussehen:
-    Gussteil mit 3957 Flächen 300 000 statt 78 000 Dreiecke, wenige Sekunden mehr."""
+    Up to ~300 faces as before (diagonal/60, 12 per full circle). Large assemblies (issue 1) coarser: the minimum size
+    slows down the curvature refinement on BSpline faces (a 914 mm² face otherwise got 7203 triangles), and without
+    carrying the boundary size inwards a plate with many holes stays coarse inside (otherwise 7000 triangles per plate).
+    Single large parts (castings, up to 20 bodies and 5000 faces) fine enough that fillets look round:
+    casting with 3957 faces 300,000 instead of 78,000 triangles, a few seconds more."""
     n = max(len(geo.faces), 1)
     if n <= 300:
         size = geo.diagonal / 60
@@ -227,17 +227,17 @@ def _workers(n_faces: int) -> int:
     return max(1, min(4, (os.cpu_count() or 2) // 2))
 
 
-BATCH = 64              # Flächen je gmsh-Aufruf; scheitert eine Gruppe, wird sie halbiert (bis zur Einzelfläche)
+BATCH = 64              # faces per gmsh call; if a group fails it is halved (down to a single face)
 
 
 def preview(geo, log=None, stop=None) -> tuple[np.ndarray, dict]:
-    """Vorschau-Triangulierung des geladenen CAD-Modells in Hilfsprozessen.
+    """Preview triangulation of the loaded CAD model in helper processes.
 
-    Die Flächen werden in Gruppen zu BATCH trianguliert (große Modelle in bis zu 4 Hilfsprozessen parallel,
-    Flächennetz je Prozess mit einem Thread, siehe geometry._init). Scheitert eine Gruppe, wird sie halbiert, bis die
-    schuldige Fläche allein übrig bleibt; stürzt gmsh ab oder hängt (FACE_STALL), startet der Hilfsprozess neu und
-    nimmt sich die Flächen dieser Gruppe einzeln vor. Nicht triangulierbare Flächen fehlen in der Ansicht und werden
-    gemeldet (geo.note, geo.preview_missing). Rückgabe wie geometry.face_triangulation."""
+    The faces are triangulated in groups of BATCH (large models in up to 4 helper processes in parallel,
+    surface mesh per process with one thread, see geometry._init). If a group fails, it is halved until the
+    culprit face is left alone; if gmsh crashes or hangs (FACE_STALL), the helper process restarts and
+    handles the faces of this group one by one. Faces that cannot be triangulated are missing in the view and are
+    reported (geo.note, geo.preview_missing). Returns as geometry.face_triangulation."""
     log = log or (lambda s: None)
     size, curv, size_min, extend = preview_size(geo)
     base = tempfile.mkdtemp(prefix="simcraft_gmsh_")
@@ -248,7 +248,7 @@ def preview(geo, log=None, stop=None) -> tuple[np.ndarray, dict]:
         got, bad = _preview_faces(base, opts, list(geo.faces), log, stop)
         hung = [f for f, why in bad.items() if why == "hängt"]
         src = _source(geo)
-        if hung and src:                  # dieselbe Fläche aus der Originaldatei hängt meist nicht
+        if hung and src:                  # the same face from the original file mostly does not hang
             log(f"Vorschau: {len(hung)} Flächen aus der Originaldatei nachholen ...")
             work = os.path.join(base, "src")
             try:
@@ -267,10 +267,10 @@ def preview(geo, log=None, stop=None) -> tuple[np.ndarray, dict]:
 
 
 def _preview_faces(base, opts, faces, log, stop):
-    """Gruppen von Flächen in mehreren Hilfsprozessen; Absturz/Hänger -> Gruppe einzeln wiederholen."""
+    """Groups of faces in several helper processes; crash/hang -> retry the group face by face."""
     n = _workers(len(faces))
     step = -(-len(faces) // n)
-    chunks = [faces[i:i + step] for i in range(0, len(faces), step)]   # zusammenhängend: Nachbarn teilen Kanten
+    chunks = [faces[i:i + step] for i in range(0, len(faces), step)]   # connected: neighbours share edges
     got, bad, lock = {}, {}, threading.Lock()
     t0, done, live = time.perf_counter(), [0], {}
     errors = []
@@ -283,7 +283,7 @@ def _preview_faces(base, opts, faces, log, stop):
             task = dict(opts, job="preview_faces", faces=todo, singles=singles, batch=BATCH)
             crash = None
 
-            def seen(line):                   # Fortschritt: der Hilfsprozess meldet "@ <fertige Flächen>"
+            def seen(line):                   # progress: the helper process reports "@ <finished faces>"
                 if line.startswith("@ "):
                     live[k] = int(line[2:])
             try:
@@ -309,16 +309,16 @@ def _preview_faces(base, opts, faces, log, stop):
             if crash is None or not todo:
                 return
             group = [f for f in (crash.face or []) if f in todo] or todo[:1]
-            if len(group) > 1:                # Gruppe abgestürzt/hängt: ihre Flächen einzeln wiederholen
+            if len(group) > 1:                # group crashed/hangs: retry its faces one by one
                 singles = group
-            else:                             # Einzelfläche: auslassen
+            else:                             # single face: skip
                 f = group[0]
                 singles = []
                 with lock:
                     bad[f] = "hängt" if crash.hung else "Absturz"
                     done[0] += 1
                     crashes = sum(1 for v in bad.values() if v in ("Absturz", "hängt"))
-                if crashes > max_crashes:     # gmsh stürzt fast überall ab: aufgeben statt endlos neu starten
+                if crashes > max_crashes:     # gmsh crashes almost everywhere: give up instead of restarting endlessly
                     errors.append(WorkerCrash(f"gmsh ist an {crashes} Flächen abgestürzt oder hängen geblieben."))
                     return
                 todo = [x for x in todo if x != f]
@@ -367,14 +367,14 @@ def _merge(geo, got, bad, log):
 
 
 def _source(geo) -> str | None:
-    """Originaldatei (STEP/IGES), falls noch vorhanden: gmsh bleibt an der BREP-Kopie mancher Gussteile hängen."""
+    """Original file (STEP/IGES) if still present: gmsh hangs on the BREP copy of some castings."""
     p = geo.path if geo.kind != "stl" else ""
     return os.path.abspath(p) if p and os.path.isfile(p) and p.lower().endswith((".step", ".stp", ".iges", ".igs")) \
         else None
 
 
 def mesh(geo, size, curvature=12, log=None, stop=None):
-    """Rechennetz (geometry.generate_mesh) im Hilfsprozess. Absturz -> WorkerCrash mit verständlicher Meldung."""
+    """Analysis mesh (geometry.generate_mesh) in the helper process. Crash -> WorkerCrash with an understandable message."""
     from .geometry import Mesh
     base = tempfile.mkdtemp(prefix="simcraft_gmsh_")
     try:
@@ -389,7 +389,7 @@ def mesh(geo, size, curvature=12, log=None, stop=None):
         try:
             info, limit, t0 = None, None, time.time()
             if src:
-                # zuerst die Originaldatei: an der BREP-Kopie bleibt gmsh bei manchem Gussteil hängen
+                # the original file first: gmsh hangs on the BREP copy of some castings
                 try:
                     info = run(dict(task, src=src), work, log=log, stop=stop)
                 except (WorkerCrash, ValueError) as ex:
@@ -400,13 +400,13 @@ def mesh(geo, size, curvature=12, log=None, stop=None):
                     work = os.path.join(base, "mesh2")
                     limit = max(120.0, 2 * (time.time() - t0))
                     first = ex
-            if info is None:                # Zeitlimit: dieselbe Kopie kann gmsh endlos beschäftigen
+            if info is None:                # time limit: the same copy can keep gmsh busy endlessly
                 try:
                     info = run(task, work, log=log, stop=stop, timeout=limit)
                 except (WorkerCrash, ValueError) as ex:
                     if first is None or str(ex) == "Abgebrochen.":
                         raise
-                    raise first from ex     # die Ursache an der Originaldatei nennen
+                    raise first from ex     # name the cause found on the original file
         except WorkerCrash as ex:
             if str(ex) == "Abgebrochen.":
                 raise
@@ -420,7 +420,7 @@ def mesh(geo, size, curvature=12, log=None, stop=None):
                 "Die Vernetzung ist in gmsh abgestürzt. SimCraft läuft weiter, das Modell ist unverändert."
                 f"{hint}\n\nAbhilfe: andere Netzgröße versuchen, die betroffenen Körper einzeln rechnen oder die "
                 f"Flächen im CAD vereinfachen (z. B. als STEP neu exportieren).\n\n{ex}") from ex
-        except ValueError as ex:              # gmsh-Fehler ohne Absturz (z. B. "HXT 3D mesh failed")
+        except ValueError as ex:              # gmsh error without crash (e.g. "HXT 3D mesh failed")
             if "zuordnen" in str(ex):
                 raise
             raise ValueError(
@@ -437,7 +437,7 @@ def mesh(geo, size, curvature=12, log=None, stop=None):
         shutil.rmtree(base, ignore_errors=True)
 
 
-# ============================================================================ Hilfsprozess
+# ============================================================================ helper process
 class _Out:
     def __init__(self, work):
         self.work = work
@@ -470,10 +470,10 @@ def _crash_faces() -> set | str:
 def _crash():
     import faulthandler
     faulthandler.disable()
-    faulthandler._read_null()    # echte Zugriffsverletzung (0xC0000005) wie in gmsh (Test)
+    faulthandler._read_null()    # real access violation (0xC0000005) as in gmsh (test)
 
 
-_P2C: dict[int, dict[int, int]] = {}      # Hilfsprozess: Hauptprozess-Nummer -> eigene Nummer, je Dimension
+_P2C: dict[int, dict[int, int]] = {}      # helper process: main-process number -> own number, per dimension
 _C2P: dict[int, dict[int, int]] = {}
 
 
@@ -500,8 +500,8 @@ def _load(task):
 
 
 def _all_nodes():
-    """Alle Knoten des aktuellen Netzes: (Nummer -> Zeile, Koordinaten). Die Knoten einer Fläche allein
-    (getNodes mit includeBoundary) reichen nicht: Nähte/Punkte auf Zylindern fehlen dort (KeyError)."""
+    """All nodes of the current mesh: (number -> row, coordinates). The nodes of a face alone
+    (getNodes with includeBoundary) are not enough: seams/points on cylinders are missing there (KeyError)."""
     import gmsh
     from .geometry import _lookup
     tags, coords, _ = gmsh.model.mesh.getNodes()
@@ -509,7 +509,7 @@ def _all_nodes():
 
 
 def _triangles(c, nodes):
-    """Dreiecke einer Fläche (Nummer im Hilfsprozess) als (Punkte, Indizes) oder None."""
+    """Triangles of a face (number in the helper process) as (points, indices) or None."""
     import gmsh
     types, _, enodes = gmsh.model.mesh.getElements(2, c)
     tri = [np.asarray(en, dtype=np.int64) for t, en in zip(types, enodes) if t == 2]
@@ -527,7 +527,7 @@ def _area(item) -> float:
 
 
 def _patched(c, total):
-    """Nicht vernetzbare Fläche aus ihrem Rand schließen, damit in der Ansicht kein Loch bleibt; None = geht nicht."""
+    """Close a face that cannot be meshed from its boundary so that no hole remains in the view; None = not possible."""
     from . import mesh_repair
     try:
         return _triangles(c, _all_nodes()) if mesh_repair._patch_face(c, total) else None
@@ -536,7 +536,7 @@ def _patched(c, total):
 
 
 def _job_preview_faces(task, out):
-    """Flächen in Gruppen triangulieren; scheitert eine Gruppe, halbieren. Ergebnis je Fläche in faces.pkl."""
+    """Triangulate faces in groups; if a group fails, halve it. Result per face in faces.pkl."""
     import gmsh
     task = dict(task, threads=1)
     _load(task)
@@ -554,7 +554,7 @@ def _job_preview_faces(task, out):
     b = max(1, int(task.get("batch", 1)))
     stack = [rest[i:i + b] for i in range(0, len(rest), b)][::-1] + [[f] for f in singles][::-1]
     n_done = 0
-    retry = set()                              # mit MeshAdapt wiederholte Flächen
+    retry = set()                              # faces retried with MeshAdapt
     cad = {c: gmsh.model.occ.getMass(2, c) for c in (_P2C[2].get(f) for f in task["faces"]) if c is not None}
     total = sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
     with open(os.path.join(out.work, "faces.pkl"), "ab") as fh:
@@ -563,7 +563,7 @@ def _job_preview_faces(task, out):
             fh.flush()
 
         while stack:
-            group = stack.pop()                      # Nummern des Hauptprozesses
+            group = stack.pop()                      # numbers of the main process
             out.log(f"@ {n_done}")
             out.current(",".join(map(str, group)))
             if crash == "all" or any(f in crash for f in group):
@@ -591,10 +591,10 @@ def _job_preview_faces(task, out):
                         continue
                     item = _triangles(c, nodes)
                     if item is None and len(group) > 1:
-                        stack.append([f])                # leer in der Gruppe: einzeln nochmal
+                        stack.append([f])                # empty in the group: try again alone
                         continue
                     if item is not None and f not in retry and _area(item) > 1.05 * cad[c] + 1e-6 * total:
-                        # auf der falschen Seite des Randes gefüllt (siehe mesh_repair._fix_wrong_faces)
+                        # filled on the wrong side of the boundary (see mesh_repair._fix_wrong_faces)
                         retry.add(f)
                         gmsh.model.mesh.setAlgorithm(2, c, 1)
                         stack.append([f])
@@ -606,11 +606,11 @@ def _job_preview_faces(task, out):
             patch = _patched(vis[0][1], total) if err is not None and not fatal and len(vis) == 1 else None
             gmsh.model.setVisibility(vis, 0, recursive=True)
             gmsh.model.mesh.clear()
-            if fatal:                 # gmsh nach abgefangener Zugriffsverletzung nicht weiterverwenden
-                os._exit(3)           # current.txt nennt die Gruppe -> Hauptprozess wiederholt sie einzeln
+            if fatal:                 # do not reuse gmsh after a caught access violation
+                os._exit(3)           # current.txt names the group -> the main process retries it face by face
             if err is not None:
                 ok = [f for f, c in own.items() if c is not None]
-                if len(ok) > 1:                          # halbieren und beide Hälften erneut versuchen
+                if len(ok) > 1:                          # halve and try both halves again
                     h = len(ok) // 2
                     stack += [ok[h:], ok[:h]]
                 else:
@@ -630,9 +630,9 @@ def _job_mesh(task, out):
     if _crash_faces():
         _crash()
     m = geometry.generate_mesh(task["size"], curvature=task["curvature"], progress=out.log)
-    if task.get("stl"):                       # STL: gleiche Datei, gleiche Nummern
+    if task.get("stl"):                       # STL: same file, same numbers
         fm = vm = lambda t: int(t)
-    else:                                     # BREP: auf die Nummern des Hauptprozesses umschreiben
+    else:                                     # BREP: rewrite to the numbers of the main process
         lost_f = [t for t in m.faces if t not in _C2P[2]]
         lost_v = [t for t in m.volumes if t not in _C2P[3]]
         if lost_f or lost_v:
@@ -661,7 +661,7 @@ def main(argv=None) -> int:
     out = _Out(os.path.dirname(os.path.abspath(task_path)))
     try:
         JOBS[task["job"]](task, out)
-    except Exception as ex:  # noqa: BLE001  -> normale Fehler als Meldung zurück, kein Absturz
+    except Exception as ex:  # noqa: BLE001  -> normal errors come back as a message, no crash
         out.result({"error": f"{type(ex).__name__}: {ex}"})
     return 0
 

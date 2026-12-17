@@ -1,7 +1,7 @@
-"""Test gmsh-Hilfsprozess (Issue 1): Vorschau und Rechennetz außerhalb des Hauptprozesses, erzwungene Abstürze.
+"""Test gmsh helper process (issue 1): preview and analysis mesh outside the main process, forced crashes.
 
-Aufruf (aus src):  ..\\_tools\\python\\python.exe tests\\gmsh_worker_test.py
-Der Absturz wird mit SIMCRAFT_GMSH_CRASH im Hilfsprozess ausgelöst (echte Zugriffsverletzung 0xC0000005)."""
+Usage (from src):  ..\\_tools\\python\\python.exe tests\\gmsh_worker_test.py
+The crash is triggered with SIMCRAFT_GMSH_CRASH in the helper process (real access violation 0xC0000005)."""
 import os
 import sys
 import time
@@ -31,7 +31,7 @@ TMP = glob.glob(os.path.join(tempfile.gettempdir(), "simcraft_gmsh_*"))
 geo = g.load_cad(os.path.join(SAMPLES, "winkel_verschraubt.step"))
 nf = len(geo.faces)
 
-# 1. Vorschau im Hilfsprozess: alle Flächen, gültige Indizes
+# 1. preview in the helper process: all faces, valid indices
 crash("")
 t = time.perf_counter()
 pts, ft = w.preview(geo)
@@ -40,19 +40,19 @@ check("Vorschau im Hilfsprozess", ok, f"{nf} Flächen, {sum(len(v) for v in ft.v
       f"{time.perf_counter() - t:.1f} s")
 check("Vorschau ohne Hinweis", not geo.preview_missing and not geo.note)
 
-# 2. Absturz an zwei Flächen: übrige Flächen da, die zwei gemeldet, Hauptprozess läuft
+# 2. crash at two faces: the other faces are there, the two are reported, the main process keeps running
 crash("3,7")
 logs = []
 pts, ft = w.preview(geo, log=logs.append)
 check("Absturz an Flächen 3 und 7 -> ausgelassen", geo.preview_missing == [3, 7] and len(ft) == nf - 2,
       f"fehlend {geo.preview_missing}")
 check("Absturz gemeldet", any("Absturz" in s for s in logs) and "3, 7" in geo.note)
-# gleiche Geometrie der einzeln triangulierten Flächen: Punkte liegen in der Bounding Box
+# same geometry of the individually triangulated faces: points lie in the bounding box
 lo, hi = np.array(geo.bbox[:3]), np.array(geo.bbox[3:])
 used = pts[np.concatenate([v.ravel() for v in ft.values()])]
 check("Punkte im Modell", bool(np.all(used >= lo - 1e-6) and np.all(used <= hi + 1e-6)))
 
-# 2b. Fläche hängt (ohne Absturz): nach FACE_STALL beendet, Gruppe einzeln wiederholt, Fläche ausgelassen
+# 2b. a face hangs (without crashing): ended after FACE_STALL, group retried face by face, face skipped
 crash("")
 geo.note, geo.preview_missing = "", []
 os.environ[w.HANG_TEST_ENV] = "5"
@@ -63,7 +63,7 @@ os.environ[w.HANG_TEST_ENV] = ""
 check("Fläche 5 hängt -> ausgelassen", geo.preview_missing == [5] and len(ft) == nf - 1,
       f"fehlend {geo.preview_missing}, {time.perf_counter() - t:.1f} s")
 
-# 3. Absturz überall: verständlicher Fehler statt Absturz
+# 3. crash everywhere: understandable error instead of a crash
 geo.note, geo.preview_missing = "", []
 crash("all")
 try:
@@ -72,7 +72,7 @@ try:
 except ValueError as ex:
     check("Absturz überall -> Meldung", "SimCraft läuft weiter" in str(ex), str(ex)[:80])
 
-# 4. Rechennetz im Hilfsprozess wie im Hauptprozess
+# 4. analysis mesh in the helper process as in the main process
 crash("")
 m = w.mesh(geo, 5.0)
 m0 = g.generate_mesh(5.0)
@@ -83,7 +83,7 @@ check("Netz-Indizes gültig", int(m.tets.max()) < m.n_nodes and m.tets.shape[1] 
       and all(int(t.max()) < m.n_nodes for t in m.face_tris.values()))
 check("Kontaktflächen erhalten", m.face_vols == m0.face_vols)
 
-# 5. Absturz beim Vernetzen: Meldung, Modell bleibt nutzbar
+# 5. crash while meshing: message, model stays usable
 crash("all")
 try:
     w.mesh(geo, 5.0)
@@ -94,24 +94,24 @@ crash("")
 m = w.mesh(geo, 5.0)
 check("danach wieder vernetzbar", m.n_elements > 0)
 
-# 6. STL über den Hilfsprozess
+# 6. STL via the helper process
 geo = g.load_cad(os.path.join(SAMPLES, "platte_bohrungen.stl"))
 m = w.mesh(geo, 4.0)
 check("STL-Netz im Hilfsprozess", m.n_elements > 0 and sorted(m.face_tris) == sorted(geo.faces),
       f"{m.n_elements} Elemente")
 
-# 7. Zuordnung nach dem BREP-Umweg: vertauschte Nummern, Rundungsrauschen, doppelte Signatur
+# 7. mapping after the BREP detour: swapped numbers, rounding noise, duplicate signature
 rng = np.random.default_rng(1)
 par = {t: [float(rng.uniform(1, 100)), *rng.uniform(-500, 500, 3)] for t in range(1, 301)}
 perm = rng.permutation(list(par)) + 1000
 chi = {int(n): [v[0] * (1 + 1e-9), *(np.array(v[1:]) + 1e-7)] for n, v in zip(perm, par.values())}
-par[999] = list(par[1])                       # zwei gleiche Flächen: nicht eindeutig -> nicht zuordnen
+par[999] = list(par[1])                       # two identical faces: not unique -> do not map
 chi[5000] = list(chi[int(perm[0])])
 mp = w._match(par, chi, 1000.0)
 ok = all(mp.get(t) == int(n) for t, n in zip(range(2, 301), perm[1:])) and 1 not in mp and 999 not in mp
 check("Zuordnung vertauschter Flächennummern", ok, f"{len(mp)} von {len(par)} zugeordnet")
 
-# 8. Vorschaugröße: kleine Modelle wie bisher, große Baugruppen gröber, einzelne große Teile fein
+# 8. preview size: small models as before, large assemblies coarser, single large parts fine
 class G:
     diagonal = 600.0
     faces = list(range(2400))

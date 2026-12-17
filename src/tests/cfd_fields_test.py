@@ -1,10 +1,10 @@
-"""Test Phase 5: Strömungsfelder für die Anzeige (cfd/fields.py).
+"""Test phase 5: flow fields for the display (cfd/fields.py).
 
-Nutzt die Rechnungen von cfd_run_test.py (cache/cfd_run_test/rohr, kugel) – vorher dort rechnen.
-  rohr   laminar Re 50: Wandschubspannung τ_w = 8 μ ū / D (Hagen-Poiseuille) im Kernbereich < 2 %,
-         Schnittebene vorhanden, Stromlinien starten am Einlass und laufen bis zum Auslass
-  kugel  Re 100: c_p am Staupunkt ≈ 1 (< 2 %), Felder vollständig, Stromlinien um die Kugel
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_fields_test.py [rohr kugel]
+Uses the computations of cfd_run_test.py (cache/cfd_run_test/rohr, kugel) – compute there first.
+  rohr   laminar Re 50: wall shear stress τ_w = 8 μ ū / D (Hagen-Poiseuille) in the core < 2 %,
+         section plane present, streamlines start at the inlet and run to the outlet
+  kugel  Re 100: c_p at the stagnation point ≈ 1 (< 2 %), fields complete, streamlines around the sphere
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_fields_test.py [rohr kugel]
 """
 from __future__ import annotations
 
@@ -78,8 +78,8 @@ def kugel():
     print("  Felder:", ", ".join(i.title for i in ff.infos))
     cp = ff.values["Druckbeiwert c_p"]
     wn = np.unique(ff.wall)
-    stag = wn[np.argmin(ff.X[wn, 0])]                         # vorderster Wandpunkt
-    # Re 100: c_p am Staupunkt liegt wegen der Zähigkeit leicht über 1 (≈ 1 + 8/Re für Kugeln, ~1,08)
+    stag = wn[np.argmin(ff.X[wn, 0])]                         # foremost wall point
+    # Re 100: c_p at the stagnation point is slightly above 1 due to viscosity (≈ 1 + 8/Re for spheres, ~1.08)
     ok("c_p Staupunkt 1,0 … 1,15", 1.0 <= cp[stag] <= 1.15, f"(c_p = {cp[stag]:.4f})")
     ok("c_p Minimum negativ (Unterdruck an der Flanke)", cp[wn].min() < -0.3, f"(min {cp[wn].min():.3f})")
     s = fields.streamlines(ff, 60)

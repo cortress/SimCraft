@@ -1,8 +1,8 @@
-"""PDF-Bericht einer Studie: Ausgangslage (Geometrie, Werkstoffe, Randbedingungen, Lasten),
-Ergebnisbilder aus allen Richtungen und Bewertung mit Fazit.
+"""PDF report of a study: initial situation (geometry, materials, boundary conditions, loads),
+result images from all directions and assessment with conclusion.
 
-Bilder werden mit einem eigenen Offscreen-Plotter auf weissem Hintergrund gerendert,
-der Text wird als HTML gesetzt und ueber QTextDocument -> QPdfWriter ausgegeben.
+Images are rendered with a separate off-screen plotter on a white background;
+the text is set as HTML and output via QTextDocument -> QPdfWriter.
 """
 from __future__ import annotations
 
@@ -31,9 +31,9 @@ def _n(x, d=4) -> str:
     return f"{x:.{d}g}"
 
 
-# ----------------------------------------------------------- Beschreibung
+# ----------------------------------------------------------- description
 def describe_bc(b: BC, geo=None) -> tuple[str, str, str]:
-    """-> (Art, Ort, Werte) in Klartext."""
+    """-> (kind, location, values) in plain language."""
     art = BC_TYPES.get(b.kind, (b.kind,))[0]
     area = (sum(geo.face_area.get(f, 0.0) for f in b.faces) if geo is not None else 0.0)
     ort = f"{len(b.faces)} Fläche(n)" + (f", {area:.4g} mm²" if area else "")
@@ -133,7 +133,7 @@ def _poly(pv, pts, tris):
 
 # ------------------------------------------------------------------ PDF
 class _Doc:
-    """Sammelt HTML und Bilder."""
+    """Collects HTML and images."""
 
     def __init__(self):
         self.parts: list[str] = []
@@ -181,7 +181,7 @@ def _verdict_box(doc: _Doc, a: Assessment):
 
 def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: dict,
               cad_name: str, project_name: str = "", log=print, parallel: bool = False):
-    """setup: {"points", "tris" (Flaeche->Dreiecke), "face_colors", "items" [(mesh, kwargs)], "legend"}."""
+    """setup: {"points", "tris" (face->triangles), "face_colors", "items" [(mesh, kwargs)], "legend"}."""
     from PySide6.QtCore import QMarginsF, QUrl, QSizeF
     from PySide6.QtGui import QPdfWriter, QPageSize, QPageLayout, QTextDocument, QFont
     from .gui import style
@@ -192,7 +192,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
     pv_r = _Renderer(parallel=parallel)
     pv = pv_r.pv
     doc = _Doc()
-    W = 672                                    # nutzbare Seitenbreite in Dokument-Pixeln (178 mm bei 96 dpi)
+    W = 672                                    # usable page width in document pixels (178 mm at 96 dpi)
     mesh = r.mesh
     tris = tri6_to_tri3(np.vstack(list(mesh.face_tris.values())))
     used = np.unique(tris)
@@ -202,7 +202,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
     diag = geo.diagonal if geo is not None else float(np.linalg.norm(np.ptp(mesh.nodes, axis=0)))
 
     def field_images(vals, title, disp=None, clim=None, cmap=None, views=VIEWS, extrema=True):
-        """-> {view: QImage}; erste Ansicht gross mit Farbskala."""
+        """-> {view: QImage}; first view large with colour bar."""
         pts = X.copy()
         if disp is not None:
             mx = float(np.abs(disp).max()) or 1.0
@@ -252,7 +252,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
         doc.add('<table width="100%" cellspacing="0" cellpadding="2">' +
                 "".join("<tr>" + "".join(rw) + "</tr>" for rw in rows) + "</table>")
 
-    # ============================================================ Titelseite
+    # ============================================================ title page
     log("Bericht: Titelseite und Ausgangslage")
     doc.add(f'<p style="font-size: 11pt; margin: 0;"><b style="color: {INK};">Sim</b>'
             f'<i style="color: {ACC}; font-weight: 300;">Craft</i>'
@@ -265,7 +265,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
     doc.table([[f"<b>{_e(k)}</b>", _e(v)] for k, v in meta], widths=["22%", "78%"])
     _verdict_box(doc, a)
 
-    # Titelbild: massgebendes Feld isometrisch
+    # title image: governing field, isometric
     if r.kind == STATIC:
         sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
         sfv = r.fields[sfk]
@@ -276,7 +276,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
         doc.p("Sicherheitsfaktor gegen Fließen/Bruch (rot = kritisch, Skala bis 10 begrenzt). "
               "Verformung überhöht dargestellt, grau: unverformter Umriss.", size="8.5pt")
 
-    # ============================================================ Ausgangslage
+    # ============================================================ initial situation
     doc.h1("Ausgangslage")
     doc.h2("Geometrie")
     rows = []
@@ -323,7 +323,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
         doc.p("Summe aller aufgebrachten Lasten und die daraus resultierenden Lagerreaktionen.", size="8.5pt")
         doc.table(frows, widths=["40%", "60%"])
 
-    # Bild der Ausgangslage
+    # image of the initial situation
     pv_r.clear()
     pts, ftris = setup["points"], setup["tris"]
     tags = sorted(ftris)
@@ -346,14 +346,14 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
         pv_r.camera(vn)
         imgs[vn] = pv_r.shot((1400, 1000) if vn == "iso" else (900, 680))
         if vn == "iso" and leg:
-            pv_r.p.remove_legend()              # kleine Ansichten ohne Legende
+            pv_r.p.remove_legend()              # small views without legend
     doc.h1("Modell mit Randbedingungen")
     doc.add(doc.img(imgs["iso"], W))
     doc.add('<table width="100%" cellspacing="0" cellpadding="2"><tr>' + "".join(
         f'<td align="center">{doc.img(imgs[v], 220)}<br><span style="color: {INK2}; font-size: 8.5pt;">{lab}</span></td>'
         for v, lab in (("front", "Vorne"), ("top", "Oben"), ("right", "Rechts"))) + "</tr></table>")
 
-    # ============================================================ Ergebnisse
+    # ============================================================ results
     if r.kind == STATIC:
         log("Bericht: Von-Mises-Spannung")
         vm = r.fields["Von-Mises-Spannung"]
@@ -391,7 +391,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
         field_page("Wärmestromdichte", f"Betrag der Wärmestromdichte in W/m², maximal {q.max():.4g} W/m².",
                    field_images(q, "Wärmestromdichte [W/m²]"))
 
-    # ============================================================ Werte
+    # ============================================================ values
     doc.h1("Ergebniswerte")
     skip = ("Summe Lasten", "Reaktion", "Netz", "Rechenzeit")
     names = {c["name"] for c in r.connectors}
@@ -412,7 +412,7 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
                   f'<b style="color: {col};">SF {c["sf"]:.3g}</b>', color=INK, size="10pt")
             doc.table([[_e(k), _e(v)] for k, v in c.get("details", [])], widths=["45%", "55%"])
 
-    # ============================================================ Fazit
+    # ============================================================ conclusion
     doc.h1("Bewertung und Fazit")
     _verdict_box(doc, a)
     for f in a.findings:
@@ -432,18 +432,18 @@ def build_pdf(path: str, *, study, result, assessment: Assessment, geo, setup: d
           "sicherheitsrelevanten Bauteilen.", size="9pt")
     pv_r.close()
 
-    # ============================================================ PDF schreiben
+    # ============================================================ write PDF
     log("Bericht: PDF wird geschrieben")
     td = QTextDocument()
     f = QFont(style.FONT_FAMILY, 10)
     td.setDefaultFont(f)
-    # feste Dokument-Seite = nutzbare A4-Flaeche (178 x 267 mm) in 96-dpi-Pixeln -> wird beim Drucken skaliert
+    # fixed document page = usable A4 area (178 x 267 mm) in 96 dpi pixels -> scaled when printing
     td.setPageSize(QSizeF(W, W * 267 / 178))
     td.setDocumentMargin(0)
     for k, im in doc.images.items():
         td.addResource(QTextDocument.ImageResource, QUrl(k), im)
     body = "\n".join(doc.parts)
-    if i18n.language() != "de":          # Bericht in der Sprache der Oberfläche: jeden Textknoten übersetzen
+    if i18n.language() != "de":          # report in the UI language: translate every text node
         import re
         body = re.sub(r">([^<>]*[A-Za-zÄÖÜäöüß][^<>]*)<",
                       lambda m: ">" + html.escape(i18n.tr(html.unescape(m.group(1))), quote=False) + "<", body)

@@ -1,4 +1,4 @@
-"""Validierung gegen Handrechnungen. Aufruf: python tests\\validate.py"""
+"""Validation against hand calculations. Usage: python tests\\validate.py"""
 import os
 import sys
 import time
@@ -39,7 +39,7 @@ print(f"Netz: {mesh.n_nodes} Knoten, {mesh.n_elements} Elemente ({time.perf_coun
 x0, x1 = faces_at(mesh, 0, 0.0), faces_at(mesh, 0, L)
 y0, z0, z1 = faces_at(mesh, 1, 0.0), faces_at(mesh, 2, 0.0), faces_at(mesh, 2, H)
 
-# 1) Kragbalken, Endkraft -------------------------------------------------
+# 1) cantilever, end force -------------------------------------------------
 print("1) Kragbalken mit Endkraft Fz = -100 N")
 st = Study(STATIC)
 st.bcs = [BC("fixed", faces=x0), BC("force", faces=x1, fz=-100.0)]
@@ -53,14 +53,14 @@ sel = np.isclose(mesh.nodes[:, 0], L / 2) & np.isclose(mesh.nodes[:, 2], H)
 check("Biegespannung sigma_xx bei L/2 oben [MPa]", r.fields["σxx"][sel].mean(), 100 * (L / 2) * (H / 2) / I, 0.02)
 check("Reaktionskraft Z [N]", list(r.reactions.values())[0][2], 100.0, 1e-6)
 
-# 2) Druck -----------------------------------------------------------------
+# 2) pressure -----------------------------------------------------------------
 print("2) Druck 1 MPa auf Oberseite -> Summe Lasten")
 st = Study(STATIC)
 st.bcs = [BC("fixed", faces=z0), BC("pressure", faces=z1, value=1.0)]
 r = solve(fe, st)
 check("Reaktion Z = p*A [N]", list(r.reactions.values())[0][2], 1.0 * L * B, 1e-6)
 
-# 3) Waermedehnung, frei gelagert (Symmetrie-Lager) -------------------------
+# 3) thermal expansion, free support (symmetry supports) -------------------------
 print("3) Freie Waermedehnung dT = 100 K")
 st = Study(STATIC)
 st.bcs = [BC("displacement", faces=x0, ux=0.0, uy=None, uz=None),
@@ -89,12 +89,12 @@ r = solve(fe, st)
 print("       Frequenzen:", np.round(r.frequencies, 2))
 ok_all &= bool(np.all(r.frequencies[:6] < 1.0) and r.frequencies[6] > 100)
 
-# 5) Thermisch ----------------------------------------------------------------
+# 5) thermal ----------------------------------------------------------------
 print("5) Waermeleitung Stab 100 -> 0 degC")
 st = Study(THERMAL)
 st.bcs = [BC("temperature", faces=x0, value=100.0), BC("temperature", faces=x1, value=0.0)]
 r = solve(fe, st)
-mid = np.abs(mesh.nodes[:, 0] - L / 2) < 3.0          # Knoten um die Mitte gegen den exakten linearen Verlauf
+mid = np.abs(mesh.nodes[:, 0] - L / 2) < 3.0          # nodes around the middle against the exact linear profile
 check("T um L/2 [degC] (exakt linear)", r.fields["Temperatur"][mid].mean(),
       float((100 * (1 - mesh.nodes[mid, 0] / L)).mean()), 1e-6)
 check("Waermestromdichte [W/m^2]", r.fields["Wärmestromdichte |q|"].mean(), 50 * 100 / (L / 1000), 1e-6)
@@ -110,7 +110,7 @@ T0 = TL + 10 * (L / 1000) / (50 * A)
 check("T an x=L [degC]", r.fields["Temperatur"][np.isclose(mesh.nodes[:, 0], L)].mean(), TL, 1e-4)
 check("T an x=0 [degC]", r.fields["Temperatur"][np.isclose(mesh.nodes[:, 0], 0)].mean(), T0, 1e-4)
 
-# 6) 3D-Druck: Zugstab quer / parallel zu den Layern -----------------------------
+# 6) 3D printing: tension bar across / parallel to the layers -----------------------------
 from simcraft.materials import LIBRARY, PrintSettings, infill_factors   # noqa: E402
 pla = LIBRARY["PLA (3D-Druck)"]
 F = 1000.0
@@ -120,7 +120,7 @@ for axis, E_ref, sf_ref in ((0, pla.E_z, pla.strength_z / sig), (2, pla.E, 100.0
     st = Study(STATIC)
     st.default_material = pla
     st.build_axis = axis
-    st.printing = PrintSettings(infill=100.0)          # massiv: Werkstoffwerte direkt
+    st.printing = PrintSettings(infill=100.0)          # solid: material values directly
     st.bcs = [BC("displacement", faces=x0, ux=0.0, uy=None, uz=None),
               BC("displacement", faces=y0, ux=None, uy=0.0, uz=None),
               BC("displacement", faces=z0, ux=None, uy=None, uz=0.0),
@@ -132,7 +132,7 @@ for axis, E_ref, sf_ref in ((0, pla.E_z, pla.strength_z / sig), (2, pla.E, 100.0
     print("       ", r.summary.get("Versagt zuerst"), "|", r.summary.get("SF Layer je Richtung X/Y/Z"),
           "|", r.summary.get("Empfehlung", "-"))
 
-# 6b) 3D-Druck mit Hülle und Füllung: Zugstab, Druckrichtung Z ---------------------------
+# 6b) 3D printing with shell and infill: tension bar, print direction Z ---------------------------
 print("6b) PLA-Zugstab gedruckt: Wand 1,2 mm, 5/3 Lagen à 0,2 mm, 15 % Gyroid")
 Lp, Bp, Hp = 60.0, 10.0, 12.0
 g.make_box(Lp, Bp, Hp)
@@ -143,7 +143,7 @@ st = Study(STATIC)
 st.default_material = pla
 st.build_axis = 2
 st.printing = ps
-dL = 0.1                                          # weggesteuert: Stirnseite x = L gleichmäßig um 0,1 mm
+dL = 0.1                                          # displacement-controlled: end face x = L uniformly by 0.1 mm
 st.bcs = [BC("displacement", faces=faces_at(mesh_p, 0, 0.0), ux=0.0, uy=None, uz=None),
           BC("displacement", faces=faces_at(mesh_p, 1, 0.0), ux=None, uy=0.0, uz=None),
           BC("displacement", faces=faces_at(mesh_p, 2, 0.0), ux=None, uy=None, uz=0.0),
@@ -153,7 +153,7 @@ fE = infill_factors("Gyroid", 15.0)[0]
 A_core = (Bp - 2 * ps.wall) * (Hp - ps.top - ps.bottom)
 A_skin = Bp * Hp - A_core
 EA = pla.E * A_skin + fE * pla.E * A_core
-# Dehnung im ungestörten Mittelteil (an den Stirnseiten liegen massive Endwände)
+# strain in the undisturbed middle part (solid end walls lie at the end faces)
 Fx = abs(r.reactions["Zug"][0])
 X = mesh_p.nodes[:, 0]
 u = r.fields["Verschiebung X"]
@@ -218,7 +218,7 @@ st.bcs = [BC("temperature", faces=faces_at(mesh_t, 2, 0.0), value=100.0),
 r = solve(FEModel(mesh_t, log=lambda s: None), st)
 kc = infill_conductivity(pla.k, 0.15)
 R1 = (ps.top + ps.bottom) / 1000 / pla.k + (Hp - ps.top - ps.bottom) / 1000 / kc
-cen = (np.abs(mesh_t.nodes[:, 0] - 20) < 6) & (np.abs(mesh_t.nodes[:, 1] - 20) < 6)   # weit weg von den Wänden
+cen = (np.abs(mesh_t.nodes[:, 0] - 20) < 6) & (np.abs(mesh_t.nodes[:, 1] - 20) < 6)   # far away from the walls
 check("Wärmestromdichte Mitte [W/m²] = dT / Summe(t/k)", r.fields["Wärmestromdichte |q|"][cen].mean(), 100 / R1, 0.02)
 
 print("6g) Gedruckter Stab fest-frei: erste Längseigenfrequenz (1D-Stab mit massiven Endwänden)")
@@ -240,7 +240,7 @@ for e in range(n1):
 f_ref = np.sqrt(sl.eigh(K1[1:, 1:], M1[1:, 1:], eigvals_only=True, subset_by_index=[0, 0])[0]) / (2 * np.pi)
 check("Längseigenfrequenz [Hz]", f_ax, f_ref, 0.02)
 
-# 7) Punktlast und Kraftrichtung ---------------------------------------------------
+# 7) point load and force direction ---------------------------------------------------
 print("7) Punktlast Mitte Stirnflaeche, Betrag 100 N, Richtung (0,0,-1)")
 st = Study(STATIC)
 st.bcs = [BC("fixed", faces=x0),
@@ -257,7 +257,7 @@ check("Reaktion X [N] (Kraft drueckt in -X)", -list(r.reactions.values())[0][0],
 
 
 def two_boxes(gap):
-    """Block A (0..30, 0..30, 0..10) und Block B darueber (z = 10+gap .. 40+gap)."""
+    """Block A (0..30, 0..30, 0..10) and block B above it (z = 10+gap .. 40+gap)."""
     g._init()
     a = g.gmsh.model.occ.addBox(0, 0, 0, 30, 30, 10)
     b = g.gmsh.model.occ.addBox(0, 0, 10 + gap, 30, 30, 30)
@@ -271,7 +271,7 @@ def two_boxes(gap):
     return m, bot, top, za, zb
 
 
-# 8) Schraube: zwei getrennte Bloecke nur ueber eine M10-Schraube verbunden -------
+# 8) bolt: two separate blocks connected only by an M10 bolt -------
 print("8) Schraube M10 8.8 verbindet zwei getrennte Bloecke (Spalt 5 mm)")
 m2, bot, top, za, zb = two_boxes(5.0)
 fe2 = FEModel(m2, log=lambda s: None)
@@ -285,7 +285,7 @@ for load, lab in (((0.0, 0.0, 5000.0), "Zug"), ((800.0, 0.0, 0.0), "Quer")):
         check("Schraubenlaengskraft = Last [N] (mit Vorspannung)", c["N"], 5000.0, 1e-3)
     else:
         check("Schraubenquerkraft = Last [N]", c["Q"], 800.0, 1e-3)
-        # Biegemoment an der Kopfseite: Last greift 35 mm ueber der Unterseite von B an -> zur Schraube
+        # bending moment at the head side: the load acts 35 mm above the underside of B -> on the bolt
         print(f"        Biegemoment {c['Mb']:.4g} Nmm, sigma_v {c['sv']:.4g} MPa, SF {c['sf']:.3g}")
 print("8b) Schraube in Modalanalyse: Block B schwingt auf der Schraube")
 st = Study(MODAL, n_modes=3)
@@ -294,7 +294,7 @@ r = solve(fe2, st)
 print("       Frequenzen:", np.round(r.frequencies, 1))
 ok_all &= bool(r.frequencies[0] > 1.0)
 
-# 9) Schweissnaht zwischen zwei verschmolzenen Bloecken ------------------------------
+# 9) weld between two merged blocks ------------------------------
 print("9) Kehlnaht a=4 umlaufend um Kontaktflaeche 30x30 (Laenge 120 mm)")
 m3, bot, top, za, _ = two_boxes(0.0)
 fe3 = FEModel(m3, log=lambda s: None)
@@ -310,13 +310,13 @@ check("Nahtspannung sigma_w = F/(a*l) [MPa]", c["sv"], Fz / (4 * 120), 0.02)
 st.bcs[1] = BC("force", faces=top, fx=Fx)
 r = solve(fe3, st)
 c = r.connectors[0]
-# Biegung: M = Fx*30 (Hebel Oberkante -> Kontaktflaeche), W der Naht als Linie a*(2*b*h/... )
-Iw = 4 * (2 * 30 * 15 ** 2 + 2 * 30 ** 3 / 12)          # um Mittelachse, 4 Seiten a=4
+# bending: M = Fx*30 (lever top edge -> contact face), W of the weld as a line a*(2*b*h/... )
+Iw = 4 * (2 * 30 * 15 ** 2 + 2 * 30 ** 3 / 12)          # about the centre axis, 4 sides a=4
 sig_ref = np.hypot(Fx * 30 * 15 / Iw, Fx / (4 * 120))
 check("Querkraft [N]", c["Q"], Fx, 0.02)
 check("Nahtspannung aus Biegung+Schub [MPa]", c["sv"], sig_ref, 0.02)
 
-# 10) Große Verformung: Kragbalken mit Endlast, exakte Elastica (Mattiasson 1981, PL²/EI = 2) -----------------
+# 10) large deformation: cantilever with end load, exact elastica (Mattiasson 1981, PL²/EI = 2) -----------------
 print("10) Große Verformung: Kragbalken 100 x 4 x 4, Endlast PL²/EI = 2 (Elastica)")
 from simcraft.materials import Material   # noqa: E402
 Le, be, Ee = 100.0, 4.0, 1000.0
@@ -324,7 +324,7 @@ g.make_box(Le, be, be)
 mesh_e = g.generate_mesh(1.0)
 EIe = Ee * be ** 4 / 12
 st = Study(STATIC)
-st.default_material = Material("Test nu=0", Ee, 0.0, 1000, 1e6, 1.0, 0.0)   # nu = 0: Balkentheorie exakt
+st.default_material = Material("Test nu=0", Ee, 0.0, 1000, 1e6, 1.0, 0.0)   # nu = 0: beam theory exact
 st.nonlinear = True
 st.bcs = [BC("fixed", faces=faces_at(mesh_e, 0, 0.0)), BC("force", faces=faces_at(mesh_e, 0, Le), fz=-2 * EIe / Le ** 2)]
 r = solve(FEModel(mesh_e, log=lambda s: None), st)

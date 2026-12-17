@@ -1,11 +1,11 @@
-"""Paralleles Assemblieren in Block-CSR und PARDISO-Anbindung."""
+"""Parallel assembly in block CSR and PARDISO binding."""
 from __future__ import annotations
 
 import numpy as np
 import scipy.sparse as sp
 from numba import njit, prange
 
-CHUNK = 40000  # Elemente pro Block (begrenzt den Speicher fuer Elementmatrizen)
+CHUNK = 40000  # elements per block (limits the memory for element matrices)
 
 
 @njit(parallel=True, cache=True)
@@ -34,8 +34,8 @@ def _node_graph_pass(tets, e_ptr, e_idx, n_nodes, indptr, indices, fill):
 
 
 def node_graph(tets: np.ndarray, n_nodes: int):
-    """Knoten-Nachbarschaft als CSR (indptr, indices), Spalten sortiert.
-    Parallel je Knoten ueber die anliegenden Elemente."""
+    """Node adjacency as CSR (indptr, indices), columns sorted.
+    Parallel per node over the adjacent elements."""
     ne, k = tets.shape
     flat = tets.ravel()
     order = np.argsort(flat, kind="stable")
@@ -86,7 +86,7 @@ def _scatter_block(data, bidx, Ke, bs, k):
 
 @njit(cache=True)
 def _scatter_scalar_expand(data, bidx, Ke, bs, k):
-    # skalare Elementmatrix (z.B. Masse) auf bs-Bloecke als Diagonale verteilen
+    # distribute a scalar element matrix (e.g. mass) onto bs blocks as a diagonal
     for e in range(Ke.shape[0]):
         for a in range(k):
             for b in range(k):
@@ -97,7 +97,7 @@ def _scatter_scalar_expand(data, bidx, Ke, bs, k):
 
 
 class Assembler:
-    """Haelt das Sparsity-Muster eines Netzes; baut Matrizen damit schnell."""
+    """Holds the sparsity pattern of a mesh; builds matrices with it quickly."""
 
     def __init__(self, tets: np.ndarray, n_nodes: int):
         self.tets = tets
@@ -108,7 +108,7 @@ class Assembler:
             self._bidx.append(_block_index(tets[s:s + CHUNK], self.indptr, self.indices))
 
     def assemble(self, kernel, bs: int, scalar_expand: bool = False) -> sp.csr_matrix:
-        """kernel(start, stop) -> Elementmatrizen (m, k*bs', k*bs')."""
+        """kernel(start, stop) -> element matrices (m, k*bs', k*bs')."""
         k = self.tets.shape[1]
         data = np.zeros((self.indices.size, bs, bs))
         for i, s in enumerate(range(0, self.tets.shape[0], CHUNK)):
@@ -128,20 +128,20 @@ class Assembler:
 
 # ------------------------------------------------------------------ PARDISO
 class Pardiso:
-    """Direkter Loeser (Intel MKL PARDISO, mehrkernig) fuer symmetrische
-    Matrizen. Haelt die Faktorisierung fuer wiederholte Loesungen."""
+    """Direct solver (Intel MKL PARDISO, multi-core) for symmetric
+    matrices. Keeps the factorisation for repeated solves."""
 
     def __init__(self, A: sp.csr_matrix, positive_definite: bool = True):
         from pypardiso.pardiso_wrapper import PyPardisoSolver
         self._s = PyPardisoSolver(mtype=2 if positive_definite else -2)
-        self._s.set_iparm(1, 1)     # eigene iparm-Werte
+        self._s.set_iparm(1, 1)     # own iparm values
         self._s.set_iparm(2, 3)     # Nested Dissection, parallel (OpenMP)
-        self._s.set_iparm(10, 8)    # Pivot-Stoerung 1e-8
+        self._s.set_iparm(10, 8)    # pivot perturbation 1e-8
         self._s.set_iparm(11, 0)
         self._s.set_iparm(13, 0)
-        self._s.set_iparm(21, 1)    # Bunch-Kaufman (nur bei indefinit relevant)
-        self._s.set_iparm(24, 1)    # parallele Faktorisierung
-        self._s.set_iparm(25, 2)    # parallele Vorwaerts/Rueckwaertssubstitution
+        self._s.set_iparm(21, 1)    # Bunch-Kaufman (only relevant if indefinite)
+        self._s.set_iparm(24, 1)    # parallel factorisation
+        self._s.set_iparm(25, 2)    # parallel forward/backward substitution
         self._s.set_iparm(35, 0)
         self.A = sp.triu(A, format="csr")
         self.A.sort_indices()

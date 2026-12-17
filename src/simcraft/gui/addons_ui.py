@@ -1,4 +1,4 @@
-"""Zusatzpakete in der Oberfläche: Liste in den Einstellungen, Installieren mit Fortschritt, Entfernen."""
+"""Add-ons in the UI: list in the settings, install with progress, remove."""
 from __future__ import annotations
 
 import threading
@@ -18,7 +18,7 @@ class _Bridge(QObject):
 
 
 def install(parent, aid: str) -> bool:
-    """Paket mit Fortschrittsanzeige laden und installieren. True bei Erfolg."""
+    """Download and install a package with a progress dialog. True on success."""
     spec = addons.CATALOG[aid]
     try:
         info = addons.remote_info(aid)
@@ -60,7 +60,7 @@ def install(parent, aid: str) -> bool:
             br.done.emit(None, str(ex))
     threading.Thread(target=work, daemon=True).start()
     dlg.exec()
-    while "err" not in result:                       # Abbrechen gedrückt: auf das Ende des Downloads warten
+    while "err" not in result:                       # cancel pressed: wait for the download to end
         from PySide6.QtWidgets import QApplication
         QApplication.processEvents()
         cancel.wait(0.05)
@@ -73,7 +73,7 @@ def install(parent, aid: str) -> bool:
 
 
 class AddonsBox(QGroupBox):
-    """Gruppe „Zusatzpakete“ für den Einstellungsdialog."""
+    """Group "Add-ons" for the settings dialog."""
 
     def __init__(self, parent=None):
         super().__init__("Zusatzpakete", parent)

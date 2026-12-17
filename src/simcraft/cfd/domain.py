@@ -1,24 +1,24 @@
-"""Strömungsgebiet (Phase 2): aus dem CAD-Bauteil das Fluidvolumen erzeugen und dessen Randflächen einteilen.
+"""Flow domain (phase 2): create the fluid volume from the CAD part and classify its boundary faces.
 
-AERO  – virtueller Windkanal: Quader um das Bauteil (Abstände in Bauteillängen L), Bauteil ausgeschnitten.
-        Ränder: inlet (vor dem Bauteil), outlet (dahinter), far (Seiten/oben, reibungsfrei), ground (Boden, optional),
-        body (Bauteilflächen = haftende Wand).
-FLUID – Durchströmung: entweder ist das Bauteil selbst der Fluidkörper ("solid"), oder der Hohlraum im Bauteil
-        ("cavity"). Im Hohlraum-Modus schließt SimCraft jede Öffnung mit einem Deckel: Der Nutzer klickt die
-        ebene Stirnfläche (z. B. Ringfläche am Rohrende) an, der Deckel ist die größte innere Kontur dieser Fläche.
-        „Austritt ins Freie“ (Düsen, Sprinkler): nur die Einlässe bekommen Deckel; stromauf davon füllt ein Stopfen
-        (Deckel nach außen extrudiert) die Zuleitung. Fluid ist dann der Hohlraum samt Umgebungsquader um das Bauteil,
-        dessen Außenflächen sind der Auslass (outlet_free, Umgebungsdruck). Der Strahl tritt frei aus – auch aus
-        Schlitzen auf gekrümmten Flächen, die sich nicht mit einem ebenen Deckel schließen lassen.
+AERO  – virtual wind tunnel: box around the part (distances in part lengths L), part cut out.
+        Boundaries: inlet (in front of the part), outlet (behind it), far (sides/top, frictionless), ground (floor,
+        optional), body (part faces = no-slip wall).
+FLUID – internal flow: either the part itself is the fluid body ("solid"), or the cavity in the part
+        ("cavity"). In cavity mode SimCraft closes every opening with a cap: the user clicks the
+        planar end face (e.g. annular face at the pipe end), the cap is the largest inner contour of that face.
+        "Discharge into open space" (nozzles, sprinklers): only the inlets get caps; upstream of them a plug
+        (cap extruded outwards) fills the supply. The fluid is then the cavity plus an ambient box around the part,
+        whose outer faces are the outlet (outlet_free, ambient pressure). The jet discharges freely – also from
+        slots on curved faces that cannot be closed with a planar cap.
 
-Spaltweiten (face_gaps): für jede Wandfläche des Gebiets der Abstand zur gegenüberliegenden Wand (Strahl von der Wand
-ins Fluid). Das Netz wird danach flächenweise verfeinert (enge Schlitze, kleine Blenden), statt überall gleich fein –
-aber nur, wo eine grobe Potentialströmung (Einlass -> Auslass) tatsächlich Strömung zeigt. Tote Rillen (Gewinde,
-Rändel, Passungsspalte zwischen Teilen) bleiben grob und ohne Wandschichten (quiet_faces).
+Gap widths (face_gaps): for every wall face of the domain the distance to the opposite wall (ray from the wall
+into the fluid). The mesh is then refined face by face (narrow slots, small orifices) instead of equally fine
+everywhere – but only where a coarse potential flow (inlet -> outlet) actually shows flow. Dead grooves (threads,
+knurls, fit gaps between parts) stay coarse and without wall layers (quiet_faces).
 
-Das Gebiet wird als BREP gespeichert (mm) und in einem eigenen gmsh-Modell erzeugt; das Bauteil-Modell
-("simcraft") bleibt unverändert aktiv. Flächen werden nach dem Wiedereinlesen geometrisch eingeteilt
-(Lage auf den Kanalebenen, Deckel-Schwerpunkte, Abgleich Schwerpunkt + Fläche mit den CAD-Flächen).
+The domain is stored as BREP (mm) and created in a separate gmsh model; the part model
+("simcraft") stays active unchanged. After re-reading, faces are classified geometrically
+(position on the channel planes, cap centroids, matching centroid + area with the CAD faces).
 """
 from __future__ import annotations
 
@@ -39,28 +39,28 @@ WALL_KINDS = ("slip_wall", "symmetry")
 @dataclass
 class FlowDomain:
     kind: str
-    brep: str                                           # Pfad der Gebiets-BREP (mm)
-    groups: dict[str, list[int]]                        # Marker -> Flächen-Tags in der BREP
-    face_origin: dict[int, int] = field(default_factory=dict)   # Gebietsfläche -> CAD-Fläche (Bauteilwände)
-    bbox: tuple = ()                                    # Gebiet (mm)
-    body_bbox: tuple = ()                               # Bauteil (mm)
+    brep: str                                           # path of the domain BREP (mm)
+    groups: dict[str, list[int]]                        # marker -> face tags in the BREP
+    face_origin: dict[int, int] = field(default_factory=dict)   # domain face -> CAD face (part walls)
+    bbox: tuple = ()                                    # domain (mm)
+    body_bbox: tuple = ()                               # part (mm)
     ref_length: float = 0.0                             # L [mm]
-    ref_area: float = 0.0                               # Stirnfläche quer zur Strömung [mm²] (AERO)
-    volume: float = 0.0                                 # Fluidvolumen [mm³]
+    ref_area: float = 0.0                               # frontal area across the flow [mm²] (AERO)
+    volume: float = 0.0                                 # fluid volume [mm³]
     flow_axis: int = 0
     flow_sign: int = 1
     warnings: list[str] = field(default_factory=list)
-    areas: dict[str, float] = field(default_factory=dict)       # Marker -> Fläche [mm²]
-    # FLUID: Auslass-Verlängerung je Marker: [(Mitte der Bauteil-Öffnung [mm], Normale nach außen, Radius [mm],
-    # Länge [mm])]. Ausgewertet wird an der Bauteil-Öffnung, nicht am Ende der Verlängerung.
+    areas: dict[str, float] = field(default_factory=dict)       # marker -> area [mm²]
+    # FLUID: outlet extension per marker: [(centre of the part opening [mm], outward normal, radius [mm],
+    # length [mm])]. Evaluation is at the part opening, not at the end of the extension.
     outlet_planes: dict = field(default_factory=dict)
-    face_gaps: dict[int, float] = field(default_factory=dict)    # Gebietsfläche -> Spaltweite [mm] (FLUID)
-    min_gap: float = 0.0                                # engster Spalt [mm] (FLUID)
-    gap_between: dict[int, list] = field(default_factory=dict)  # Fläche -> [Körper, Körper] bei Spalt zwischen Teilen
-    n_bodies: int = 1                                   # Körper im CAD-Modell
-    free_outlet: bool = False                           # Austritt ins Freie (Umgebungsquader)
-    face_flow: dict[int, float] = field(default_factory=dict)   # Fläche -> |v|/v_Einlass aus Potentialströmung
-    quiet_faces: list[int] = field(default_factory=list)  # kaum durchströmt: nicht verfeinert, ohne Wandschichten
+    face_gaps: dict[int, float] = field(default_factory=dict)    # domain face -> gap width [mm] (FLUID)
+    min_gap: float = 0.0                                # narrowest gap [mm] (FLUID)
+    gap_between: dict[int, list] = field(default_factory=dict)  # face -> [body, body] for a gap between parts
+    n_bodies: int = 1                                   # bodies in the CAD model
+    free_outlet: bool = False                           # discharge into open space (ambient box)
+    face_flow: dict[int, float] = field(default_factory=dict)   # face -> |v|/v_inlet from potential flow
+    quiet_faces: list[int] = field(default_factory=list)  # hardly flowed through: not refined, without wall layers
 
     def save(self, path):
         with open(path, "w", encoding="utf-8") as f:
@@ -86,9 +86,9 @@ class FlowDomain:
                 + ", ".join(f"{k} ({v})" for k, v in n.items()))
 
 
-# ------------------------------------------------------------------ gmsh-Hilfen
+# ------------------------------------------------------------------ gmsh helpers
 class _Model:
-    """Eigenes gmsh-Modell; stellt danach das vorherige Modell wieder her."""
+    """Separate gmsh model; restores the previous model afterwards."""
 
     def __init__(self, name):
         self.name = name
@@ -129,7 +129,7 @@ def _face_sig(tag):
 
 
 def _cad_signatures(path):
-    """Schwerpunkt und Fläche aller CAD-Flächen (gleiche Nummerierung wie geometry.load_cad)."""
+    """Centroid and area of all CAD faces (same numbering as geometry.load_cad)."""
     with _Model("cfd_sig"):
         _import_cad(path)
         return {t: _face_sig(t) for _, t in gmsh.model.getEntities(2)}
@@ -146,7 +146,7 @@ def _match(sig, cad_sigs, tol):
 
 
 def _finish(brep, kind, classify, cad_sigs, diag, bcs_faces) -> FlowDomain:
-    """BREP neu einlesen, Flächen einteilen (classify(tag, center, area) -> Gruppe oder None = Bauteilwand)."""
+    """Re-read the BREP, classify faces (classify(tag, center, area) -> group or None = part wall)."""
     with _Model("cfd_read"):
         gmsh.model.occ.importShapes(brep)
         gmsh.model.occ.synchronize()
@@ -172,7 +172,7 @@ def _finish(brep, kind, classify, cad_sigs, diag, bcs_faces) -> FlowDomain:
 
 
 def _bc_face_groups(study: Study) -> dict[int, str]:
-    """CAD-Fläche -> Marker für Wand-Randbedingungen (reibungsfrei, Symmetrie)."""
+    """CAD face -> marker for wall boundary conditions (frictionless, symmetry)."""
     out = {}
     for i, b in enumerate(study.bcs):
         if b.enabled and b.kind in WALL_KINDS:
@@ -199,8 +199,8 @@ def build_aero(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
             blo[ax], bhi[ax] = lo[ax] - fs.downstream * L, hi[ax] + fs.upstream * L
         ground = fs.ground != "none" and ax != 2
         if ground:
-            blo[2] = lo[2]                                     # Boden an der Bauteil-Unterseite
-        area = _frontal_area(vols, ax)                         # Stirnfläche quer zur Strömung
+            blo[2] = lo[2]                                     # floor at the underside of the part
+        area = _frontal_area(vols, ax)                         # frontal area across the flow
         box = gmsh.model.occ.addBox(*blo, *(bhi - blo))
         fluid, _ = gmsh.model.occ.cut([(3, box)], [(3, v) for v in vols])
         gmsh.model.occ.synchronize()
@@ -230,7 +230,7 @@ def build_aero(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
 
 
 def _frontal_area(vols, ax) -> float:
-    """Projizierte Fläche der Bauteiloberfläche quer zur Achse ax (Rasterung der Silhouette)."""
+    """Projected area of the part surface across axis ax (rasterising the silhouette)."""
     gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 16)
     bb = np.array(gmsh.model.getBoundingBox(-1, -1))
     L = float((bb[3:] - bb[:3]).max())
@@ -261,7 +261,7 @@ def _frontal_area(vols, ax) -> float:
 
 
 def _raster(grid, u, v):
-    """Füllt Dreiecke (Rasterzellen-Mittelpunkte) in grid."""
+    """Fills triangles (raster cell centres) into grid."""
     for (a, b, c), (d, e, f) in zip(u, v):
         x0, x1 = int(max(min(a, b, c), 0)), int(min(max(a, b, c), grid.shape[0] - 2)) + 1
         y0, y1 = int(max(min(d, e, f), 0)), int(min(max(d, e, f), grid.shape[1] - 2)) + 1
@@ -340,7 +340,7 @@ def build_fluid(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
             rest = [(d, t) for d, t in gmsh.model.getEntities(3) if t not in inner]
             gmsh.model.occ.remove(rest, recursive=True)
             gmsh.model.occ.synchronize()
-            for d, t in gmsh.model.getEntities(2):           # lose Deckelreste außerhalb
+            for d, t in gmsh.model.getEntities(2):           # loose cap remnants outside
                 if not gmsh.model.getAdjacencies(2, t)[0].size:
                     gmsh.model.occ.remove([(2, t)], recursive=True)
             gmsh.model.occ.synchronize()
@@ -358,7 +358,7 @@ def build_fluid(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
     if free:
         box_lo, box_hi = bb[:3] - FREE_PAD * diag, bb[3:] + FREE_PAD * diag
 
-        def classify(t, c, a, _cl=classify):                 # Außenflächen des Umgebungsquaders: Auslass
+        def classify(t, c, a, _cl=classify):                 # outer faces of the ambient box: outlet
             g = _cl(t, c, a)
             if g is None:
                 fb = np.array(gmsh.model.getBoundingBox(2, t))
@@ -391,24 +391,24 @@ def build_fluid(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
         dom.quiet_faces = sorted(f for f, v in flow.items() if v < QUIET_FLOW)
         if dom.face_gaps:
             dom.min_gap = float(min(dom.face_gaps.values()))
-        if n_cad > 1:                                    # Spalt zwischen zwei Teilen (Passung) kennzeichnen
+        if n_cad > 1:                                    # mark a gap between two parts (fit)
             body = _cad_face_bodies(cad_path)
             for f, o in partner.items():
                 b1, b2 = body.get(dom.face_origin.get(f)), body.get(dom.face_origin.get(o))
                 if b1 is not None and b2 is not None and b1 != b2:
                     dom.gap_between[f] = [int(b1), int(b2)]
-    except Exception as e:                               # nur Netzsteuerung – Gebiet bleibt gültig
+    except Exception as e:                               # mesh control only – the domain stays valid
         dom.warnings.append(f"Spaltweiten nicht bestimmbar ({e}) – Netz überall gleich fein.")
     return dom
 
 
-QUIET_FLOW = 0.1          # Fläche „kaum durchströmt“: Potentialströmung dort < 10 % der Einlassgeschwindigkeit
+QUIET_FLOW = 0.1          # face "hardly flowed through": potential flow there < 10 % of the inlet velocity
 PLUG_RADIUS = 3.0         # Zuleitungs-Stopfen: Radius in Einlassradien
-FREE_PAD = 0.25           # Umgebungsquader: Abstand um das Bauteil in Bauteil-Diagonalen
+FREE_PAD = 0.25           # ambient box: margin around the part in part diagonals
 
 
 def _cad_face_bodies(path) -> dict[int, int]:
-    """CAD-Fläche -> Körper (Nummerierung wie _import_cad / geometry.load_cad)."""
+    """CAD face -> body (numbering as _import_cad / geometry.load_cad)."""
     with _Model("cfd_bodies"):
         _import_cad(path)
         out = {}
@@ -426,7 +426,7 @@ def _cad_volumes(path):
 
 
 def _build_free(openings, vols, bb, diag, warnings):
-    """Austritt ins Freie: Einlass-Deckel, Stopfen stromauf, Umgebungsquader minus Bauteil. Rückgabe (lids, planes)."""
+    """Discharge into open space: inlet caps, plug upstream, ambient box minus part. Returns (lids, planes)."""
     occ, mdl = gmsh.model.occ, gmsh.model
     lids, plugs, inside_pts = {}, [], []
     for name, f in openings:
@@ -439,8 +439,8 @@ def _build_free(openings, vols, bb, diag, warnings):
         lids.setdefault(name, []).append((c, a))
         r = (a / np.pi) ** 0.5
         inside_pts.append(c - n * min(0.2 * r, 0.01 * diag))
-        # Stopfen = Zuleitung samt Anschluss (Schlauch, Verschraubung): Zylinder mit 3-fachem Einlassradius stromauf
-        # der Deckelebene. Gewinde und Freiräume hinter dem Einlass gehören nicht zum Fluid.
+        # plug = supply including connection (hose, fitting): cylinder with 3 times the inlet radius upstream
+        # of the cap plane. Threads and free spaces behind the inlet do not belong to the fluid.
         occ.remove([(2, lt)], recursive=True)
         plugs.append((3, occ.addCylinder(*c, *(n * 3 * diag), PLUG_RADIUS * r)))
     pad = FREE_PAD * diag
@@ -464,13 +464,13 @@ def _build_free(openings, vols, bb, diag, warnings):
 
 
 def _outward_normal(face, c_lid):
-    """Normale der Stirnfläche, die vom Werkstoff weg zeigt (bei einem Rohrende: nach außen, stromauf)."""
+    """Normal of the end face pointing away from the material (for a pipe end: outwards, upstream)."""
     mdl = gmsh.model
     uv = mdl.getParametrization(2, face, list(c_lid))
     n = np.array(mdl.getNormal(face, uv))[:3]
     n /= np.linalg.norm(n)
     vols = mdl.getAdjacencies(2, face)[0]
-    # Punkt auf der Stirnfläche selbst: von der inneren Kontur ein Stück nach außen
+    # point on the end face itself: a little outwards from the inner contour
     bnd = [abs(t) for _, t in mdl.getBoundary([(2, face)], oriented=False)]
     best = None
     for cv in bnd:
@@ -488,16 +488,16 @@ def _outward_normal(face, c_lid):
     return n
 
 
-OUTLET_EXT = 5.0          # Auslass-Verlängerung in hydraulischen Durchmessern
+OUTLET_EXT = 5.0          # outlet extension in hydraulic diameters
 
 
 def _extend_outlets(lids: dict, diag: float) -> dict:
-    """Verlängert jeden Auslass um OUTLET_EXT · D_h als gerades Rohrstück (haftende Wand).
+    """Extends every outlet by OUTLET_EXT · D_h as a straight pipe piece (no-slip wall).
 
-    Grund (Phase 4): Liegt der Auslass dicht hinter einem Bogen oder einer Querschnittsänderung, strömt am
-    Druckauslass Fluid zurück; SU2 wird dort instabil (Rohrbogen 10 l/min: Spitzen 25–40 m/s, Feld unbrauchbar,
-    laminar wie turbulent). Die Verlängerung lässt Wirbel vor dem Rand abklingen. Aktualisiert die Signaturen in
-    `lids` auf das neue Ende; Rückgabe: Marker -> [(Mitte, Normale außen, Radius, Länge)] der Bauteil-Öffnung."""
+    Reason (phase 4): if the outlet lies close behind a bend or a change of cross-section, fluid flows back at the
+    pressure outlet; SU2 becomes unstable there (pipe bend 10 l/min: peaks of 25–40 m/s, field unusable,
+    laminar as well as turbulent). The extension lets vortices decay before the boundary. Updates the signatures in
+    `lids` to the new end; returns: marker -> [(centre, outward normal, radius, length)] of the part opening."""
     occ, mdl = gmsh.model.occ, gmsh.model
     vols = [(3, t) for _, t in mdl.getEntities(3)]
     planes, ext = {}, []
@@ -524,7 +524,7 @@ def _extend_outlets(lids: dict, diag: float) -> dict:
             R = 0.5 * float(np.linalg.norm(bf[3:] - bf[:3]))
             eps = 1e-3 * R
             if any(mdl.isInside(3, v, list(c0 + eps * n)) for _, v in vols):
-                n = -n                                     # Normale zeigte ins Fluid
+                n = -n                                     # the normal pointed into the fluid
             L = min(OUTLET_EXT * dh, 2 * diag)
             out = occ.extrude([(2, face)], *(n * L))
             ext += [e for e in out if e[0] == 3]
@@ -538,7 +538,7 @@ def _extend_outlets(lids: dict, diag: float) -> dict:
 
 
 def _lid_from_face(face: int) -> int | None:
-    """Deckel = ebene Fläche aus der größten inneren Kontur einer ebenen Stirnfläche."""
+    """Cap = planar face from the largest inner contour of a planar end face."""
     occ = gmsh.model.occ
     try:
         loops, curves = occ.getCurveLoops(face)
@@ -554,7 +554,7 @@ def _lid_from_face(face: int) -> int | None:
         except Exception:
             continue
         a = occ.getMass(2, s)
-        if _encloses(s, face) or a <= best_a:        # äußere Kontur oder kleiner als bisher beste
+        if _encloses(s, face) or a <= best_a:        # outer contour or smaller than the best so far
             occ.remove([(2, s)], recursive=True)
             continue
         if best is not None:
@@ -565,14 +565,14 @@ def _lid_from_face(face: int) -> int | None:
 
 
 def _encloses(s, face) -> bool:
-    """True, wenn die Konturfläche s die Stirnfläche umschließt (äußere Kontur)."""
+    """True if the contour area s encloses the end face (outer contour)."""
     bs = np.array(gmsh.model.occ.getBoundingBox(2, s))
     bf = np.array(gmsh.model.occ.getBoundingBox(2, face))
     tol = 1e-6 * (np.linalg.norm(bf[3:] - bf[:3]) + 1)
     return bool(np.all(bs[:3] <= bf[:3] + tol) and np.all(bs[3:] >= bf[3:] - tol))
 
 
-# ------------------------------------------------------------------ gemeinsam
+# ------------------------------------------------------------------ common
 def build(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
     os.makedirs(out_dir, exist_ok=True)
     dom = (build_aero if study.kind == AERO else build_fluid)(cad_path, study, out_dir)
@@ -581,7 +581,7 @@ def build(cad_path: str, study: Study, out_dir: str) -> FlowDomain:
 
 
 def preview(dom: FlowDomain, size: float | None = None):
-    """Grobe Triangulierung der Gebietsränder für die Anzeige: (Punkte, {Gruppe: (n,3) Dreiecke})."""
+    """Coarse triangulation of the domain boundaries for the display: (points, {group: (n,3) triangles})."""
     with _Model("cfd_prev"):
         gmsh.model.occ.importShapes(dom.brep)
         gmsh.model.occ.synchronize()

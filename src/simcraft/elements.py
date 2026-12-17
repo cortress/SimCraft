@@ -1,8 +1,8 @@
-"""Element-Kernel (Numba, parallel): Tet10-Volumen und Tri6-Flaechen.
+"""Element kernels (Numba, parallel): Tet10 volumes and Tri6 faces.
 
-Knotenreihenfolge wie gmsh:
-  Tet10: Ecken 0..3, Mitten (0,1) (1,2) (2,0) (3,0) (3,2) (3,1)
-  Tri6:  Ecken 0..2, Mitten (0,1) (1,2) (2,0)
+Node order as in gmsh:
+  Tet10: corners 0..3, mid-nodes (0,1) (1,2) (2,0) (3,0) (3,2) (3,1)
+  Tri6:  corners 0..2, mid-nodes (0,1) (1,2) (2,0)
 """
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ TET_EDGES = np.array([[0, 1], [1, 2], [2, 0], [3, 0], [3, 2], [3, 1]], dtype=np.
 TRI_EDGES = np.array([[0, 1], [1, 2], [2, 0]], dtype=np.int64)
 
 
-# ---------------------------------------------------------------- Quadratur
+# ---------------------------------------------------------------- quadrature
 def _gauss01(n):
     x, w = np.polynomial.legendre.leggauss(n)
     return 0.5 * (x + 1.0), 0.5 * w
 
 
 def tet_rule_collapsed(n):
-    """Kollabierte Gauss-Regel auf dem Referenztetraeder (Volumen 1/6)."""
+    """Collapsed Gauss rule on the reference tetrahedron (volume 1/6)."""
     g, w = _gauss01(n)
     pts, wts = [], []
     for i in range(n):
@@ -49,15 +49,15 @@ def tri_rule_collapsed(n):
 _a, _b = 0.5854101966249685, 0.1381966011250105
 TET4_P = np.array([[_b, _b, _b], [_a, _b, _b], [_b, _a, _b], [_b, _b, _a]])
 TET4_W = np.full(4, 1.0 / 24.0)
-TETM_P, TETM_W = tet_rule_collapsed(4)   # exakt bis Grad 7 -> Massenmatrix
+TETM_P, TETM_W = tet_rule_collapsed(4)   # exact up to degree 7 -> mass matrix
 TRI_P, TRI_W = tri_rule_collapsed(4)
 
-# Natuerliche Koordinaten der 10 Knoten (fuer Spannungsrueckrechnung)
+# natural coordinates of the 10 nodes (for stress recovery)
 _corner = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)
 TET_NODE_P = np.vstack([_corner, 0.5 * (_corner[TET_EDGES[:, 0]] + _corner[TET_EDGES[:, 1]])])
 
 
-# ------------------------------------------------------------ Ansatzfunktionen
+# ------------------------------------------------------------ shape functions
 @njit(cache=True)
 def tet10_N(p):
     L = np.empty(4)
@@ -74,7 +74,7 @@ def tet10_N(p):
 
 @njit(cache=True)
 def tet10_dN(p):
-    """Ableitungen nach (xi, eta, zeta): (10, 3)."""
+    """Derivatives with respect to (xi, eta, zeta): (10, 3)."""
     L = np.empty(4)
     L[1], L[2], L[3] = p[0], p[1], p[2]
     L[0] = 1.0 - p[0] - p[1] - p[2]
@@ -122,7 +122,7 @@ def tri6_dN(p):
     return d
 
 
-# ------------------------------------------------------------- Hilfsfunktionen
+# ------------------------------------------------------------- helpers
 @njit(cache=True)
 def _jac(X, dN):
     J = X.T @ dN                      # (3,3): dx/dxi
@@ -146,7 +146,7 @@ def elastic_D(E, nu):
 
 @njit(cache=True)
 def _B(dNx):
-    """Dehnungs-Verschiebungs-Matrix (6, 30), Voigt: xx yy zz xy yz zx."""
+    """Strain-displacement matrix (6, 30), Voigt: xx yy zz xy yz zx."""
     B = np.zeros((6, 30))
     for i in range(10):
         dx, dy, dz = dNx[i, 0], dNx[i, 1], dNx[i, 2]
@@ -163,7 +163,7 @@ def _B(dNx):
     return B
 
 
-# ------------------------------------------------------ Elementmatrizen (Batch)
+# ------------------------------------------------------ element matrices (batch)
 @njit(parallel=True, cache=True)
 def tet10_stiffness_batch(nodes, tets, Dm, mi, qp, qw, out):
     n = tets.shape[0]
@@ -180,8 +180,8 @@ def tet10_stiffness_batch(nodes, tets, Dm, mi, qp, qw, out):
 
 @njit(parallel=True, cache=True)
 def tet10_stiffness_qp_batch(nodes, tets, Dm, miq, qp, qw, out):
-    """Wie tet10_stiffness_batch, aber Werkstoff je Integrationspunkt (miq: (ne, nq)) – für Elemente, die die
-    Grenze zweier Werkstoffe schneiden (3D-Druck: Hülle/Füllung)."""
+    """Like tet10_stiffness_batch, but with the material per integration point (miq: (ne, nq)) – for elements that cut
+    the boundary between two materials (3D printing: shell/infill)."""
     n = tets.shape[0]
     for e in prange(n):
         X = nodes[tets[e]]
@@ -195,7 +195,7 @@ def tet10_stiffness_qp_batch(nodes, tets, Dm, miq, qp, qw, out):
 
 @njit(parallel=True, cache=True)
 def tet10_scalar_qp_batch(nodes, tets, coefq, qp, qw, out):
-    """Wärmeleitung mit Leitfähigkeit je Integrationspunkt (coefq: (ne, nq)) – 3D-Druck, Grenze Hülle/Füllung."""
+    """Heat conduction with conductivity per integration point (coefq: (ne, nq)) – 3D printing, shell/infill boundary."""
     n = tets.shape[0]
     for e in prange(n):
         X = nodes[tets[e]]
@@ -211,7 +211,7 @@ def tet10_scalar_qp_batch(nodes, tets, coefq, qp, qw, out):
 
 @njit(parallel=True, cache=True)
 def tet10_thermal_strain_load_qp(nodes, tets, Dm, miq, alpha, dT, qp, qw):
-    """Wie tet10_thermal_strain_load, Werkstoff je Integrationspunkt (passend zu tet10_stiffness_qp_batch)."""
+    """Like tet10_thermal_strain_load, material per integration point (matching tet10_stiffness_qp_batch)."""
     n = tets.shape[0]
     out = np.zeros((n, 30))
     for e in prange(n):
@@ -228,7 +228,7 @@ def tet10_thermal_strain_load_qp(nodes, tets, Dm, miq, alpha, dT, qp, qw):
 
 @njit(parallel=True, cache=True)
 def tet10_scalar_batch(nodes, tets, coef, kind, qp, qw, out):
-    """kind 0: Waermeleitung coef*int(gradN.gradN); kind 1: Masse coef*int(N N)."""
+    """kind 0: heat conduction coef*int(gradN.gradN); kind 1: mass coef*int(N N)."""
     n = tets.shape[0]
     for e in prange(n):
         X = nodes[tets[e]]
@@ -248,8 +248,8 @@ def tet10_scalar_batch(nodes, tets, coef, kind, qp, qw, out):
 
 @njit(parallel=True, cache=True)
 def tet10_volume_load(nodes, tets, b, qp, qw):
-    """Konsistente Knotenlast eines konstanten Volumenwertes je Element,
-    b: (ne,) -> Rueckgabe (ne,10) = b*int(N)."""
+    """Consistent nodal load of a constant volume value per element,
+    b: (ne,) -> returns (ne,10) = b*int(N)."""
     n = tets.shape[0]
     out = np.zeros((n, 10))
     for e in prange(n):
@@ -273,7 +273,7 @@ def tet10_volumes(nodes, tets, qp, qw):
 
 @njit(parallel=True, cache=True)
 def tet10_thermal_strain_load(nodes, tets, Dm, mi, alpha, dT, qp, qw):
-    """Knotenkraefte aus Waermedehnung, dT nodal (nn,) -> (ne, 30)."""
+    """Nodal forces from thermal expansion, dT nodal (nn,) -> (ne, 30)."""
     n = tets.shape[0]
     out = np.zeros((n, 30))
     for e in prange(n):
@@ -291,7 +291,7 @@ def tet10_thermal_strain_load(nodes, tets, Dm, mi, alpha, dT, qp, qw):
 
 @njit(parallel=True, cache=True)
 def tet10_nodal_stress(nodes, tets, u, Dm, mi, alpha, dT, has_dT, npts):
-    """Spannung an den 10 Elementknoten: (ne, 10, 6)."""
+    """Stress at the 10 element nodes: (ne, 10, 6)."""
     n = tets.shape[0]
     out = np.zeros((n, 10, 6))
     for e in prange(n):
@@ -313,9 +313,9 @@ def tet10_nodal_stress(nodes, tets, u, Dm, mi, alpha, dT, has_dT, npts):
     return out
 
 
-# ------------------------------------------------- Große Verformung (Total Lagrange)
-# Green-Lagrange-Dehnung E = ½(H + Hᵀ + HᵀH), H = ∂u/∂X; 2. Piola-Kirchhoff S = D (E − αΔT I) (St. Venant–Kirchhoff:
-# große Drehungen, kleine Dehnungen – passt zu Werkstoffen, die bei wenigen Prozent Dehnung versagen).
+# ------------------------------------------------- large deformation (total Lagrangian)
+# Green-Lagrange strain E = ½(H + Hᵀ + HᵀH), H = ∂u/∂X; 2nd Piola-Kirchhoff S = D (E − αΔT I) (St. Venant–Kirchhoff:
+# large rotations, small strains – suits materials that fail at a few percent strain).
 @njit(cache=True)
 def _nl_state(dNx, ue):
     H = np.zeros((3, 3))
@@ -331,7 +331,7 @@ def _nl_state(dNx, ue):
 
 @njit(cache=True)
 def _B_nl(dNx, F):
-    """δE (Voigt, Ingenieur-Gleitungen) = B_nl δu."""
+    """δE (Voigt, engineering shear strains) = B_nl δu."""
     B = np.zeros((6, 30))
     for a in range(10):
         dx, dy, dz = dNx[a, 0], dNx[a, 1], dNx[a, 2]
@@ -348,7 +348,7 @@ def _B_nl(dNx, F):
 
 @njit(parallel=True, cache=True)
 def tet10_nl_batch(nodes, tets, u, Dm, miq, alpha, dT, qp, qw, Kout, fout):
-    """Tangentensteifigkeit (material + geometrisch) und innere Kräfte; Werkstoff je Integrationspunkt (miq)."""
+    """Tangent stiffness (material + geometric) and internal forces; material per integration point (miq)."""
     n = tets.shape[0]
     for e in prange(n):
         X = nodes[tets[e]]
@@ -385,7 +385,7 @@ def tet10_nl_batch(nodes, tets, u, Dm, miq, alpha, dT, qp, qw, Kout, fout):
 
 @njit(parallel=True, cache=True)
 def tet10_nodal_stress_nl(nodes, tets, u, Dm, mi, alpha, dT, npts):
-    """Cauchy-Spannung σ = F S Fᵀ / det F an den 10 Elementknoten (ne, 10, 6), Voigt xx yy zz xy yz zx."""
+    """Cauchy stress σ = F S Fᵀ / det F at the 10 element nodes (ne, 10, 6), Voigt xx yy zz xy yz zx."""
     n = tets.shape[0]
     out = np.zeros((n, 10, 6))
     for e in prange(n):
@@ -417,7 +417,7 @@ def tet10_nodal_stress_nl(nodes, tets, u, Dm, mi, alpha, dT, npts):
 
 @njit(parallel=True, cache=True)
 def tet10_nodal_gradient(nodes, tets, T, npts):
-    """Gradient eines Skalarfelds an den Elementknoten: (ne, 10, 3)."""
+    """Gradient of a scalar field at the element nodes: (ne, 10, 3)."""
     n = tets.shape[0]
     out = np.zeros((n, 10, 3))
     for e in prange(n):
@@ -431,7 +431,7 @@ def tet10_nodal_gradient(nodes, tets, T, npts):
 
 @njit(parallel=True, cache=True)
 def tet10_min_jacobian(nodes, tets, npts):
-    """Kleinste skalierte Jacobi-Determinante je Element (Netzqualitaet)."""
+    """Smallest scaled Jacobian determinant per element (mesh quality)."""
     n = tets.shape[0]
     out = np.zeros(n)
     for e in prange(n):
@@ -446,11 +446,11 @@ def tet10_min_jacobian(nodes, tets, npts):
     return out
 
 
-# ----------------------------------------------------------- Flaechenintegrale
+# ----------------------------------------------------------- surface integrals
 @njit(parallel=True, cache=True)
 def tri6_integrals(nodes, tris, qp, qw):
-    """Fuer jedes Tri6: int(N dA) (nt,6), int(N n dA) (nt,6,3),
-    int(N N dA) (nt,6,6) und Flaeche (nt,)."""
+    """For every Tri6: int(N dA) (nt,6), int(N n dA) (nt,6,3),
+    int(N N dA) (nt,6,6) and area (nt,)."""
     n = tris.shape[0]
     iN = np.zeros((n, 6))
     iNn = np.zeros((n, 6, 3))

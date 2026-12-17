@@ -1,6 +1,6 @@
-# VTK-Module für die portable Version (eins je Zeile). Alles andere bleibt draußen (Größe).
-# Grundlage: Module, die pyvista nach Bedarf lädt (pyvista/_vtk.py), plus zur Laufzeit gemessene,
-# ohne Leser exotischer Dateiformate. Prüfen: build\vtk_check.py (sperrt alle anderen Module beim Testlauf).
+# VTK modules for the portable version (one per line). Everything else stays out (size).
+# Basis: modules pyvista loads on demand (pyvista/_vtk.py), plus ones measured at run time,
+# without readers for exotic file formats. Check: build\vtk_check.py (blocks all other modules in a test run).
 vtkChartsCore
 vtkCommonColor
 vtkCommonComputationalGeometry

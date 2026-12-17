@@ -1,8 +1,8 @@
-"""Flächen schließen, die gmsh nicht vernetzen kann (Gussteile mit winzigen Restflächen).
+"""Close faces that gmsh cannot mesh (castings with tiny leftover faces).
 
-Eine einzige Zylinder-Restfläche von 1 mm² lässt sonst das Netz des ganzen Teils scheitern: gmsh bricht bei der
-ersten fehlerhaften Fläche ab. Hier wird eine solche Fläche aus ihren Randknoten mit Dreiecken kleinster
-Gesamtfläche geschlossen; die Nachbarflächen und damit die Hülle bleiben unverändert passend.
+A single leftover cylinder face of 1 mm² otherwise makes the mesh of the whole part fail: gmsh stops at the
+first faulty face. Here such a face is closed from its boundary nodes with triangles of the smallest
+total area; the neighbouring faces and thus the shell stay matching.
 """
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ import gmsh
 import numpy as np
 
 MAX_REPAIRS = 200
-MAX_LOOP = 300              # Randknoten je Fläche (Aufwand wächst mit n³)
-AREA_TOL = 0.05             # zulässige Abweichung der Ersatzfläche ...
-AREA_SMALL = 1e-4           # ... außer die Fläche ist kleiner als dieser Anteil der Gesamtoberfläche
+MAX_LOOP = 300              # boundary nodes per face (cost grows with n³)
+AREA_TOL = 0.05             # permitted deviation of the replacement face ...
+AREA_SMALL = 1e-4           # ... unless the face is smaller than this share of the total surface
 
 TET10_EDGES = ((4, 0, 1), (5, 1, 2), (6, 2, 0), (7, 3, 0), (8, 2, 3), (9, 1, 3))
 
@@ -24,7 +24,7 @@ def _tri_area(a, b, c):
 
 
 def fill_polygon(P) -> tuple[float, list[tuple[int, int, int]]]:
-    """Geschlossenes räumliches Vieleck mit n-2 Dreiecken kleinster Gesamtfläche füllen: (Fläche, Dreiecke)."""
+    """Fill a closed spatial polygon with n-2 triangles of the smallest total area: (area, triangles)."""
     n = len(P)
     size2 = float(np.ptp(P, axis=0).max()) ** 2
     W = np.zeros((n, n))
@@ -36,8 +36,8 @@ def fill_polygon(P) -> tuple[float, list[tuple[int, int, int]]]:
             area = 0.5 * np.linalg.norm(np.cross(P[j] - P[i], P[k] - P[i]), axis=1)
             long2 = np.maximum(np.maximum(((P[j] - P[i]) ** 2).sum(axis=1), ((P[k] - P[j]) ** 2).sum(axis=1)),
                                ((P[k] - P[i]) ** 2).sum())
-            # Dreiecke ohne Höhe überspringen Randknoten (Kante liegt auf dem Rand) -> nur im Notfall;
-            # bei gleicher Fläche gedrungene Dreiecke bevorzugen
+            # triangles without height skip boundary nodes (the edge lies on the boundary) -> only as a last resort;
+            # at equal area prefer compact triangles
             cost = W[i, j] + W[j, k] + area + 1e-7 * long2 + 10 * n * size2 * (area < 1e-6 * long2)
             m = int(np.argmin(cost))
             W[i, k], K[i, k] = cost[m], j[m]
@@ -52,7 +52,7 @@ def fill_polygon(P) -> tuple[float, list[tuple[int, int, int]]]:
 
 
 def edge_loops(edges) -> list[list[int]] | None:
-    """Kanten (Knotenpaare) zu geschlossenen Schleifen verketten; None, wenn das nicht eindeutig geht."""
+    """Chain edges (node pairs) into closed loops; None if that is not unique."""
     adj: dict[int, list[int]] = {}
     for a, b in edges:
         adj.setdefault(int(a), []).append(int(b))
@@ -78,12 +78,12 @@ def edge_loops(edges) -> list[list[int]] | None:
 
 
 def fill_loops(loops, xyz) -> tuple[float, list[list[int]]] | None:
-    """Eine Schleife (Fleck) oder zwei (Ring, z. B. Zylindermantel) mit Dreiecken füllen."""
+    """Fill one loop (patch) or two (ring, e.g. cylinder surface) with triangles."""
     if not loops or len(loops) > 2 or sum(map(len, loops)) > MAX_LOOP:
         return None
     if len(loops) == 1:
         cand = [loops[0]]
-    else:                                   # Ring an der engsten Stelle auftrennen -> ein Vieleck
+    else:                                   # cut the ring at its narrowest point -> one polygon
         a, b = loops
         A, B = np.array([xyz[t] for t in a]), np.array([xyz[t] for t in b])
         i, j = np.unravel_index(np.argmin(np.linalg.norm(A[:, None] - B[None], axis=2)), (len(a), len(b)))
@@ -106,7 +106,7 @@ def _patch_face(f, total_area) -> bool:
     edges = []
     for _, c in gmsh.model.getBoundary([(2, f)], oriented=False):
         up, _ = gmsh.model.getAdjacencies(1, c)
-        if len(up) < 2:                     # Naht: gehört nur zu dieser Fläche, kein Rand
+        if len(up) < 2:                     # seam: belongs only to this face, not a boundary
             continue
         for en in mesh.getElements(1, c)[2]:
             edges += np.asarray(en, dtype=np.int64).reshape(-1, 2).tolist()
@@ -118,21 +118,21 @@ def _patch_face(f, total_area) -> bool:
         return False
     cad = gmsh.model.occ.getMass(2, f)
     if abs(res[0] - cad) > AREA_TOL * cad and max(res[0], cad) > AREA_SMALL * total_area:
-        return False                        # große gekrümmte Fläche: Ersatz wäre eine andere Geometrie
+        return False                        # large curved face: a replacement would be a different geometry
     mesh.clear([(2, f)])
     mesh.addElementsByType(f, 2, [], np.array(res[1], dtype=np.int64).ravel())
     return True
 
 
 def mesh_surfaces(progress=None) -> list[int]:
-    """Lineares Flächennetz; nicht vernetzbare Flächen aus ihrem Rand schließen. Rückgabe: geschlossene Flächen.
+    """Linear surface mesh; close faces that cannot be meshed from their boundary. Returns: closed faces.
 
-    Danach bleibt Mesh.MeshOnlyEmpty gesetzt, wenn repariert wurde – sonst vernetzt generate(3) die Flächen neu
-    und scheitert wieder. Der Aufrufer setzt es zurück."""
+    Afterwards Mesh.MeshOnlyEmpty stays set if something was repaired – otherwise generate(3) remeshes the faces
+    and fails again. The caller resets it."""
     mesh = gmsh.model.mesh
     opt = gmsh.option
     verb = opt.getNumber("General.Verbosity")
-    opt.setNumber("General.Verbosity", 4)    # nur so steht die gerade vernetzte Fläche im Protokoll
+    opt.setNumber("General.Verbosity", 4)    # only this way the face just meshed appears in the log
     opt.setNumber("Mesh.MeshOnlyEmpty", 0)
     fixed: list[int] = []
     total = None
@@ -160,7 +160,7 @@ def mesh_surfaces(progress=None) -> list[int]:
             finally:
                 gmsh.logger.stop()
         have = _mesh_areas()
-        for _, f in gmsh.model.getEntities(2):               # von gmsh stillschweigend leer gelassen
+        for _, f in gmsh.model.getEntities(2):               # silently left empty by gmsh
             if f not in have:
                 if total is None:
                     total = sum(gmsh.model.occ.getMass(2, t) for _, t in gmsh.model.getEntities(2))
@@ -188,11 +188,11 @@ def _mesh_areas() -> dict[int, float]:
 
 
 def _fix_wrong_faces(progress=None) -> list[int]:
-    """Flächen neu vernetzen, deren Netz nicht zur CAD-Fläche passt.
+    """Remesh faces whose mesh does not match the CAD face.
 
-    Frontal-Delaunay füllt manche stark berandete Zylinderfläche ohne Fehlermeldung auf der falschen Seite des
-    Randes (Gussteil: 9510 statt 2398 mm²); MeshAdapt macht es richtig. Größer als im CAD darf das Netz nicht
-    sein, kleiner schon: ein grobes Netz schneidet Rundungen ab."""
+    Frontal-Delaunay fills some heavily bounded cylinder faces on the wrong side of the boundary without an error
+    (casting: 9510 instead of 2398 mm²); MeshAdapt does it right. The mesh must not be larger than in the CAD,
+    smaller is fine: a coarse mesh cuts off fillets."""
     mesh = gmsh.model.mesh
     before = _mesh_areas()
     cad = {f: gmsh.model.occ.getMass(2, f) for f in before}
@@ -208,7 +208,7 @@ def _fix_wrong_faces(progress=None) -> list[int]:
     gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 1)
     total = sum(cad.values())
     mesh.clear([(2, f) for f in wrong])
-    for _ in wrong:                         # bricht an der ersten fehlerhaften Fläche ab -> diese schließen, weiter
+    for _ in wrong:                         # stops at the first faulty face -> close it, continue
         try:
             mesh.generate(2)
             break
@@ -222,7 +222,7 @@ def _fix_wrong_faces(progress=None) -> list[int]:
     have = _mesh_areas()
     for f in wrong:
         if off(f, have.get(f, 0.0)):
-            _patch_face(f, total)           # nur wenn der Ersatz zur CAD-Fläche passt
+            _patch_face(f, total)           # only if the replacement matches the CAD face
     after = _mesh_areas()
     left = [f for f in wrong if off(f, after.get(f, 0.0)) and abs(after.get(f, 0.0) - cad[f]) > 1e-4 * total]
     if progress:
@@ -245,7 +245,7 @@ def _surface_triangles():
 
 
 def _clean_shell(close_holes) -> int:
-    """Deckungsgleiche Dreieckspaare (Spalt ohne Dicke) entfernen, nach einer Reparatur Restlöcher schließen."""
+    """Remove coincident triangle pairs (gap without thickness); after a repair close remaining holes."""
     mesh = gmsh.model.mesh
     A, own = _surface_triangles()
     if not len(A):
@@ -257,7 +257,7 @@ def _clean_shell(close_holes) -> int:
     for g in np.where(cnt == 2)[0]:
         i, j = np.where(inv == g)[0]
         vi, vj = (tuple(gmsh.model.getAdjacencies(2, int(own[k]))[0]) for k in (i, j))
-        if len(vi) == 1 and tuple(vi) == tuple(vj):              # beide Seiten desselben Körpers
+        if len(vi) == 1 and tuple(vi) == tuple(vj):              # both sides of the same body
             drop[[i, j]] = True
             n += 1
     for f in np.unique(own[drop]):
@@ -281,7 +281,7 @@ def _clean_shell(close_holes) -> int:
 
 
 def _jacobians(X):
-    """det J von Tet10-Elementen an Ecken und Kantenmitten, Form (10, n)."""
+    """det J of Tet10 elements at corners and edge midpoints, shape (10, n)."""
     dL = np.array([[-1, -1, -1], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
     pts = list(np.eye(4)) + [0.5 * (np.eye(4)[a] + np.eye(4)[b]) for _, a, b in TET10_EDGES]
     out = []
@@ -295,12 +295,12 @@ def _jacobians(X):
 
 
 def straighten(coords, tets, limit=0.1, ratio=0.2, rounds=30) -> int:
-    """Elemente mit (fast) umgestülpter oder stark verzerrter Krümmung begradigen: Mittelknoten in die
-    Kantenmitte (ändert coords).
+    """Straighten elements with (almost) inverted or strongly distorted curvature: mid-nodes to the
+    edge midpoint (changes coords).
 
-    Ersetzt die gmsh-Optimierung quadratischer Netze, die an Gussteilen nicht endet oder abstürzt. ratio: kleinste
-    / größte Jacobi-Determinante; darunter liefert das Element Scheinspannungen (Spitzen um ein Vielfaches über den
-    Nachbarn). Da sich Nachbarn Mittelknoten teilen, in Runden, bis nichts mehr auffällig ist."""
+    Replaces the gmsh optimisation of quadratic meshes, which does not finish or crashes on castings. ratio: smallest
+    / largest Jacobian determinant; below it the element produces spurious stresses (peaks many times above the
+    neighbours). Since neighbours share mid-nodes, in rounds until nothing stands out any more."""
     todo = np.arange(len(tets))
     fixed = np.zeros(len(tets), dtype=bool)
     for _ in range(rounds):
@@ -325,11 +325,11 @@ def straighten(coords, tets, limit=0.1, ratio=0.2, rounds=30) -> int:
     return int(fixed.sum())
 
 
-_FACE_OF = np.array([[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]])     # Gegenfläche der Ecke, Normale nach innen
+_FACE_OF = np.array([[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]])     # face opposite the corner, normal pointing inwards
 
 
 def _flatness(X):
-    """Kleinste Höhe / kürzeste Kante je Tetraeder (X: n x 4 x 3); negativ = umgestülpt."""
+    """Smallest height / shortest edge per tetrahedron (X: n x 4 x 3); negative = inverted."""
     det = np.einsum("ij,ij->i", X[:, 1] - X[:, 0], np.cross(X[:, 2] - X[:, 0], X[:, 3] - X[:, 0]))
     area2 = np.max([np.linalg.norm(np.cross(X[:, b] - X[:, a], X[:, c] - X[:, a]), axis=1)
                     for a, b, c in _FACE_OF], axis=0)
@@ -338,10 +338,10 @@ def _flatness(X):
 
 
 def lift_slivers(coords, tets, limit=0.03, rounds=12) -> tuple[int, int]:
-    """Fast volumenlose Tetraeder aufrichten (ändert coords): sonst ist das Gleichungssystem singulär.
+    """Raise almost volumeless tetrahedra (changes coords): otherwise the equation system is singular.
 
-    Je Element wird die Ecke um höchstens limit * kürzeste Kante senkrecht zur Gegenfläche verschoben, bei der
-    die angrenzenden Elemente danach am besten dastehen. Rückgabe: (behandelte Elemente, übrige flache)."""
+    Per element the corner is moved by at most limit * shortest edge perpendicular to the opposite face, in the way
+    that leaves the adjacent elements best off. Returns: (treated elements, remaining flat ones)."""
     from scipy.sparse import csr_matrix
     corner = tets[:, :4]
     q = _flatness(coords[corner])
@@ -383,7 +383,7 @@ def lift_slivers(coords, tets, limit=0.03, rounds=12) -> tuple[int, int]:
                 moved = True
         if not moved:
             break
-    # Mittelknoten mitnehmen: um das Mittel der Verschiebungen ihrer beiden Ecken
+    # take the mid-nodes along: by the mean of the displacements of their two corners
     shift = np.zeros_like(coords)
     shift[near] = coords[near] - origin
     done = np.zeros(len(coords), dtype=bool)
@@ -397,16 +397,16 @@ def lift_slivers(coords, tets, limit=0.03, rounds=12) -> tuple[int, int]:
     return len(start), left
 
 
-# ---------------------------------------------------------------- Durchdringungen im Flächennetz
-NEAR = 2e-5                 # Abstand / Dreiecksgröße, unter dem eine Berührung als Durchdringung zählt
-FOLD = 1.0                  # Grad: kleinerer Winkel zwischen Nachbardreiecken = Falte
+# ---------------------------------------------------------------- intersections in the surface mesh
+NEAR = 2e-5                 # distance / triangle size below which a contact counts as an intersection
+FOLD = 1.0                  # degrees: a smaller angle between neighbouring triangles = fold
 
 
 def _candidates(P, focus=None):
-    """Dreieckspaare mit (fast) überlappenden Hüllquadern (P: n x 3 x 3) als (i, j), i < j.
-    focus: nur Paare, an denen mindestens eines dieser Dreiecke (Maske) beteiligt ist.
+    """Triangle pairs with (almost) overlapping bounding boxes (P: n x 3 x 3) as (i, j), i < j.
+    focus: only pairs in which at least one of these triangles (mask) takes part.
 
-    Nach Größe in Klassen eingeteilt: ein großes Dreieck soll nicht den Suchradius aller kleinen bestimmen."""
+    Split into size classes: one large triangle must not set the search radius of all small ones."""
     from scipy.spatial import cKDTree
     cen = P.mean(axis=1)
     rad = np.linalg.norm(P - cen[:, None], axis=2).max(axis=1)
@@ -443,7 +443,7 @@ def _cross2(a, b):
 
 
 def intersecting(X, T, focus=None) -> np.ndarray:
-    """Nummern der Dreiecke, die ein anderes durchdringen, (fast) berühren oder auf dem Nachbarn liegen."""
+    """Numbers of the triangles that intersect another, (almost) touch it or lie on the neighbour."""
     P = X[T]
     pairs = _candidates(P, focus)
     if not len(pairs):
@@ -452,7 +452,7 @@ def intersecting(X, T, focus=None) -> np.ndarray:
     same = T[i][:, :, None] == T[j][:, None, :]
     shared = same.any(axis=2).sum(axis=1)
     hit = shared == 3
-    # gemeinsame Kante: Falte, wenn beide dritten Ecken auf derselben Seite liegen und die Ebenen zusammenfallen
+    # shared edge: a fold if both third corners lie on the same side and the planes coincide
     s = np.where(shared == 2)[0]
     if len(s):
         fi, fj = ~same[s].any(axis=2), ~same[s].any(axis=1)
@@ -466,7 +466,7 @@ def intersecting(X, T, focus=None) -> np.ndarray:
             d = d - np.einsum("ij,ij->i", d, u)[:, None] * u
             w.append(d / np.maximum(np.linalg.norm(d, axis=1), 1e-300)[:, None])
         hit[s] = np.einsum("ij,ij->i", *w) > np.cos(np.radians(FOLD))
-    # sonst: Kante des einen durch das andere Dreieck (gemeinsame Ecke: nur die gegenüberliegende Kante)
+    # otherwise: an edge of one through the other triangle (shared corner: only the opposite edge)
     s = np.where(shared < 2)[0]
     for part in np.array_split(s, max(1, len(s) // 500_000)):
         for a, b, sm in ((i[part], j[part], same[part]), (j[part], i[part], same[part].transpose(0, 2, 1))):
@@ -477,14 +477,14 @@ def intersecting(X, T, focus=None) -> np.ndarray:
             size = np.maximum(np.ptp(A, axis=1).max(axis=1), np.ptp(B, axis=1).max(axis=1))
             h = np.einsum("nkj,nj->nk", A - B[:, :1], nrm)
             flat = np.abs(h).max(axis=1) < 1e-7 * size
-            touch = sm.any(axis=2)                           # Ecken von A, die auch Ecken von B sind
-            ax = np.argmax(np.abs(nrm), axis=1)              # zum Vergleich in der Ebene größte Komponente weglassen
+            touch = sm.any(axis=2)                           # corners of A that are also corners of B
+            ax = np.argmax(np.abs(nrm), axis=1)              # for the in-plane comparison drop the largest component
             keep2 = np.array([[1, 2], [0, 2], [0, 1]])[ax]
             B2 = np.take_along_axis(B, keep2[:, None, :], axis=2)
             A2 = np.take_along_axis(A, keep2[:, None, :], axis=2)
             found = np.zeros(len(part), dtype=bool)
             area2 = np.abs(_cross2(B2[:, 1] - B2[:, 0], B2[:, 2] - B2[:, 0]))
-            for p in range(3):                               # Ecke liegt (fast) auf dem Dreieck
+            for p in range(3):                               # corner lies (almost) on the triangle
                 sg = np.stack([_cross2(B2[:, (k + 1) % 3] - B2[:, k], A2[:, p] - B2[:, k]) for k in range(3)], axis=1)
                 e = 1e-6 * area2[:, None]
                 found |= ~touch[:, p] & (np.abs(h[:, p]) < NEAR * size) & ((sg > -e).all(axis=1) | (sg < e).all(axis=1))
@@ -495,7 +495,7 @@ def intersecting(X, T, focus=None) -> np.ndarray:
                 Q = A2[:, p] + t[:, None] * (A2[:, q] - A2[:, p])
                 sg = np.stack([_cross2(B2[:, (k + 1) % 3] - B2[:, k], Q - B2[:, k]) for k in range(3)], axis=1)
                 found |= cross & ((sg >= 0).all(axis=1) | (sg <= 0).all(axis=1))
-                if flat.any():                               # in einer Ebene: Kanten kreuzen sich echt
+                if flat.any():                               # in one plane: edges really cross
                     for k in range(3):
                         m = (k + 1) % 3
                         d1, d2 = A2[:, q] - A2[:, p], B2[:, m] - B2[:, k]
@@ -509,14 +509,14 @@ def intersecting(X, T, focus=None) -> np.ndarray:
 
 
 def _edges(T):
-    """Kanten aller Dreiecke: (sortierte Kanten eindeutig, Anzahl, Kantennummer je Dreieck n x 3)."""
+    """Edges of all triangles: (sorted unique edges, count, edge number per triangle n x 3)."""
     E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
     U, inv, cnt = np.unique(E, axis=0, return_inverse=True, return_counts=True)
     return U, cnt, inv.ravel().reshape(3, -1).T
 
 
 def _cancel_pairs(T, key):
-    """Deckungsgleiche Dreiecke derselben Hülle heben sich paarweise auf: Maske der verbleibenden."""
+    """Coincident triangles of the same shell cancel in pairs: mask of the remaining ones."""
     K = np.c_[np.sort(T, axis=1), key]
     _, first, inv, cnt = np.unique(K, axis=0, return_index=True, return_inverse=True, return_counts=True)
     inv = inv.ravel()
@@ -526,14 +526,14 @@ def _cancel_pairs(T, key):
 
 
 def untangle(X, T, own, key=None, rounds=40, log=None):
-    """Durchdringungen beseitigen: betroffene Dreiecke samt Nachbarn entfernen und die Löcher neu schließen.
+    """Remove intersections: delete the affected triangles together with their neighbours and close the holes again.
 
-    Bleibt eine Stelle hartnäckig, wächst der Ausschnitt. key: Nummer der angrenzenden Körper je Dreieck; jede Gruppe
-    wird für sich geschlossen, so bleiben auch Hüllen mit gemeinsamen Kontaktflächen dicht.
-    Rückgabe: (T, own, ersetzte Dreiecke, übrige)."""
+    If a spot stays stubborn, the cut-out grows. key: number of the adjacent bodies per triangle; every group is
+    closed on its own, so that shells with shared contact faces stay watertight too.
+    Returns: (T, own, replaced triangles, remaining)."""
     key = np.zeros(len(T), dtype=int) if key is None else np.asarray(key)
     changed, focus = 0, None
-    grow = np.zeros(len(X), dtype=int)                       # je Knoten: wie oft die Stelle schon auffiel
+    grow = np.zeros(len(X), dtype=int)                       # per node: how often the spot stood out already
     bad = intersecting(X, T)
     for it in range(rounds):
         if log:
@@ -544,7 +544,7 @@ def untangle(X, T, own, key=None, rounds=40, log=None):
         sel = np.zeros(len(T), dtype=bool)
         sel[bad] = True
         level = grow[T[bad]].max(axis=1)
-        for ring in range(1, int(level.max()) + 1):          # so viele Ringe, wie die Stelle schon auffiel
+        for ring in range(1, int(level.max()) + 1):          # as many rings as the spot stood out already
             seed = np.zeros(len(X), dtype=bool)
             src = np.zeros(len(T), dtype=bool)
             src[bad[level >= ring]] = True
@@ -555,7 +555,7 @@ def untangle(X, T, own, key=None, rounds=40, log=None):
         loops = []
         for k in np.unique(key[sel]):
             mine = key == k
-            for _ in range(60):                              # Rand ohne Verzweigung, sonst nicht eindeutig füllbar
+            for _ in range(60):                              # boundary without branching, otherwise not uniquely fillable
                 S = T[sel & mine]
                 U, cs, te = _edges(S)
                 rim = U[cs % 2 == 1]
@@ -578,7 +578,7 @@ def untangle(X, T, own, key=None, rounds=40, log=None):
             _, tris = fill_polygon(X[lp])
             faces = [owner[min(a, b), max(a, b)] for a, b in zip(lp, lp[1:] + lp[:1])]
             nt.append(np.array([[lp[a], lp[b], lp[c]] for a, b, c in tris]))
-            # zur Fläche der Randkante, an der das Dreieck liegt
+            # to the face of the boundary edge at which the triangle lies
             no.append(np.array([faces[a] if b == a + 1 else faces[b] if c == b + 1 else faces[a] for a, b, c in tris]))
             nk.append(np.full(len(tris), k))
         n_old = int((~sel).sum())
@@ -595,11 +595,11 @@ HULL = "simcraft_hull"
 
 
 def untangle_model(progress=None) -> bool:
-    """Durchdringungen im Flächennetz beseitigen. True: die geschlossene Hülle liegt jetzt als eigenes diskretes
-    Modell HULL vor (gleiche Flächen- und Körpernummern) und ist das aktuelle Modell; danach generate(3).
+    """Remove intersections in the surface mesh. True: the closed shell now exists as a separate discrete model
+    HULL (same face and body numbers) and is the current model; then generate(3).
 
-    Eigenes Modell, weil gmsh beim Volumennetz des CAD-Modells alle leeren Kanten und Flächen neu vernetzt und die
-    Hülle so wieder aufreißt. Der Aufrufer wechselt mit drop_hull() zurück."""
+    A separate model because, for the volume mesh of the CAD model, gmsh remeshes all empty edges and faces and so
+    tears the shell open again. The caller switches back with drop_hull()."""
     from .geometry import _lookup
     mesh = gmsh.model.mesh
     if progress:
@@ -638,7 +638,7 @@ def untangle_model(progress=None) -> bool:
 
 
 def drop_hull(cad_model):
-    """Hüllenmodell entfernen, CAD-Modell wieder aktiv."""
+    """Remove the shell model; the CAD model becomes active again."""
     if HULL in gmsh.model.list():
         gmsh.model.setCurrent(HULL)
         gmsh.model.remove()
@@ -646,7 +646,7 @@ def drop_hull(cad_model):
 
 
 def curve_midnodes(coords, face_tris):
-    """Mittelknoten der Oberfläche (gerade Elemente aus dem Hüllenmodell) auf die CAD-Fläche legen (ändert coords)."""
+    """Put the mid-nodes of the surface (straight elements from the shell model) onto the CAD face (changes coords)."""
     for f, tri in face_tris.items():
         if gmsh.model.getType(2, f) == "Plane":
             continue
@@ -655,10 +655,10 @@ def curve_midnodes(coords, face_tris):
         b = tri[:, [1, 2, 0]].ravel()[first]
         try:
             q = np.asarray(gmsh.model.getClosestPoint(2, f, coords[mid].ravel())[0]).reshape(-1, 3)
-        except Exception:  # noqa: BLE001  -> Fläche bleibt facettiert
+        except Exception:  # noqa: BLE001  -> the face stays faceted
             continue
         if len(q) != len(mid):
             continue
-        # weit entfernt: Projektion auf der falschen Seite oder ersetztes Dreieck -> gerade lassen
+        # far away: projection on the wrong side or replaced triangle -> leave straight
         ok = np.linalg.norm(q - coords[mid], axis=1) < 0.2 * np.linalg.norm(coords[a] - coords[b], axis=1)
         coords[mid[ok]] = q[ok]

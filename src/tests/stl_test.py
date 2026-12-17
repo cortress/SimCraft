@@ -1,6 +1,6 @@
-"""STL-Import: gleiche Bauteile als STEP und als STL rechnen und vergleichen.
+"""STL import: compute the same parts as STEP and as STL and compare.
 
-Aufruf: python tests\\stl_test.py
+Usage: python tests\\stl_test.py
 """
 import math
 import os
@@ -34,7 +34,7 @@ def near(name, got, ref, tol):
 
 
 def to_stl(step_or_box, out, binary=True, curv=24, size=None):
-    """Erzeugt eine STL wie ein CAD-Programm (Oberflächennetz der CAD-Geometrie)."""
+    """Creates an STL like a CAD program (surface mesh of the CAD geometry)."""
     if isinstance(step_or_box, str):
         g.load_cad(step_or_box)
     else:
@@ -62,7 +62,7 @@ def cantilever(mesh, L, fz=-100.0):
     return r, tip
 
 
-# 1) Kragbalken als STL (binär): grobe CAD-Triangulierung mit langen Splitterdreiecken
+# 1) cantilever as STL (binary): coarse CAD triangulation with long sliver triangles
 print("1) Kragbalken 100 × 10 × 20 mm als STL (binär, 12 Dreiecke)")
 L, B, H, E, NU = 100.0, 10.0, 20.0, 210000.0, 0.30
 stl = os.path.join(TMP, "balken.stl")
@@ -80,7 +80,7 @@ near("Durchbiegung Spitze [mm] (Timoshenko)", -tip, 100 * L ** 3 / (3 * E * I) +
 near("Reaktionskraft Z [N]", list(r.reactions.values())[0][2], 100.0, 1e-6)
 check("Vorschau = Dreiecke der Datei", sum(len(t) for t in g.face_triangulation()[1].values()) == len(g._stl[1]))
 
-# 2) Platte mit Bohrungen: STEP und STL (ASCII) mit gleicher Last vergleichen
+# 2) plate with holes: compare STEP and STL (ASCII) under the same load
 print("2) Platte mit Bohrungen: STEP gegen STL (ASCII)")
 step = os.path.join(ROOT, "samples", "platte_bohrungen.step")
 res = {}
@@ -104,7 +104,7 @@ for kind in ("step", "stl"):
 check("gleiche Flächenzahl", res["step"][0] == res["stl"][0], f"({res['step'][0]} / {res['stl'][0]})")
 near("Volumen STL (facettierte Bohrungen)", res["stl"][1], res["step"][1], 0.01)
 near("Durchbiegung STL gegen STEP", res["stl"][2], res["step"][2], 0.02)
-# Von-Mises an denselben Punkten der Oberseite (Raster, nächster Knoten), Abstand > 3 mm zu Rändern/Bohrungen
+# von Mises at the same points of the top face (grid, nearest node), distance > 3 mm to edges/holes
 from scipy.spatial import cKDTree   # noqa: E402
 (pa, sa), (pb, sb) = res["step"][3], res["stl"][3]
 xs, ys = np.meshgrid(np.linspace(0.3, 0.7, 9) * x1, np.linspace(0.15, 0.85, 8) * geo.bbox[4])
@@ -118,7 +118,7 @@ far = edge.query(probe)[0] > 3.0
 near("Von-Mises Oberseite STL gegen STEP (Mittel über %d Punkte)" % far.sum(), sb[ib[far]].mean(), sa[ia[far]].mean(),
      0.02)
 
-# 2b) sehr feine STL (≈ 270 000 Dreiecke): Oberfläche wird neu vernetzt, rechnet wie STEP
+# 2b) very fine STL (≈ 270,000 triangles): the surface is remeshed, computes like STEP
 print("2b) Feine STL (Kante 0,6 mm): Oberfläche neu vernetzt")
 fine = os.path.join(TMP, "platte_fein.stl")
 to_stl(step, fine, size=0.6)
@@ -129,7 +129,7 @@ check("gleiche Flächenzahl", len(geo.faces) == res["step"][0], f"({len(geo.face
 near("Volumen", sum(geo.volume_size.values()), res["step"][1], 0.005)
 mesh = g.generate_mesh(4.0)
 check("Netz-Flächen = Geometrie-Flächen", sorted(mesh.face_tris) == sorted(geo.faces), f"({len(mesh.face_tris)})")
-for f in geo.faces:                                   # Flächenstücke richtig zugeordnet: Fläche wie in der Geometrie
+for f in geo.faces:                                   # surface patches mapped correctly: area as in the geometry
     tri = mesh.face_tris[f][:, :3]
     a = 0.5 * np.linalg.norm(np.cross(mesh.nodes[tri[:, 1]] - mesh.nodes[tri[:, 0]],
                                       mesh.nodes[tri[:, 2]] - mesh.nodes[tri[:, 0]]), axis=1).sum()
@@ -145,7 +145,7 @@ r = solve(fe, st)
 print(f"       {mesh.n_elements} Tet10 ({time.perf_counter() - t:.1f} s mit Laden)")
 near("Durchbiegung feine STL gegen STEP", r.fields["Verschiebung Z"].min(), res["step"][2], 0.02)
 
-# 2c) Zylinder wie aus einem CAD-Export: Deckel als Fächer aus Splitterdreiecken, Mantel als lange Streifen
+# 2c) cylinder as from a CAD export: caps as fans of sliver triangles, lateral surface as long strips
 print("2c) Zylinder Ø40 × 100 mit Splitterdreiecken (Fächer, 400 Segmente)")
 import pyvista as pv   # noqa: E402
 cyl = os.path.join(TMP, "zylinder.stl")
@@ -162,7 +162,7 @@ r = solve(fe, st)
 uz = r.fields["Verschiebung Z"][np.isclose(mesh.nodes[:, 2], 100.0)].mean()
 near("Stauchung Zylinder F·L/(E·A) [mm]", -uz, 1000 * 100 / (210000 * math.pi * 20 ** 2), 0.02)
 
-# 3) Fehlerfälle
+# 3) error cases
 print("3) Fehlerfälle")
 bad = os.path.join(TMP, "offen.stl")
 with open(bad, "w") as f:

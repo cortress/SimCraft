@@ -1,4 +1,4 @@
-name: Bug report / Fehler melden
+name: Bug report
 description: Something does not work or a result looks wrong.
 labels: ["bug"]
 body:

@@ -3,7 +3,7 @@
 Thanks for your interest! SimCraft is a portable FEM/CFD tool for Windows. Contributions of all kinds are welcome:
 bug reports, validation cases, translations, documentation, code.
 
-*Deutsch ist willkommen: Issues und Pull Requests dürfen auf Deutsch oder Englisch geschrieben werden.*
+The project language is English. If English is hard for you, German is welcome too in issues and pull requests.
 
 ## Ways to help
 
@@ -26,13 +26,13 @@ cd SimCraft
 powershell -ExecutionPolicy Bypass -File build\setup.ps1   # portable Python 3.12 + packages (+ SU2) into _tools
 cd src
 ..\_tools\python\python.exe simcraft_app.py               # start from source
-..\_tools\python\python.exe tests\validate.py             # must print "ALLE TESTS BESTANDEN"
+..\_tools\python\python.exe tests\validate.py             # must print "ALLE TESTS BESTANDEN" (all tests passed)
 ```
 
 Build the portable EXE: `powershell -ExecutionPolicy Bypass -File build\build.ps1` → `dist\SimCraft`.
 
-Architecture, conventions and the decision log: [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) (German). A compact
-English overview is in [AGENTS.md](AGENTS.md) – it is written for AI agents but is the quickest map of the code
+Architecture, conventions and the decision log: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). A compact
+overview is in [AGENTS.md](AGENTS.md) – it is written for AI agents but is the quickest map of the code
 for humans too.
 
 ## Rules for code changes
@@ -46,7 +46,7 @@ for humans too.
    ..\_tools\python\python.exe tests\gui_smoke.py ..\samples\platte_bohrungen.step
    ```
    plus the CFD/STL/G-code/updater/add-on tests if you touched those areas (list in [AGENTS.md](AGENTS.md)).
-3. **UI text** is German in the code; add the English translation to `src/simcraft/locale/en.json` and run
+3. **UI text** is German in the code (the source language of the UI; code, comments and docs are English); add the English translation to `src/simcraft/locale/en.json` and run
    `..\_tools\python\python.exe ..\build\i18n_check.py`. Check UI changes in both languages
    (Settings › Language, or `SIMCRAFT_LANG=en`).
 4. Use the pinned packages from `requirements.txt`. Adding a dependency needs a good reason (EXE size!) and an
@@ -56,7 +56,7 @@ for humans too.
    from the official upstream binaries, put the license text and a source link into it, and list it in
    LICENSES.md under "Optional add-ons". Add-on releases are made by the maintainer (`build\release_addon.ps1`).
 5. Do not edit `.py` files with Windows PowerShell `Set-Content`/`Out-File` (breaks UTF-8).
-6. Keep pull requests focused; one topic per PR. Update `CHANGELOG.md` (German is fine; English accepted).
+6. Keep pull requests focused; one topic per PR. Update `CHANGELOG.md` (in English).
 
 ## Pull requests
 

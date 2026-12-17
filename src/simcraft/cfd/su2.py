@@ -1,9 +1,9 @@
-"""Anbindung an den Strömungslöser SU2 (https://su2code.github.io, LGPL 2.1).
+"""Coupling to the flow solver SU2 (https://su2code.github.io, LGPL 2.1).
 
-SU2 läuft als eigenes Programm (`SU2_CFD.exe`, OpenMP-Build: mehrere Threads ohne MPI). SimCraft schreibt
-Netz (.su2 aus gmsh) und Konfiguration (.cfg) in einen Fallordner, startet den Löser und liest die Ergebnisse
-(Restart-CSV mit Knotenwerten, history.csv mit Residuen und Kräften) wieder ein.
-Einheiten in SU2: SI (m, kg, s, Pa).
+SU2 runs as a separate program (`SU2_CFD.exe`, OpenMP build: several threads without MPI). SimCraft writes the
+mesh (.su2 from gmsh) and the configuration (.cfg) into a case folder, starts the solver and reads the results
+(restart CSV with nodal values, history.csv with residuals and forces) back.
+Units in SU2: SI (m, kg, s, Pa).
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import numpy as np
 
 
 def su2_dir() -> str:
-    """Ordner mit SU2_CFD.exe: neben der EXE (su2\\) oder im Quellbaum unter _tools\\su2."""
+    """Folder with SU2_CFD.exe: next to the EXE (su2\\) or in the source tree under _tools\\su2."""
     if getattr(sys, "frozen", False):
         return os.path.join(os.path.dirname(sys.executable), "su2")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -47,7 +47,7 @@ def write_cfg(path: str, opts: dict):
 
 
 def read_cfg(path: str) -> dict:
-    """Liest eine SU2-Konfiguration als Rohtext-Werte (Klammerlisten bleiben Text)."""
+    """Reads an SU2 configuration as raw text values (bracket lists stay text)."""
     out = {}
     with open(path, encoding="ascii", errors="replace") as f:
         for ln in f:
@@ -60,14 +60,14 @@ def read_cfg(path: str) -> dict:
 
 def run(case_dir: str, cfg: str = "case.cfg", threads: int | None = None, log=print, stop=None,
         on_history=None, history="history.csv") -> int:
-    """Startet SU2_CFD im Fallordner, gibt die Ausgabe zeilenweise an `log`. `stop()` -> True bricht ab.
+    """Starts SU2_CFD in the case folder and passes the output line by line to `log`. `stop()` -> True aborts.
 
-    `on_history(zeile: dict)` bekommt jede neue Zeile der Verlaufsdatei. SU2 schreibt history.csv je Iteration,
-    die Bildschirmausgabe in eine Pipe dagegen blockweise gepuffert (~60 Iterationen) – Fortschritt und Abbruch
-    laufen deshalb über die Datei (Abfrage alle 0,25 s), die Ausgabe in einem eigenen Thread ins Protokoll."""
+    `on_history(row: dict)` receives every new row of the history file. SU2 writes history.csv every iteration, but
+    the console output into a pipe is block-buffered (~60 iterations) – progress and abort therefore go via the file
+    (polled every 0.25 s), the output goes to the log in a separate thread."""
     import threading
     import time as _time
-    # Vorgabe: physische Kerne (= logische/2). Gemessen: 16 logische Threads langsamer als 8
+    # default: physical cores (= logical/2). Measured: 16 logical threads slower than 8
     threads = threads or max(1, (os.cpu_count() or 2) // 2)
     cmd = [su2_exe(), "-t", str(threads), cfg]
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -119,12 +119,12 @@ def run(case_dir: str, cfg: str = "case.cfg", threads: int | None = None, log=pr
 
 
 def read_csv(path: str) -> dict[str, np.ndarray]:
-    """Liest SU2-CSV (Restart oder history) in Spalten; Namen ohne Anführungszeichen/Leerzeichen."""
+    """Reads SU2 CSV (restart or history) into columns; names without quotes/spaces."""
     with open(path, newline="") as f:
         rows = list(csv.reader(f))
     head = [h.strip().strip('"').strip() for h in rows[0]]
     good = []
-    for r in rows[1:]:                    # nach Abbruch kann die letzte Zeile unvollständig sein
+    for r in rows[1:]:                    # after an abort the last line may be incomplete
         if len(r) != len(head):
             continue
         try:
@@ -136,8 +136,8 @@ def read_csv(path: str) -> dict[str, np.ndarray]:
 
 
 def read_markers(mesh_path: str) -> dict[str, np.ndarray]:
-    """Randelemente je Marker aus einer .su2-Datei: (n, 3) Dreiecke in 3D bzw. (n, 2) Linien in 2D,
-    0-basierte Punktnummern (= PointID der Restart-Datei). Vierecke werden in zwei Dreiecke geteilt."""
+    """Boundary elements per marker from a .su2 file: (n, 3) triangles in 3D or (n, 2) lines in 2D,
+    0-based point numbers (= PointID of the restart file). Quads are split into two triangles."""
     out: dict[str, list] = {}
     with open(mesh_path) as f:
         name, left = None, 0
@@ -145,12 +145,12 @@ def read_markers(mesh_path: str) -> dict[str, np.ndarray]:
             if left:
                 v = ln.split()
                 typ = int(v[0])
-                if typ == 5:                      # Dreieck
+                if typ == 5:                      # triangle
                     out[name].append([int(v[1]), int(v[2]), int(v[3])])
-                elif typ == 9:                    # Viereck
+                elif typ == 9:                    # quad
                     a, b, c, d = map(int, v[1:5])
                     out[name] += [[a, b, c], [a, c, d]]
-                elif typ == 3:                    # Linie (2D)
+                elif typ == 3:                    # line (2D)
                     out[name].append([int(v[1]), int(v[2])])
                 left -= 1
             elif ln.startswith("MARKER_TAG="):
@@ -162,20 +162,20 @@ def read_markers(mesh_path: str) -> dict[str, np.ndarray]:
 
 
 def flow_rate(restart: dict, elems: np.ndarray) -> float:
-    """Volumenstrom [m³/s] (2D: je m Tiefe) durch einen Rand, lineare Interpolation der Knotenwerte.
-    Normalen werden auf die mittlere Randnormale ausgerichtet; Ergebnis als Betrag."""
+    """Flow rate [m³/s] (2D: per m depth) through a boundary, linear interpolation of the nodal values.
+    Normals are aligned with the mean boundary normal; result as magnitude."""
     order = np.argsort(restart["PointID"].astype(np.int64))
     P = np.c_[restart["x"], restart["y"], restart.get("z", np.zeros_like(restart["x"]))][order]
     U = np.c_[restart["Velocity_x"], restart["Velocity_y"],
               restart.get("Velocity_z", np.zeros_like(restart["x"]))][order]
     if elems.shape[1] == 3:
         a, b, c = P[elems[:, 0]], P[elems[:, 1]], P[elems[:, 2]]
-        n = 0.5 * np.cross(b - a, c - a)                       # Flächennormale × Fläche
+        n = 0.5 * np.cross(b - a, c - a)                       # face normal × area
         um = (U[elems[:, 0]] + U[elems[:, 1]] + U[elems[:, 2]]) / 3
     else:
         a, b = P[elems[:, 0]], P[elems[:, 1]]
         t = b - a
-        n = np.c_[t[:, 1], -t[:, 0], np.zeros(len(t))]          # Länge × Normale (2D)
+        n = np.c_[t[:, 1], -t[:, 0], np.zeros(len(t))]          # length × normal (2D)
         um = (U[elems[:, 0]] + U[elems[:, 1]]) / 2
     ref = n.sum(axis=0)
     if np.linalg.norm(ref) > 0:
@@ -185,12 +185,12 @@ def flow_rate(restart: dict, elems: np.ndarray) -> float:
 
 def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads=None, log=print,
                     tol=0.005, rounds=5, stop=None, on_history=None) -> dict[str, tuple[float, float]]:
-    """Rechnet so lange mit Restart weiter, bis jeder Einlass seinen Soll-Volumenstrom [m³/s] auf `tol` trifft.
+    """Keeps computing with restart until every inlet meets its target flow rate [m³/s] within `tol`.
 
-    Grund (Phase 0): SU2 speichert Werte an Knoten; die Knoten am Rand Einlass/Wand haften, eine reine
-    Geschwindigkeitsvorgabe verliert daher einen Randring (Rohr: 5–8 % des Durchflusses). Der inkompressible
-    Löser kennt keinen Massenstrom-Einlass. Lösung: Geschwindigkeit je Einlass mit Q_soll/Q_ist skalieren.
-    cfg["MARKER_INLET"] = (name, T, |v|, nx, ny, nz, name2, ...). Rückgabe: Einlass -> (Q_ist, |v|).
+    Reason (phase 0): SU2 stores values at nodes; the nodes on the inlet/wall boundary stick, so a pure velocity
+    inlet loses a boundary ring (pipe: 5–8 % of the flow rate). The incompressible solver has no mass-flow inlet.
+    Solution: scale the velocity per inlet by Q_target/Q_actual.
+    cfg["MARKER_INLET"] = (name, T, |v|, nx, ny, nz, name2, ...). Returns: inlet -> (Q_actual, |v|).
     """
     mk = read_markers(os.path.join(case_dir, cfg.get("MESH_FILENAME", "mesh.su2")))
     inl = list(cfg["MARKER_INLET"])
@@ -205,7 +205,7 @@ def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads
         rs = read_csv(os.path.join(case_dir, cfg.get("RESTART_FILENAME", "restart.csv")))
         with open(os.path.join(case_dir, "su2.log"), encoding="utf-8", errors="replace") as lf:
             if "All convergence criteria satisfied" not in lf.read():
-                # nicht auskonvergiert: Durchfluss-Messung unsicher, Nachregeln schaukelt auf (Rohrbogen SST)
+                # not converged: flow-rate measurement unreliable, readjusting builds up oscillations (pipe bend SST)
                 if log:
                     log("Volumenstrom-Regelung: Rechnung nicht konvergiert – keine weitere Runde.")
                 return res
@@ -218,7 +218,7 @@ def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads
             res[name] = (q, float(inl[i + 2]))
             ratio = targets[name] / q if q > 0 else 1.0
             if not 0.7 <= ratio <= 1.4:
-                # Feld nicht auskonvergiert (Messung unbrauchbar): nicht nachregeln, sonst schaukelt es sich auf
+                # field not converged (measurement unusable): do not readjust, otherwise it builds up
                 if log:
                     log(f"Volumenstrom-Regelung: Messwert {name} unplausibel (Faktor {ratio:.2f}), keine Korrektur.")
                 return res
@@ -231,9 +231,9 @@ def regulate_inflow(case_dir: str, cfg: dict, targets: dict[str, float], threads
         cfg = dict(cfg, MARKER_INLET=tuple(inl), RESTART_SOL=True, READ_BINARY_RESTART=False,
                    SOLUTION_FILENAME=cfg.get("RESTART_FILENAME", "restart.csv"))
         if r == 0:
-            # Folgerunden starten aus der fast fertigen Lösung. Ein relatives Kriterium (REL_RMS_*) zählt ab dem
-            # Neustart und verlangt dann noch einmal volle Größenordnungen -> jede Runde liefe bis ITER (Rohrbogen
-            # SST: 5 × 2000). Daher: absolutes Ziel = in Runde 1 erreichtes Residuum, Iterationen begrenzt.
+            # Follow-up rounds start from the almost finished solution. A relative criterion (REL_RMS_*) counts from the
+            # restart and then demands full orders of magnitude again -> every round would run to ITER (pipe bend
+            # SST: 5 × 2000). Hence: absolute target = residual reached in round 1, iterations limited.
             try:
                 reached = float(read_csv(os.path.join(case_dir, "history.csv"))["rms[P]"][-1])
                 cfg.update({"CONV_FIELD": "RMS_PRESSURE", "CONV_RESIDUAL_MINVAL": reached, "CONV_STARTITER": 10})
@@ -249,7 +249,7 @@ def last_history(case_dir: str) -> dict[str, float]:
 
 
 def inc_base(mesh="mesh.su2", rho=1.0, mu=1e-3, vel=(1.0, 0.0, 0.0), iters=3000, cfl=1000.0, conv_min=-11) -> dict:
-    """Grundkonfiguration inkompressibel, laminar, stationär, 2. Ordnung."""
+    """Base configuration incompressible, laminar, steady, 2nd order."""
     return {
         "SOLVER": "INC_NAVIER_STOKES",
         "KIND_TURB_MODEL": "NONE",
@@ -270,8 +270,8 @@ def inc_base(mesh="mesh.su2", rho=1.0, mu=1e-3, vel=(1.0, 0.0, 0.0), iters=3000,
         "SLOPE_LIMITER_FLOW": "NONE",
         "TIME_DISCRE_FLOW": "EULER_IMPLICIT",
         "LINEAR_SOLVER": "FGMRES",
-        "LINEAR_SOLVER_PREC": "LU_SGS",       # gemessen: 1,4x schneller als ILU, gleiches Ergebnis
-        "LINEAR_SOLVER_ERROR": 1e-4,          # genuegt bei CFL 1000 (gemessen: 3,5x schneller)
+        "LINEAR_SOLVER_PREC": "LU_SGS",       # measured: 1.4x faster than ILU, same result
+        "LINEAR_SOLVER_ERROR": 1e-4,          # enough at CFL 1000 (measured: 3.5x faster)
         "LINEAR_SOLVER_ITER": 10,
         "ITER": iters,
         "CONV_FIELD": "RMS_PRESSURE",

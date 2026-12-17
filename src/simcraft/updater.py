@@ -1,12 +1,12 @@
-"""Automatische Updates aus den GitHub-Releases (cortress/SimCraft, öffentlich).
+"""Automatic updates from the GitHub releases (cortress/SimCraft, public).
 
-Ablauf (nur in der EXE):
-1. check(): neuestes Release über die GitHub-API (ohne Anmeldung), Vergleich mit __version__.
-2. download(): ZIP nach <Programm>\\_update laden, Größe und SHA-256 (von GitHub) prüfen.
-3. stage(): entpacken nach <Programm>\\_update\\new\\SimCraft, Inhalt prüfen; ready.json schreiben.
-4. launch_install(): Hilfsskript (PowerShell) starten; es wartet, bis SimCraft beendet ist, tauscht die
-   Programmdateien per Umbenennen (gleiches Laufwerk, schnell) und startet auf Wunsch neu. Bei einem Fehler
-   stellt es den alten Stand wieder her. Einstellungen (settings.json) und eigene Dateien bleiben unberührt.
+Procedure (only in the EXE):
+1. check(): newest release via the GitHub API (no login), comparison with __version__.
+2. download(): load the ZIP into <program>\\_update, check size and SHA-256 (from GitHub).
+3. stage(): unpack to <program>\\_update\\new\\SimCraft, check the content; write ready.json.
+4. launch_install(): start a helper script (PowerShell); it waits until SimCraft has exited, swaps the
+   program files by renaming (same drive, fast) and restarts on request. On an error it
+   restores the old state. Settings (settings.json) and own files stay untouched.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from . import __version__
 REPO = "cortress/SimCraft"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 UA = "SimCraft-Updater"
-# Programmdateien, die ein Update ersetzt (alles andere im Ordner bleibt, z. B. settings.json)
+# program files replaced by an update (everything else in the folder stays, e.g. settings.json)
 PROGRAM_ITEMS = ("SimCraft.exe", "_internal", "samples", "su2", "README.md", "LICENSE", "LICENSES.md")
 
 
@@ -42,7 +42,7 @@ def parse_version(s: str) -> tuple:
 
 
 def current_version() -> str:
-    return os.environ.get("SIMCRAFT_FAKE_VERSION") or __version__      # Test: ältere Version vortäuschen
+    return os.environ.get("SIMCRAFT_FAKE_VERSION") or __version__      # test: pretend an older version
 
 
 def frozen() -> bool:
@@ -50,7 +50,7 @@ def frozen() -> bool:
 
 
 def app_dir() -> str:
-    if os.environ.get("SIMCRAFT_UPDATE_DIR"):                           # Test: anderer Programmordner
+    if os.environ.get("SIMCRAFT_UPDATE_DIR"):                           # test: other program folder
         return os.environ["SIMCRAFT_UPDATE_DIR"]
     if frozen():
         return os.path.dirname(sys.executable)
@@ -67,7 +67,7 @@ def _get(url: str, timeout: float):
 
 
 def check(timeout: float = 10.0) -> dict | None:
-    """Neueres Release als die laufende Version? -> Angaben, sonst None."""
+    """A newer release than the running version? -> data, otherwise None."""
     with _get(API, timeout) as r:
         d = json.load(r)
     tag = d.get("tag_name", "")
@@ -87,7 +87,7 @@ def check(timeout: float = 10.0) -> dict | None:
 
 
 def can_install() -> tuple[bool, str]:
-    """Darf/kann dieser Programmordner aktualisiert werden?"""
+    """May/can this program folder be updated?"""
     if not frozen() and not os.environ.get("SIMCRAFT_UPDATE_DIR"):
         return False, "Quellcode-Start: Updates nur in der EXE."
     d = app_dir()
@@ -106,7 +106,7 @@ def can_install() -> tuple[bool, str]:
 
 
 def download(info: dict, progress=None, stop=None) -> str:
-    """ZIP laden und prüfen. progress(bytes, total); stop() -> True bricht ab."""
+    """Download and check the ZIP. progress(bytes, total); stop() -> True cancels."""
     os.makedirs(update_dir(), exist_ok=True)
     path = os.path.join(update_dir(), info["name"])
     part = path + ".part"
@@ -135,12 +135,12 @@ def download(info: dict, progress=None, stop=None) -> str:
 
 
 def stage(zip_path: str, info: dict) -> str:
-    """Entpacken nach _update\\new und prüfen. Rückgabe: Ordner mit den neuen Programmdateien."""
+    """Unpack to _update\\new and check. Returns: folder with the new program files."""
     new = os.path.join(update_dir(), "new")
     shutil.rmtree(new, ignore_errors=True)
     with zipfile.ZipFile(zip_path) as z:
         root = os.path.realpath(new)
-        for n in z.namelist():                               # Pfade dürfen nicht aus dem Ordner führen
+        for n in z.namelist():                               # paths must not lead out of the folder
             if not os.path.realpath(os.path.join(new, n)).startswith(root):
                 raise UpdateError(f"Ungültiger Pfad im ZIP: {n}")
         z.extractall(new)
@@ -154,7 +154,7 @@ def stage(zip_path: str, info: dict) -> str:
 
 
 def ready() -> dict | None:
-    """Fertig entpacktes, neueres Update aus einer früheren Sitzung?"""
+    """A completely unpacked, newer update from an earlier session?"""
     try:
         with open(os.path.join(update_dir(), "ready.json"), encoding="utf-8") as f:
             d = json.load(f)
@@ -168,7 +168,7 @@ def ready() -> dict | None:
 
 
 def cleanup():
-    """Beim Start: Reste eines erledigten oder abgebrochenen Updates entfernen (ein bereites Update bleibt)."""
+    """At start: remove leftovers of a finished or cancelled update (a ready update stays)."""
     d = update_dir()
     if not os.path.isdir(d) or ready():
         return
@@ -242,13 +242,13 @@ def write_script() -> str:
 
 
 def launch_install(src: str, restart: bool, pid: int | None = None) -> None:
-    """Hilfsskript starten; es läuft unabhängig weiter, nachdem SimCraft beendet ist."""
+    """Start the helper script; it keeps running independently after SimCraft has exited."""
     script = write_script()
     args = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
             "-File", script, "-ProcId", str(pid or os.getpid()), "-App", app_dir(), "-Src", src,
             "-Restart", "1" if restart else "0"]
     base = 0x00000200 | 0x08000000                      # CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-    try:   # aus einem Job (Starter, Terminal) lösen, sonst endet das Skript mit SimCraft
+    try:   # detach from a job (launcher, terminal), otherwise the script ends with SimCraft
         subprocess.Popen(args, creationflags=base | 0x01000000, close_fds=True, cwd=update_dir())
     except OSError:
         subprocess.Popen(args, creationflags=base, close_fds=True, cwd=update_dir())

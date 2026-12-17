@@ -1,4 +1,4 @@
-"""Outline-Icons (Stroke 1.8, runde Enden) als QIcon aus SVG."""
+"""Outline icons (stroke 1.8, round caps) as QIcon from SVG."""
 from __future__ import annotations
 
 from PySide6.QtCore import QByteArray, Qt, QRectF
@@ -24,7 +24,7 @@ _P = {
     "clear": '<path d="M6 6l12 12M18 6L6 18"/>',
     "anim": '<path d="M3 12c3-6 6-6 9 0s6 6 9 0"/>',
     "edges": '<path d="M4 4h16v16H4zM4 12h16M12 4v16"/>',
-    # Menueband
+    # ribbon
     "static": '<path d="M3 15h14l3-3"/><path d="M3 18h14"/><path d="M17 15v3"/><path d="M14 4v7M11.5 8.5 14 11l2.5-2.5"/>',
     "modal": '<path d="M3 12c1.5-5 3-5 4.5 0s3 5 4.5 0 3-5 4.5 0 3 5 4.5 0"/>',
     "thermal": '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 9v7"/>',
@@ -90,7 +90,7 @@ def icon(name: str, color: str | None = None, size: int = 32) -> QIcon:
 
 
 def set_icon(w, name: str, primary: bool = False, size: int = 32):
-    """Icon setzen und merken (Knopf oder QLabel), damit refresh_icons() es beim Themenwechsel neu zeichnet."""
+    """Set and remember an icon (button or QLabel) so that refresh_icons() redraws it when the theme changes."""
     from . import style
     w.setProperty("iconName", name)
     w.setProperty("iconPrimary", bool(primary))
@@ -103,7 +103,7 @@ def set_icon(w, name: str, primary: bool = False, size: int = 32):
 
 
 def refresh_icons(root):
-    """Alle mit set_icon gesetzten Icons unter `root` in den Farben des aktuellen Themas neu zeichnen."""
+    """Redraw all icons set with set_icon below `root` in the colours of the current theme."""
     from PySide6.QtWidgets import QWidget
     for w in [root] + root.findChildren(QWidget):
         name = w.property("iconName")

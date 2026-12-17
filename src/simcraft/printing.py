@@ -1,25 +1,25 @@
-"""3D-Druck (FDM): Hülle und Füllung im FE-Netz.
+"""3D printing (FDM): shell and infill in the FE mesh.
 
-Ein Slicer druckt Wände (Wandstärke um alle Seitenflächen, auch um Bohrungen), Decklagen unter jeder nach oben
-zeigenden Fläche und Bodenlagen über jeder nach unten zeigenden Fläche massiv; dazwischen liegt die Füllung.
-`skin_layout` bestimmt je Tetraeder den Volumenanteil der massiven Hülle (0 = nur Füllung, 1 = nur Hülle) und für
-Elemente an der Grenze den Werkstoff je Integrationspunkt.
+A slicer prints walls (wall thickness around all side faces, also around holes), top layers below every upward
+facing face and bottom layers above every downward facing face as solid; the infill lies in between.
+`skin_layout` determines per tetrahedron the volume share of the solid shell (0 = infill only, 1 = shell only) and,
+for elements at the boundary, the material per integration point.
 
-Verfahren:
-- Rand je Körper aus den Tetraeder-Außenflächen, dicht abgetastet (Abstand ≈ ein Drittel der dünnsten Hüllschicht),
-  mit äußerer Normale. Suche über KD-Bäume (scipy).
-- Wand: Abstand in der Layer-Ebene zur nächsten Seitenfläche ≤ Wandstärke. Bei schrägen Flächen wird der
-  Normalabstand auf die Layer-Ebene umgerechnet (d / √(1 − (n·b)²)).
-- Deck-/Bodenlage: senkrechter Abstand (entlang der Druckrichtung b) zur Fläche darüber bzw. darunter ≤ Lagen ×
-  Schichthöhe (Strahl-Ebene-Schnitt mit den nächsten Abtastpunkten).
-- Je Element 11 Prüfpunkte (Schwerpunkt, 4 Gauß-Punkte, 6 Punkte zu den Kantenmitten); Elemente mit gemischtem
-  Ergebnis an allen 64 Punkten der feinen Quadratur (Steifigkeit je Punkt, siehe elements.tet10_stiffness_qp_batch).
+Method:
+- Boundary per body from the outer tetrahedron faces, densely sampled (spacing ≈ a third of the thinnest shell
+  layer), with outward normal. Search via KD trees (scipy).
+- Wall: distance in the layer plane to the nearest side face ≤ wall thickness. For inclined faces the normal
+  distance is converted to the layer plane (d / √(1 − (n·b)²)).
+- Top/bottom layer: perpendicular distance (along the print direction b) to the face above or below ≤ layers ×
+  layer height (ray-plane intersection with the nearest sample points).
+- Per element 11 test points (centroid, 4 Gauss points, 6 points towards the edge midpoints); elements with a mixed
+  result at all 64 points of the fine quadrature (stiffness per point, see elements.tet10_stiffness_qp_batch).
 """
 from __future__ import annotations
 
 import numpy as np
 
-# Prüfpunkte im Tetraeder (baryzentrisch, Ecken 0..3)
+# test points in the tetrahedron (barycentric, corners 0..3)
 _G = (0.5854101966249685, 0.1381966011250105)
 
 
@@ -37,11 +37,11 @@ def _sample_bary() -> np.ndarray:
 
 
 BARY = _sample_bary()
-LEVELS = 20                       # Hüllanteil für Spannungen/Masse auf 5 % gerundet (je Stufe eine Werkstoffmatrix)
+LEVELS = 20                       # shell share for stresses/mass rounded to 5 % (one material matrix per step)
 
 
 def _boundary(corners: np.ndarray, tets: np.ndarray):
-    """Außenflächen einer Tetraedermenge: (Dreiecke als Knotenindizes, äußere Einheitsnormalen)."""
+    """Outer faces of a set of tetrahedra: (triangles as node indices, outward unit normals)."""
     faces = np.concatenate([tets[:, [1, 2, 3]], tets[:, [0, 3, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 1]]])
     opp = np.concatenate([tets[:, 0], tets[:, 1], tets[:, 2], tets[:, 3]])
     key = np.sort(faces, axis=1)
@@ -57,7 +57,7 @@ def _boundary(corners: np.ndarray, tets: np.ndarray):
 
 
 def _sample_surface(X: np.ndarray, tri: np.ndarray, normals: np.ndarray, spacing: float):
-    """Abtastpunkte auf den Dreiecken mit Abstand ≈ spacing (baryzentrisches Raster je Dreieck)."""
+    """Sample points on the triangles with spacing ≈ spacing (barycentric grid per triangle)."""
     a, b, c = X[tri[:, 0]], X[tri[:, 1]], X[tri[:, 2]]
     edge = np.maximum.reduce([np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1),
                               np.linalg.norm(a - c, axis=1)])
@@ -77,19 +77,19 @@ def _sample_surface(X: np.ndarray, tri: np.ndarray, normals: np.ndarray, spacing
 
 
 def _wall_depth(P, tree, S, NS, b, tol):
-    """Abstand in der Layer-Ebene zur nächsten Seitenfläche."""
+    """Distance in the layer plane to the nearest side face."""
     d, j = tree.query(P, k=1, workers=-1)
     q, n = S[j], NS[j]
     r = P - q
-    dn = -np.einsum("ij,ij->i", r, n)                     # Tiefe unter der Fläche (innen positiv)
+    dn = -np.einsum("ij,ij->i", r, n)                     # depth below the face (positive inside)
     lat = np.linalg.norm(r + dn[:, None] * n, axis=1)
-    depth = np.where(lat <= tol, np.abs(dn), d)          # nahe der Kante: echter Abstand
+    depth = np.where(lat <= tol, np.abs(dn), d)          # close to the edge: true distance
     nb = np.einsum("ij,j->i", n, b)
     return depth / np.sqrt(np.maximum(1 - nb ** 2, 0.05))
 
 
 def _vertical(P, tree, S, NS, b, limit, tol, k=8):
-    """True, wenn in Richtung b innerhalb `limit` eine Fläche aus dem Baum liegt, die in Richtung b zeigt (n·b > 0)."""
+    """True if within `limit` in direction b there is a face from the tree that points in direction b (n·b > 0)."""
     k = min(k, len(S))
     _, J = tree.query(P, k=k, workers=-1)
     if k == 1:
@@ -106,7 +106,7 @@ def _vertical(P, tree, S, NS, b, limit, tol, k=8):
 
 
 class SkinClassifier:
-    """Entscheidet für beliebige Punkte eines Körpers: liegt der Punkt in der massiven Hülle?"""
+    """Decides for arbitrary points of a body: does the point lie in the solid shell?"""
 
     def __init__(self, nodes: np.ndarray, corners: np.ndarray, build_axis: int, ps):
         from scipy.spatial import cKDTree
@@ -119,7 +119,7 @@ class SkinClassifier:
         self.empty = not thick
         if self.empty:
             return
-        # Abtastabstand: ein Drittel der dünnsten Schicht, höchstens ~3 Mio. Randpunkte
+        # sampling spacing: a third of the thinnest layer, at most ~3 million boundary points
         area = 0.5 * np.linalg.norm(np.cross(X[tri[:, 1]] - X[tri[:, 0]], X[tri[:, 2]] - X[tri[:, 0]]), axis=1).sum()
         self.spacing = max(min(thick) / 3, np.sqrt(area / 3e6), 1e-3)
         S, NS = _sample_surface(X, tri, nrm, self.spacing)
@@ -152,15 +152,15 @@ def _points(nodes, corners, bary):
 
 
 def skin_layout(nodes: np.ndarray, tets: np.ndarray, build_axis: int, ps, qp: np.ndarray, qw: np.ndarray, log=None):
-    """Hülle/Füllung einer Körper-Elementmenge `tets` (Tet10).
+    """Shell/infill of a body element set `tets` (Tet10).
 
-    Rückgabe (frac, mixed, skin_q):
-      frac   – Hüllanteil je Element (0…1),
-      mixed  – Indizes der Elemente, die die Grenze Hülle/Füllung schneiden,
-      skin_q – für diese Elemente je Integrationspunkt qp (natürliche Koordinaten) True = Hülle.
-    Erst 11 Prüfpunkte je Element; Elemente mit gemischtem Ergebnis werden an allen Integrationspunkten geprüft.
-    So bleibt eine Hüllschicht, die ein Element nur teilweise füllt, an ihrem Ort (statt im Element verschmiert);
-    das hält die Hülle entlang der Wand durchgehend steif.
+    Returns (frac, mixed, skin_q):
+      frac   – shell share per element (0…1),
+      mixed  – indices of the elements that cut the shell/infill boundary,
+      skin_q – for these elements per integration point qp (natural coordinates) True = shell.
+    First 11 test points per element; elements with a mixed result are checked at all integration points.
+    So a shell layer that fills an element only partly stays in place (instead of being smeared over the element);
+    this keeps the shell continuously stiff along the wall.
     """
     corners = tets[:, :4]
     cls = SkinClassifier(nodes, corners, build_axis, ps)
@@ -170,7 +170,7 @@ def skin_layout(nodes: np.ndarray, tets: np.ndarray, build_axis: int, ps, qp: np
     s11 = cls(_points(nodes, corners, BARY)).reshape(ne, len(BARY))
     frac = s11.mean(axis=1)
     mixed = np.flatnonzero((frac > 0) & (frac < 1))
-    bq = np.column_stack([1 - qp.sum(axis=1), qp])       # natürliche -> baryzentrische Koordinaten
+    bq = np.column_stack([1 - qp.sum(axis=1), qp])       # natural -> barycentric coordinates
     skin_q = cls(_points(nodes, corners[mixed], bq)).reshape(len(mixed), len(qp))
     w = qw / qw.sum()
     frac[mixed] = skin_q.astype(float) @ w
@@ -180,20 +180,20 @@ def skin_layout(nodes: np.ndarray, tets: np.ndarray, build_axis: int, ps, qp: np
     return frac, mixed, skin_q
 
 
-# ====================================================================== G-Code
-_PERM = {2: (0, 1, 2), 0: (1, 2, 0), 1: (2, 0, 1)}     # Druckrichtung -> Drucker-Z
-_ROT = ((1, 0), (0, 1), (-1, 0), (0, -1))                # Drehung um Drucker-Z in 90°-Schritten
+# ====================================================================== G-code
+_PERM = {2: (0, 1, 2), 0: (1, 2, 0), 1: (2, 0, 1)}     # print direction -> printer Z
+_ROT = ((1, 0), (0, 1), (-1, 0), (0, -1))                # rotation about printer Z in 90° steps
 
 
 class GcodeField:
-    """Abgelegtes Material eines G-Codes im Druckerkoordinatensystem.
+    """Deposited material of a G-code in the printer coordinate system.
 
-    Massive Bahnen (Wände, Deck-/Bodenlagen …) sind Quader: Mittellinie × Breite (aus dem Volumen: V / (L·h)) ×
-    Schichthöhe. Ein Punkt gehört zur Hülle, wenn er in einer massiven Bahn seiner Schicht liegt (exakt, ohne
-    Raster). Füllbahnen werden als Punkte mit Volumen für die örtliche Fülldichte gespeichert.
+    Solid paths (walls, top/bottom layers …) are boxes: centre line × width (from the volume: V / (L·h)) ×
+    layer height. A point belongs to the shell if it lies in a solid path of its layer (exact, without
+    a grid). Infill paths are stored as points with volume for the local infill density.
     """
 
-    ZS = 50.0                  # Z-Streckung für die Suche: Nachbarschichten liegen weit außerhalb des Suchradius
+    ZS = 50.0                  # Z stretch for the search: neighbouring layers lie far outside the search radius
 
     def __init__(self, tp):
         from scipy.spatial import cKDTree
@@ -203,7 +203,7 @@ class GcodeField:
         bot = tp.bottoms
         il_all = np.clip(np.searchsorted(self.tops, tp.a[:, 2] - 1e-6), 0, len(self.tops) - 1)
         h_all = self.tops[il_all] - bot[il_all]
-        self.z0 = float(bot[il_all.min()])                        # Unterkante des Bauteils im Drucker
+        self.z0 = float(bot[il_all.min()])                        # bottom edge of the part in the printer
         self.mid = 0.5 * (self.tops + bot)
         sel = np.flatnonzero((tp.kind == SOLID) | (tp.kind == OUTER))
         a, b = tp.a[sel, :2], tp.b[sel, :2]
@@ -214,7 +214,7 @@ class GcodeField:
         width = np.clip(tp.vol[sel] / (Ls * h_all[sel]), 0.05, 2.0)
         self.sa, self.sd, self.sL, self.sw = a, d / Ls[:, None], Ls, width
         self.sil = il_all[sel]
-        # Stützpunkte entlang der Mittellinien (Abstand ≤ halbe Bahnbreite) für die Nachbarsuche
+        # support points along the centre lines (spacing ≤ half the path width) for the neighbour search
         step = np.maximum(0.5 * width, 0.05)
         n = np.maximum(1, np.ceil(Ls / step).astype(np.int64)) + 1
         idx = np.repeat(np.arange(len(sel)), n)
@@ -231,15 +231,15 @@ class GcodeField:
         out = tp.kind == OUTER
         if not out.any():
             out = tp.kind == SOLID
-        mid, _ = self._splat(tp.a[out], tp.b[out], tp.vol[out], h_all[out], 0, 0.5)   # gleichmäßig nach Länge
+        mid, _ = self._splat(tp.a[out], tp.b[out], tp.vol[out], h_all[out], 0, 0.5)   # uniform by length
         if len(mid) > 40000:
             mid = mid[np.random.default_rng(0).choice(len(mid), 40000, replace=False)]
         self.outer = mid
 
     @staticmethod
     def _splat(a, b, vol, h, lateral, step):
-        """Punkte entlang der Bahnen mit Volumenanteil; z = Schichtmitte. lateral > 0: zusätzlich quer über die
-        Bahnbreite im Abstand `lateral` (gleichmäßig, damit jede Rasterzelle ihren Anteil bekommt)."""
+        """Points along the paths with volume share; z = layer centre. lateral > 0: additionally across the
+        path width at spacing `lateral` (uniform, so that every grid cell gets its share)."""
         if not len(a):
             return np.zeros((0, 3)), np.zeros(0)
         d = b - a
@@ -261,7 +261,7 @@ class GcodeField:
         return P, w
 
     def solid(self, Q, k=12):
-        """1, wenn der Punkt (Druckerkoordinaten) in einer massiven Bahn liegt, sonst 0."""
+        """1 if the point (printer coordinates) lies in a solid path, otherwise 0."""
         out = np.zeros(len(Q))
         il = np.searchsorted(self.tops, Q[:, 2])
         ok = np.flatnonzero((Q[:, 2] > self.z0 - 1e-6) & (il < len(self.tops)))
@@ -290,7 +290,7 @@ class GcodeField:
 
 
 def _box3(a):
-    """Summe über 3×3×3 Nachbarzellen (Rand: außerhalb 0). Eigene Umsetzung, scipy.ndimage ist nicht in der EXE."""
+    """Sum over 3×3×3 neighbour cells (boundary: 0 outside). Own implementation; scipy.ndimage is not in the EXE."""
     p = np.pad(a, 1)
     out = np.zeros_like(a)
     sx, sy, sz = a.shape
@@ -324,7 +324,7 @@ class _Align:
 
 
 def _pt_tri_dist(P, A, B, C):
-    """Abstand Punkt–Dreieck (vektorisiert, nächster Punkt nach Ericson, Real-Time Collision Detection 5.1.5)."""
+    """Point–triangle distance (vectorised, closest point after Ericson, Real-Time Collision Detection 5.1.5)."""
     ab, ac, ap = B - A, C - A, P - A
     d1, d2 = np.einsum("ij,ij->i", ab, ap), np.einsum("ij,ij->i", ac, ap)
     bp = P - B
@@ -334,7 +334,7 @@ def _pt_tri_dist(P, A, B, C):
     va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
     den = np.where(np.abs(va + vb + vc) > 1e-30, va + vb + vc, 1e-30)
     v, w = vb / den, vc / den
-    Q = A + v[:, None] * ab + w[:, None] * ac                       # innen
+    Q = A + v[:, None] * ab + w[:, None] * ac                       # inside
     with np.errstate(divide="ignore", invalid="ignore"):
         cases = [
             ((d1 <= 0) & (d2 <= 0), A),
@@ -354,10 +354,10 @@ def _pt_tri_dist(P, A, B, C):
 
 
 def align_gcode(field: GcodeField, nodes, corners, axes=(0, 1, 2), prefer=2):
-    """Lage des Bauteils im Drucker suchen: Druckrichtung (X/Y/Z des CAD) -> Drucker-Z, 4 Drehungen ×
-    aufrecht/kopfüber, Verschiebung über die Begrenzungsbox. Maß: Abstand der Außenwand-Bahnen zur Bauteiloberfläche
-    (≈ halbe Linienbreite, wenn es passt). Ein Suchbaum im CAD-System; die G-Code-Punkte werden je Lage
-    zurücktransformiert. Rückgabe (Median-Abstand, Lage, 90-%-Abstand)."""
+    """Search the placement of the part in the printer: print direction (X/Y/Z of the CAD) -> printer Z, 4 rotations ×
+    upright/upside down, offset via the bounding box. Measure: distance of the outer-wall paths to the part surface
+    (≈ half the line width when it fits). One search tree in the CAD system; the G-code points are transformed back per
+    placement. Returns (median distance, placement, 90 % distance)."""
     from scipy.spatial import cKDTree
     tri, _ = _boundary(nodes, corners)
     TA, TB, TC = nodes[tri[:, 0]], nodes[tri[:, 1]], nodes[tri[:, 2]]
@@ -365,7 +365,7 @@ def align_gcode(field: GcodeField, nodes, corners, axes=(0, 1, 2), prefer=2):
     rmax = float(np.max(np.linalg.norm(np.stack([TA, TB, TC]) - (TA + TB + TC) / 3, axis=2)))
 
     def surf_dist(P):
-        """Exakter Abstand zur Oberfläche: Dreiecke, deren Schwerpunkt im Umkreis liegt (KD-Baum)."""
+        """Exact distance to the surface: triangles whose centroid lies within the radius (KD tree)."""
         d0, j0 = tree.query(P, workers=-1)
         best = _pt_tri_dist(P, TA[j0], TB[j0], TC[j0])
         cand = tree.query_ball_point(P, best + rmax, workers=-1)
@@ -384,7 +384,7 @@ def align_gcode(field: GcodeField, nodes, corners, axes=(0, 1, 2), prefer=2):
     lo, hi = nodes[tri].reshape(-1, 3).min(axis=0), nodes[tri].reshape(-1, 3).max(axis=0)
     box = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     best = None
-    for axis in sorted(axes, key=lambda a: a != prefer):          # bei Gleichstand die eingestellte Richtung
+    for axis in sorted(axes, key=lambda a: a != prefer):          # on a tie the configured direction
         for flip in (False, True):
             for rot in range(4):
                 al = _Align(axis, flip, rot, np.zeros(3))
@@ -393,18 +393,18 @@ def align_gcode(field: GcodeField, nodes, corners, axes=(0, 1, 2), prefer=2):
                 qc = 0.5 * (Qb[:, :2].min(axis=0) + Qb[:, :2].max(axis=0))
                 al.t = np.array([oc[0] - qc[0], oc[1] - qc[1], field.z0 - Qb[:, 2].min()])
                 d = surf_dist((O - al.t) @ R.T)
-                fit = float(np.minimum(d, 3.0).mean())  # Auswahl: Mittelwert sieht auch kleine Merkmale (Schrift)
+                fit = float(np.minimum(d, 3.0).mean())  # selection: the mean also sees small features (lettering)
                 if best is None or fit < best[0] - 1e-4:
                     best = (fit, al, float(np.median(d)), float(np.percentile(d, 90)))
     return best[2], best[1], best[3]
 
 
 def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None, auto_axis=True):
-    """Hülle/Füllung aller gedruckten Elemente aus einem G-Code.
+    """Shell/infill of all printed elements from a G-code.
 
-    Rückgabe wie skin_layout, dazu 'infill' (örtliche Fülldichte in % je Element) und 'info'.
-    Hüllanteil je Punkt = Dichte der massiven Bahnen (0…1, auf Zehntel gerundet); Fülldichte je Element aus den
-    Füllbahnen in Zellen von etwa 2,5 Bahnabständen (geglättet über 3×3×3 Zellen).
+    Returns as skin_layout, plus 'infill' (local infill density in % per element) and 'info'.
+    Shell share per point = density of the solid paths (0…1, rounded to tenths); infill density per element from the
+    infill paths in cells of about 2.5 path spacings (smoothed over 3×3×3 cells).
     """
     fld = getattr(tp, "_field", None)
     if fld is None:
@@ -412,9 +412,9 @@ def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None, auto_axis=True):
     corners = tets[:, :4]
     score, al, p90 = align_gcode(fld, nodes, corners, (0, 1, 2) if auto_axis else (build_axis,), build_axis)
     ne = len(tets)
-    # Vorsieben mit 11 Punkten: nur Elemente ganz ohne massive Bahn sind sicher reine Füllung. Alle anderen an den
-    # 64 Integrationspunkten prüfen – zwischen echten Bahnen bleiben Lücken (rein „massive“ Elemente sind meist nur
-    # zu ~90 % gefüllt).
+    # pre-screen with 11 points: only elements without any solid path are surely pure infill. Check all others at the
+    # 64 integration points – gaps remain between real paths (purely "solid" elements are mostly only
+    # ~90 % filled).
     s11 = fld.solid(al(_points(nodes, corners, BARY))).reshape(ne, len(BARY))
     frac = s11.mean(axis=1)
     cand = np.flatnonzero(s11.max(axis=1) > 0)
@@ -427,7 +427,7 @@ def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None, auto_axis=True):
     frac[cand] = sq @ w
     part = sq.min(axis=1) != sq.max(axis=1)
     mixed, skin_q = cand[part], sq[part]
-    # örtliche Fülldichte
+    # local infill density
     X = nodes[corners]
     vol = np.abs(np.einsum("ij,ij->i", np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), X[:, 3] - X[:, 0])) / 6
     core = vol * (1 - frac)
@@ -452,7 +452,7 @@ def gcode_layout(nodes, tets, build_axis, tp, qp, qw, log=None, auto_axis=True):
     den = np.bincount(cell(C), weights=core, minlength=n_cells).reshape(shape)
     numf, denf = _box3(num), _box3(den)
     with np.errstate(invalid="ignore", divide="ignore"):
-        rr = np.where(denf > 0.05 * R ** 3, numf / denf, r_glob)     # Summen über 27 Zellen
+        rr = np.where(denf > 0.05 * R ** 3, numf / denf, r_glob)     # sums over 27 cells
     infill = np.clip(rr.ravel()[cell(C)], 0.0, 1.0) * 100
     info = {"score": score, "p90": p90, "align": al.describe(), "axis": al.axis, "r_glob": 100 * r_glob, "cell": R,
             "vol_gcode": fld.vol_total, "name": tp.name, "describe": tp.describe(),

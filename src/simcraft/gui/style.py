@@ -1,4 +1,4 @@
-"""Glow-Design als Qt-Stylesheet (Tokens zentral, keine verstreuten Farben)."""
+"""Glow design as a Qt stylesheet (tokens in one place, no scattered colours)."""
 from __future__ import annotations
 
 import glob
@@ -7,7 +7,7 @@ import os
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 
 # ----------------------------------------------------------------- Tokens
-# Zwei Themen (dunkel = Glow, hell). set_theme() setzt die Modulwerte um; alle Module lesen style.X zur Laufzeit.
+# Two themes (dark = Glow, light). set_theme() switches the module values; all modules read style.X at run time.
 THEMES = {
     "dark": dict(
         BG="#0B0B0C", BG_RGB="11,11,12", CARD_TOP="#2B2C30", CARD_MID="#18191C", CARD_BOT="#0D0D0F",
@@ -36,14 +36,14 @@ THEME = "dark"
 
 
 def set_theme(name: str):
-    """Thema setzen ("dark"/"light"); danach palette() und stylesheet() neu anwenden."""
+    """Set the theme ("dark"/"light"); then apply palette() and stylesheet() again."""
     global THEME
     THEME = name if name in THEMES else "dark"
     globals().update(THEMES[THEME])
 
 
 def fg(alpha: int) -> QColor:
-    """Vordergrundfarbe des Themas mit Deckkraft (0–255), z. B. für Hilfslinien und Nebentext."""
+    """Foreground colour of the theme with opacity (0–255), e.g. for guide lines and secondary text."""
     r, g, b = (int(x) for x in FG.split(","))
     return QColor(r, g, b, alpha)
 
@@ -59,12 +59,12 @@ R_PANEL = 28
 R_CARD = 20
 R_TILE = 16
 R_SMALL = 12
-PAD_CARD = 8                     # Abstand Karte -> Kind
-R_INNER = max(4, R_CARD - PAD_CARD)        # 12: konzentrisch zur Karte
+PAD_CARD = 8                     # spacing card -> child
+R_INNER = max(4, R_CARD - PAD_CARD)        # 12: concentric with the card
 R_INNER2 = max(4, R_INNER - 8)             # 4
-R_PANEL_S = 14                   # Seitenpanels (SolidCraft-Aufbau, kompakter)
+R_PANEL_S = 14                   # side panels (SolidCraft layout, more compact)
 
-# Farben im 3D-Fenster
+# colours in the 3D view
 FACE_SELECTED = (110, 214, 64)
 FACE_HOVER = (150, 210, 120)
 BC_COLORS = {
@@ -77,12 +77,12 @@ BC_COLORS = {
     "inlet": (70, 170, 255), "outlet": (255, 90, 90),
     "slip_wall": (190, 190, 120), "symmetry": (170, 120, 255),
 }
-# Strömungsgebiet: Farben der Ränder in der Vorschau (RGB) und Deckkraft
+# flow domain: colours of the boundaries in the preview (RGB) and opacity
 DOMAIN_COLORS = {"inlet": (70, 170, 255), "outlet": (255, 90, 90), "far": (150, 160, 175),
                  "ground": (110, 120, 110), "wall": (89, 178, 51), "fluid": (70, 170, 255)}
 def _colormap():
-    """Helle Regenbogen-Skala (blau -> cyan -> gruen -> gelb -> rot) ohne
-    dunkle Enden, damit niedrige Werte auf dem dunklen Hintergrund lesbar bleiben."""
+    """Bright rainbow scale (blue -> cyan -> green -> yellow -> red) without
+    dark ends, so that low values stay readable on the dark background."""
     from matplotlib.colors import LinearSegmentedColormap
     return LinearSegmentedColormap.from_list("simcraft", [
         (0.00, (0.20, 0.40, 1.00)), (0.22, (0.10, 0.75, 1.00)), (0.42, (0.15, 0.88, 0.55)),
@@ -95,7 +95,7 @@ FONT_FAMILY = "Segoe UI"
 
 
 def load_fonts(base_dirs):
-    """Instrument Sans laden, falls im Ordner fonts/ vorhanden."""
+    """Load Instrument Sans if present in the fonts/ folder."""
     global FONT_FAMILY
     for d in base_dirs:
         for f in glob.glob(os.path.join(d, "fonts", "*.ttf")):

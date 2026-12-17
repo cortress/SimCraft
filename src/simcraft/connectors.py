@@ -1,10 +1,10 @@
-"""Verbindungselemente: Schrauben (M2-M20, ISO 898-1 / ISO 3506) und
-Schweissnaehte (EN 1993-1-8 / EN 1999-1-1, vereinfachtes Verfahren).
+"""Connectors: bolts (M2-M20, ISO 898-1 / ISO 3506) and
+welds (EN 1993-1-8 / EN 1999-1-1, simplified method).
 
-Schrauben werden als Feder zwischen zwei Flaechengruppen modelliert
-(Kopf-/Mutterseite oder Bohrungswaende). Die Kopplung an die Flaechen ist
-verteilend (RBE3-artig, nur Translation): Die Schraube greift am
-flaechengewichteten Mittel der Flaechenverschiebungen an.
+Bolts are modelled as a spring between two face groups
+(head/nut side or hole walls). The coupling to the faces is
+distributing (RBE3-like, translation only): the bolt acts on the
+area-weighted mean of the face displacements.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 
-# Gewinde: d [mm], Steigung P [mm], Spannungsquerschnitt As [mm^2], Kopf-Ø dk (ISO 4762)
+# thread: d [mm], pitch P [mm], stress cross-section As [mm^2], head Ø dk (ISO 4762)
 THREADS = {
     "M2":   (2.0, 0.40, 2.07, 3.8),
     "M2.5": (2.5, 0.45, 3.39, 4.5),
@@ -29,7 +29,7 @@ THREADS = {
     "M20":  (20.0, 2.50, 245.0, 30.0),
 }
 
-# Festigkeitsklasse: (Rm, Rp0.2 [MPa], E [MPa]); 8.8 ueber M16 mit hoeheren Werten
+# property class: (Rm, Rp0.2 [MPa], E [MPa]); 8.8 above M16 with higher values
 GRADES = {
     "4.6":   (400.0, 240.0, 210000.0),
     "5.6":   (500.0, 300.0, 210000.0),
@@ -40,7 +40,7 @@ GRADES = {
     "A4-80": (800.0, 600.0, 200000.0),
 }
 DEFAULT_SIZE, DEFAULT_GRADE = "M8", "8.8"
-PRELOAD_FACTOR = 0.7     # Montagevorspannkraft ~ 0,7 * Rp0,2 * As (ISO 898-1 Pruefkraft-Naehe)
+PRELOAD_FACTOR = 0.7     # assembly preload ~ 0.7 * Rp0.2 * As (close to the ISO 898-1 proof load)
 
 
 def bolt_props(size: str, grade: str) -> dict:
@@ -57,8 +57,8 @@ def default_preload(size: str, grade: str) -> float:
 
 
 def bolt_stiffness(size: str, grade: str, L: float) -> tuple[float, float]:
-    """Axial- und Quersteifigkeit [N/mm] eines beidseitig eingespannten
-    Schraubenschafts der Klemmlaenge L (Biegung + Schub in Reihe)."""
+    """Axial and transverse stiffness [N/mm] of a bolt shank fixed at both
+    ends with clamping length L (bending + shear in series)."""
     b = bolt_props(size, grade)
     E, As = b["E"], b["As"]
     L = max(L, b["d"])
@@ -72,22 +72,22 @@ def bolt_stiffness(size: str, grade: str, L: float) -> tuple[float, float]:
     return k_ax, k_q
 
 
-# ------------------------------------------------------------- Schweissnaehte
-# Grundwerkstoff: (fy, fu, beta_w) - Aluminium: f_w des Schweisszusatzes (5356), beta = 1
+# ------------------------------------------------------------- welds
+# base material: (fy, fu, beta_w) - aluminium: f_w of the filler metal (5356), beta = 1
 WELD_METALS = {
     "S235":            (235.0, 360.0, 0.80),
     "S275":            (275.0, 430.0, 0.85),
     "S355":            (355.0, 490.0, 0.90),
     "S460":            (460.0, 540.0, 1.00),
     "Edelstahl 1.4301": (230.0, 540.0, 1.00),
-    "Aluminium 6082-T6": (125.0, 210.0, 1.00),   # fy = WEZ-Wert
+    "Aluminium 6082-T6": (125.0, 210.0, 1.00),   # fy = HAZ value
 }
 WELD_TYPES = {"fillet": "Kehlnaht", "butt": "Stumpfnaht (durchgeschweißt)"}
 GAMMA_M0, GAMMA_M2 = 1.0, 1.25
 
 
 def weld_strength(metal: str, weld_type: str) -> tuple[float, str]:
-    """Bemessungsfestigkeit [MPa] fuer die Vergleichsspannung und Text."""
+    """Design strength [MPa] for the equivalent stress, and text."""
     fy, fu, bw = WELD_METALS[metal]
     if weld_type == "butt":
         return fy / GAMMA_M0, f"f_y/γM0 = {fy / GAMMA_M0:.0f} MPa"
@@ -95,9 +95,9 @@ def weld_strength(metal: str, weld_type: str) -> tuple[float, str]:
     return f, f"f_vw,d = f_u/(√3·β_w·γM2) = {f:.0f} MPa"
 
 
-# ------------------------------------------------------- Geometrie-Helfer
+# ------------------------------------------------------- geometry helpers
 def faces_centroid(mesh, faces):
-    """Flaechenschwerpunkt und Summe der Normalen (Ecken der Tri6)."""
+    """Area centroid and sum of the normals (corners of the Tri6)."""
     tris = [mesh.face_tris[f] for f in faces if f in mesh.face_tris]
     if not tris:
         return None, None
@@ -110,7 +110,7 @@ def faces_centroid(mesh, faces):
 
 
 def perimeter_segments(nodes, tris6):
-    """Randkanten einer Tri6-Flaechengruppe: (Mittelpunkt, Laenge, Polylinie)."""
+    """Boundary edges of a Tri6 face group: (midpoint, length, polyline)."""
     E = [(0, 1, 3), (1, 2, 4), (2, 0, 5)]
     a = np.concatenate([tris6[:, i] for i, _, _ in E])
     b = np.concatenate([tris6[:, j] for _, j, _ in E])

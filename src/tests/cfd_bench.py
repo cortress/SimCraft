@@ -1,10 +1,10 @@
-"""Rechenzeit-Messung SU2: gleiche Kugel (Re 100, ~73 k Knoten) mit verschiedenen Löser-Einstellungen.
+"""SU2 computing-time measurement: the same sphere (Re 100, ~73 k nodes) with different solver settings.
 
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_bench.py [--base Fallordner] [variante ...]
-Voraussetzung: cfd_validate.py kugel wurde einmal gerechnet (Netz in cache\\cfd_validate\\kugel_hs0.0125_hw0.04).
-Phase 4: --base kugel_100_medium (Netzkette, 340 k Knoten, aus cfd_validate.py kugel_netz=medium) mit den
-Varianten netz_*.
-Ergebnis je Variante: Gesamtzeit, Iterationen, Zeit je Iteration, c_W.
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_bench.py [--base case_folder] [variant ...]
+Requirement: cfd_validate.py kugel was computed once (mesh in cache\\cfd_validate\\kugel_hs0.0125_hw0.04).
+Phase 4: --base kugel_100_medium (mesh chain, 340 k nodes, from cfd_validate.py kugel_netz=medium) with the
+variants netz_*.
+Result per variant: total time, iterations, time per iteration, c_D.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ VARIANTS = {
     "cfl1e4": (8, {"CFL_NUMBER": 1e4}),
     "cauchy": (8, CAUCHY),
     "cauchy_mg2": (8, {**CAUCHY, "MGLEVEL": 2, "MGCYCLE": "W_CYCLE"}),
-    # relativer Residuenabfall (einheitenunabhängig) statt absolutem rms[P]
+    # relative residual drop (unit-independent) instead of absolute rms[P]
     "rel4_lusgs": (8, {"LINEAR_SOLVER_PREC": "LU_SGS", "CONV_FIELD": "REL_RMS_PRESSURE",
                        "CONV_RESIDUAL_MINVAL": -4, "HISTORY_OUTPUT": "( ITER, RMS_RES, REL_RMS_RES, AERO_COEFF )"}),
     "rel4_lusgs_t16": (16, {"LINEAR_SOLVER_PREC": "LU_SGS", "CONV_FIELD": "REL_RMS_PRESSURE",
@@ -42,7 +42,7 @@ VARIANTS = {
                             "HISTORY_OUTPUT": "( ITER, RMS_RES, REL_RMS_RES, AERO_COEFF )"}),
     "cauchy_lusgs": (8, {**CAUCHY, "LINEAR_SOLVER_PREC": "LU_SGS"}),
     "cauchy_lusgs_t16": (16, {**CAUCHY, "LINEAR_SOLVER_PREC": "LU_SGS"}),
-    # Netzkette (Basis wie cfd_validate kugel_netz: rms[P] < 10⁻¹⁰, LU_SGS, CFL 1000)
+    # mesh chain (base as cfd_validate kugel_netz: rms[P] < 10⁻¹⁰, LU_SGS, CFL 1000)
     "netz_basis": (8, {}),
     "netz_abs9": (8, {"CONV_RESIDUAL_MINVAL": -9}),
     "netz_cauchy4": (8, {"CONV_FIELD": "DRAG", "CONV_CAUCHY_ELEMS": 10, "CONV_CAUCHY_EPS": 1e-4,

@@ -1,5 +1,5 @@
-"""Studiendefinition: Analyseart, Werkstoffe, Randbedingungen, Lasten.
-Alles als einfache Datenklassen, speicherbar als JSON."""
+"""Study definition: analysis type, materials, boundary conditions, loads.
+Everything as simple data classes, storable as JSON."""
 from __future__ import annotations
 
 import json
@@ -9,12 +9,12 @@ from .materials import Material, LIBRARY, DEFAULT, PrintSettings
 from .fluids import Fluid, FLUID_LIB, DEFAULT_AIR, DEFAULT_LIQUID
 
 STATIC, MODAL, THERMAL = "static", "modal", "thermal"
-AERO, FLUID = "aero", "fluid"            # Strömung (SU2), siehe docs/ROADMAP-CFD.md
+AERO, FLUID = "aero", "fluid"            # flow (SU2), see docs/ROADMAP-CFD.md
 FLOW_KINDS = (AERO, FLUID)
 STUDY_NAMES = {STATIC: "Linear-statisch", MODAL: "Modalanalyse", THERMAL: "Thermisch (stationär)",
                AERO: "Aerodynamik (Umströmung)", FLUID: "Strömung (Durchströmung)"}
 
-# Randbedingungstypen: (Anzeigename, erlaubte Studien, Felder)
+# boundary condition types: (display name, allowed studies, fields)
 BC_TYPES = {
     "fixed":       ("Feste Einspannung", (STATIC, MODAL)),
     "displacement": ("Lager / Verschiebung", (STATIC, MODAL)),
@@ -29,14 +29,14 @@ BC_TYPES = {
     "volume_heat": ("Wärmequelle (Volumen)", (THERMAL,)),
     "bolt":        ("Schraube", (STATIC, MODAL)),
     "weld":        ("Schweißnaht", (STATIC,)),
-    # Strömung: nicht belegte Bauteilflächen sind haftende Wände
+    # flow: part faces without a boundary condition are no-slip walls
     "inlet":       ("Einlass", (FLUID,)),
     "outlet":      ("Auslass (Druck)", (FLUID,)),
     "slip_wall":   ("Wand reibungsfrei", (AERO, FLUID)),
     "symmetry":    ("Symmetrieebene", (AERO, FLUID)),
 }
 
-# Flaechenbezogene Typen (brauchen eine Flaechenauswahl)
+# face-based types (need a face selection)
 FACE_TYPES = {"fixed", "displacement", "force", "pressure", "temperature",
               "heat_flux", "heat_power", "convection", "bolt", "inlet", "outlet", "slip_wall", "symmetry"}
 
@@ -57,39 +57,39 @@ class BC:
     kind: str
     name: str = ""
     faces: list[int] = field(default_factory=list)
-    volumes: list[int] = field(default_factory=list)   # leer = alle
-    # Lager/Verschiebung: fix je Richtung (None = frei), Wert in mm
+    volumes: list[int] = field(default_factory=list)   # empty = all
+    # support/displacement: fixed per direction (None = free), value in mm
     ux: float | None = 0.0
     uy: float | None = 0.0
     uz: float | None = 0.0
-    # Kraft [N] gesamt / Beschleunigung [m/s^2]
+    # force [N] total / acceleration [m/s^2]
     fx: float = 0.0
     fy: float = 0.0
     fz: float = 0.0
-    value: float = 0.0      # Druck MPa, Temperatur degC, q W/m^2, P W, h W/(m^2 K)
-    value2: float = 20.0    # Umgebungstemperatur bei Konvektion / Referenztemp.
-    source: str = "uniform"  # Temperaturlast: "uniform" oder "thermal" (aus Thermik-Studie)
+    value: float = 0.0      # pressure MPa, temperature degC, q W/m^2, P W, h W/(m^2 K)
+    value2: float = 20.0    # ambient temperature for convection / reference temp.
+    source: str = "uniform"  # temperature load: "uniform" or "thermal" (from a thermal study)
     enabled: bool = True
-    # Kraft: Angriff an Flaechen oder an einem Punkt, Richtung frei definierbar
+    # force: applied on faces or at a point, direction freely definable
     apply: str = "face"                  # "face" | "point"
     point: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
-    radius: float = 0.0                  # Einflussradius Punktlast [mm], 0 = automatisch
-    dir_mode: str = "components"         # siehe FORCE_DIR_MODES
+    radius: float = 0.0                  # influence radius of a point load [mm], 0 = automatic
+    dir_mode: str = "components"         # see FORCE_DIR_MODES
     magnitude: float = 0.0               # [N]
     dvec: list[float] = field(default_factory=lambda: [0.0, 0.0, -1.0])
-    # Schraube: faces = Kopfseite, faces2 = Mutter-/Gewindeseite
+    # bolt: faces = head side, faces2 = nut/thread side
     faces2: list[int] = field(default_factory=list)
     bolt_size: str = "M8"
     bolt_grade: str = "8.8"
     preload_on: bool = False
-    preload: float = 0.0                 # Vorspannkraft [N]
-    # Schweissnaht zwischen volumes[0] und volumes[1]
+    preload: float = 0.0                 # preload [N]
+    # weld between volumes[0] and volumes[1]
     weld_type: str = "fillet"            # "fillet" | "butt"
     weld_a: float = 4.0                  # a-Mass bzw. Blechdicke [mm]
-    weld_len: float = 0.0                # Nahtlaenge [mm], 0 = Umfang der Kontaktflaeche
+    weld_len: float = 0.0                # weld length [mm], 0 = perimeter of the contact face
     weld_metal: str = "S235"
-    # Strömung: Einlass value = Wert in der Einheit von flow_spec, Auslass value = statischer Überdruck [Pa]
-    flow_spec: str = "velocity"          # siehe INLET_SPECS
+    # flow: inlet value = value in the unit of flow_spec, outlet value = static gauge pressure [Pa]
+    flow_spec: str = "velocity"          # see INLET_SPECS
 
     def label(self) -> str:
         base = BC_TYPES.get(self.kind, (self.kind,))[0]
@@ -98,30 +98,30 @@ class BC:
 
 @dataclass
 class MeshSettings:
-    size: float = 0.0          # 0 = automatisch (aus Bauteilgroesse)
+    size: float = 0.0          # 0 = automatic (from the part size)
     size_min: float = 0.0
     curvature: int = 12
 
 
 @dataclass
 class FlowSettings:
-    """Einstellungen einer Strömungsstudie (AERO/FLUID). Windkanal-Abstände in Bauteillängen L
-    (größte Ausdehnung des Bauteils)."""
+    """Settings of a flow study (AERO/FLUID). Wind-tunnel distances in part lengths L
+    (largest extent of the part)."""
     fluid: Fluid = field(default_factory=lambda: FLUID_LIB[DEFAULT_AIR])
-    velocity: float = 10.0               # Anströmgeschwindigkeit [m/s] (AERO)
-    direction: str = "+X"                # Strömungsrichtung (AERO), siehe FLOW_DIRS
-    ground: str = "none"                 # siehe GROUND_MODES; Boden an der Unterseite (−Z) des Bauteils
-    upstream: float = 3.0                # Abstand Einlass vor dem Bauteil [L]
-    downstream: float = 8.0              # Abstand Auslass hinter dem Bauteil [L]
-    side: float = 3.0                    # seitlicher/oberer Abstand [L]
-    domain: str = "cavity"               # FLUID: siehe FLUID_DOMAINS
-    free_outlet: bool = False            # FLUID/Hohlraum: Austritt ins Freie (Umgebungsraum statt Auslass-Deckel)
-    turbulence: str = "auto"             # siehe TURB_MODELS
+    velocity: float = 10.0               # free-stream velocity [m/s] (AERO)
+    direction: str = "+X"                # flow direction (AERO), see FLOW_DIRS
+    ground: str = "none"                 # see GROUND_MODES; floor at the underside (−Z) of the part
+    upstream: float = 3.0                # distance of the inlet in front of the part [L]
+    downstream: float = 8.0              # distance of the outlet behind the part [L]
+    side: float = 3.0                    # lateral/top distance [L]
+    domain: str = "cavity"               # FLUID: see FLUID_DOMAINS
+    free_outlet: bool = False            # FLUID/cavity: discharge into open space (ambient region instead of outlet cap)
+    turbulence: str = "auto"             # see TURB_MODELS
     iterations: int = 2000
-    mesh_level: str = "medium"           # Netzstufe: coarse / medium / fine (cfd/mesh.py LEVELS)
-    layers: bool = True                  # Prismenschichten an haftenden Wänden (y⁺ ≈ 1 bei turbulent)
-    v_wall: float = 0.0                  # Bezugsgeschwindigkeit der Wandschichten [m/s], 0 = automatisch
-    solver: str = "auto"                 # siehe FLOW_SOLVERS (OpenFOAM: Zusatzpaket, cfd/openfoam.py)
+    mesh_level: str = "medium"           # mesh level: coarse / medium / fine (cfd/mesh.py LEVELS)
+    layers: bool = True                  # prism layers at no-slip walls (y⁺ ≈ 1 for turbulent)
+    v_wall: float = 0.0                  # reference velocity of the wall layers [m/s], 0 = automatic
+    solver: str = "auto"                 # see FLOW_SOLVERS (OpenFOAM: add-on, cfd/openfoam.py)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -142,16 +142,16 @@ class Study:
     kind: str = STATIC
     name: str = "Studie 1"
     cad_path: str = ""
-    materials: dict[int, Material] = field(default_factory=dict)  # Volumen -> Werkstoff
+    materials: dict[int, Material] = field(default_factory=dict)  # volume -> material
     default_material: Material = field(default_factory=lambda: LIBRARY[DEFAULT])
     bcs: list[BC] = field(default_factory=list)
     mesh: MeshSettings = field(default_factory=MeshSettings)
     n_modes: int = 6
     modal_shift_hz: float = 0.0
-    nonlinear: bool = False    # Statik: große Verformung (geometrisch nichtlinear, Newton mit Laststufen)
-    build_axis: int = 2        # Druckrichtung bei 3D-gedruckten Werkstoffen: 0=X, 1=Y, 2=Z
-    printing: PrintSettings = field(default_factory=PrintSettings)   # Wände, Füllung, Layer (nur 3D-Druck)
-    flow: FlowSettings = field(default_factory=FlowSettings)   # nur AERO/FLUID
+    nonlinear: bool = False    # statics: large deformation (geometrically nonlinear, Newton with load steps)
+    build_axis: int = 2        # print direction for 3D-printed materials: 0=X, 1=Y, 2=Z
+    printing: PrintSettings = field(default_factory=PrintSettings)   # walls, infill, layers (3D printing only)
+    flow: FlowSettings = field(default_factory=FlowSettings)   # AERO/FLUID only
 
     def __post_init__(self):
         if self.kind == FLUID and self.flow.fluid.name == DEFAULT_AIR:
@@ -193,7 +193,7 @@ class Study:
         st.modal_shift_hz = d.get("modal_shift_hz", 0.0)
         st.nonlinear = bool(d.get("nonlinear", False))
         st.build_axis = d.get("build_axis", 2)
-        # ältere Projekte ohne Druckeinstellungen rechneten massiv (100 % Füllung) – so bleibt es
+        # older projects without print settings computed as solid (100 % infill) – keep it that way
         st.printing = PrintSettings.from_dict(d["printing"]) if "printing" in d else PrintSettings(infill=100.0)
         if "flow" in d:
             st.flow = FlowSettings.from_dict(d["flow"])

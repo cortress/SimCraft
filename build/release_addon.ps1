@@ -1,8 +1,8 @@
-# Veroeffentlicht ein Zusatzpaket (z. B. OpenFOAM) als eigenes GitHub-Release mit dem Tag aus addons.CATALOG.
-# Das Release ist eine Vorabversion (prerelease, nicht "latest"), damit der Updater es nicht fuer ein
-# SimCraft-Update haelt. SimCraft laedt das Paket ueber /releases/tags/<tag> (simcraft/addons.py).
-# Voraussetzung: Paket gebaut (build\make_addon_openfoam.py), Git-Anmeldung (Git Credential Manager) besteht.
-# Aufruf:  powershell -ExecutionPolicy Bypass -File build\release_addon.ps1 -Id openfoam
+# Publishes an add-on (e.g. OpenFOAM) as a separate GitHub release with the tag from addons.CATALOG.
+# The release is a pre-release (not "latest") so that the updater does not take it for a
+# SimCraft update. SimCraft downloads the package via /releases/tags/<tag> (simcraft/addons.py).
+# Requires: package built (build\make_addon_openfoam.py), a git login (Git Credential Manager) exists.
+# Usage:  powershell -ExecutionPolicy Bypass -File build\release_addon.ps1 -Id openfoam
 param([Parameter(Mandatory)][string]$Id)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -15,21 +15,21 @@ $repo = "cortress/SimCraft"
 
 $spec = & $py -c "import sys, json; sys.path.insert(0, 'src'); from simcraft import addons; print(json.dumps(addons.CATALOG['$Id']))" | ConvertFrom-Json
 $zip = Join-Path $root "dist\addons\$($spec.asset)"
-if (-not (Test-Path $zip)) { throw "$zip fehlt - erst das Paket bauen" }
+if (-not (Test-Path $zip)) { throw "$zip missing - build the package first" }
 
 $cf = Join-Path $env:TEMP "simcraft_cred.txt"
 [IO.File]::WriteAllText($cf, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
 $cred = cmd /c "`"$git`" credential fill < `"$cf`""
 Remove-Item $cf -Force
 $tok = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
-if (-not $tok) { throw "Kein GitHub-Token (einmal 'git push' ausfuehren und anmelden)" }
+if (-not $tok) { throw "No GitHub token (run 'git push' once and log in)" }
 $h = @{ Authorization = "Bearer $tok"; 'User-Agent' = 'simcraft-release'; Accept = 'application/vnd.github+json' }
 
 $src = Get-Content (Join-Path $root "src\addons\$Id\SOURCE.txt") -Raw -Encoding UTF8
-$text = "Zusatzpaket fuer SimCraft: $($spec.name) $($spec.version).`n`n" +
-        "Wird von SimCraft bei Bedarf geladen (Datei > Einstellungen > Zusatzpakete) - nicht von Hand entpacken.`n`n" +
+$text = "Add-on for SimCraft: $($spec.name) $($spec.version).`n`n" +
+        "Downloaded by SimCraft on demand (File > Settings > Add-ons) - do not unpack by hand.`n`n" +
         "``````n$src``````"
-$body = @{ tag_name = $spec.tag; target_commitish = "main"; name = "Zusatzpaket: $($spec.name) $($spec.version)";
+$body = @{ tag_name = $spec.tag; target_commitish = "main"; name = "Add-on: $($spec.name) $($spec.version)";
            body = $text; prerelease = $true; make_latest = "false" } | ConvertTo-Json
 $rel = Invoke-RestMethod -Method Post "https://api.github.com/repos/$repo/releases" -Headers $h `
     -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json'

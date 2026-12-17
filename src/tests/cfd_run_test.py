@@ -1,20 +1,20 @@
-"""Test Phase 4: Strömung rechnen mit cfd/run.py (Konfiguration aus der Studie, wie in der Oberfläche).
+"""Test phase 4: solve flow with cfd/run.py (configuration from the study, as in the UI).
 
-Fälle (einzeln wählbar, Vorgabe alle):
-  kugel      Kugel Re 100, Netz mittel: c_W gegen Referenz 1,087 (< 2 %) – prüft Aero-Konfiguration und Kräfte
-  rohr       Rohr laminar Re 50, Volumenstrom 4 l/min geregelt, Netz grob: Durchfluss, Δp im Kernbereich
-             gegen Hagen-Poiseuille (< 2 %), Massenbilanz – prüft Fluid-Konfiguration und Auswertung
-  rohrbogen  Rohrbogen 10 l/min Wasser, turbulent (SST), Netz grob: Konvergenz, Massenbilanz, Δp plausibel
-  koerper    Körper 120 mm auf festem Boden, 30 m/s, turbulent (SST), Netz grob: Konvergenz, c_W plausibel
-  boden      Körper über mitlaufendem Boden: Boden ist bewegte Wand mit Anströmgeschwindigkeit
-  rohr_turb  gerades Rohr Re ≈ 10 600 (SST), Netz grob: Δp im ausgebildeten Bereich gegen Blasius (< 8 %)
-  duese      Düse Ø20 -> Ø8 mit Auslass (nur Gebiet + Netz): Wandschichten für die Mundgeschwindigkeit
-  duese_frei dieselbe Düse mit Austritt ins Freie (SST, SU2): Umgebungsraum, Massenbilanz, Strahl gegen Q/A_Mund,
-             K-Faktor, Außenflächen ohne Verfeinerung
-  rohr_of    wie rohr, gerechnet mit OpenFOAM (Zusatzpaket): Durchfluss exakt, Δp Kern gegen Hagen-Poiseuille (< 2 %)
-  duese_frei_of  Düse ins Freie mit OpenFOAM: Massenbilanz exakt, Ausflusszahl, Konvergenz
-Fälle mit OpenFOAM werden übersprungen, wenn das Zusatzpaket fehlt (build\\make_addon_openfoam.py).
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_run_test.py [fall ...]
+Cases (selectable individually, default all):
+  kugel      sphere Re 100, medium mesh: c_D against reference 1.087 (< 2 %) – checks aero configuration and forces
+  rohr       pipe laminar Re 50, flow rate 4 l/min controlled, coarse mesh: flow rate, Δp in the core
+             against Hagen-Poiseuille (< 2 %), mass balance – checks fluid configuration and evaluation
+  rohrbogen  pipe bend 10 l/min water, turbulent (SST), coarse mesh: convergence, mass balance, Δp plausible
+  koerper    body 120 mm on a fixed floor, 30 m/s, turbulent (SST), coarse mesh: convergence, c_D plausible
+  boden      body above a moving floor: the floor is a wall moving with the free-stream velocity
+  rohr_turb  straight pipe Re ≈ 10,600 (SST), coarse mesh: Δp in the developed region against Blasius (< 8 %)
+  duese      nozzle Ø20 -> Ø8 with outlet (domain + mesh only): wall layers for the mouth velocity
+  duese_frei the same nozzle discharging into open space (SST, SU2): ambient region, mass balance, jet against
+             Q/A_mouth, K-factor, outer faces without refinement
+  rohr_of    like rohr, computed with OpenFOAM (add-on): flow rate exact, Δp core against Hagen-Poiseuille (< 2 %)
+  duese_frei_of  nozzle into open space with OpenFOAM: mass balance exact, discharge coefficient, convergence
+Cases with OpenFOAM are skipped if the add-on is missing (build\\make_addon_openfoam.py).
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_run_test.py [case ...]
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def chain(name, step, st, level, must_converge=True):
     ok("Fortschritt je Iteration gemeldet", len(its) >= r.iterations * 0.9, f"({len(its)} Meldungen)")
     if must_converge:
         ok("konvergiert", r.converged)
-    else:                       # turbulente Plausibilitätsfälle: Konvergenz wird berichtet, nicht verlangt
+    else:                       # turbulent plausibility cases: convergence is reported, not required
         print(f"  [INFO] konvergiert: {'ja' if r.converged else 'nein (Hinweis in der Bewertung)'}")
         ok("Warnung bei fehlender Konvergenz", r.converged or bool(r.warnings))
     return d, dom, m, r
@@ -111,7 +111,7 @@ def rohr(solver="su2"):
     ok(f"Löser {r.solver}", r.solver.lower() == solver)
     q_soll = q_lmin / 60000
     o_in, o_out = r.openings["inlet_0"], r.openings["outlet_1"]
-    # Durchfluss aus Knotenwerten auf groben Randnetzen ~1 % ungenau (Phase 3: 0,94–1,12 %) -> 2 %
+    # flow rate from nodal values on coarse boundary meshes ~1 % inaccurate (phase 3: 0.94–1.12 %) -> 2 %
     check("Volumenstrom Auslass = Sollwert [m³/s]", o_out["Q"], q_soll)
     check("Massenbilanz Einlass = Auslass", o_in["Q"], o_out["Q"])
     rs = su2.read_csv(os.path.join(r.case_dir, "restart.csv"))
@@ -140,8 +140,8 @@ def rohrbogen():
     st.bcs = [BC("inlet", faces=[fin], value=10.0, flow_spec="volume"), BC("outlet", faces=[fout])]
     d, dom, m, r = chain("rohrbogen", p, st, "coarse", must_converge=False)
     ok("turbulent (SST)", r.turbulent, f"(Re = {r.Re:.0f})")
-    # Bekannte Grenze (PHASE4): SST mit Umlenkung konvergiert auf groben Netzen nicht. Dann muss die Bewertung das
-    # Ergebnis als unbrauchbar kennzeichnen, statt Zahlen anzuzeigen.
+    # Known limit (PHASE4): SST with deflection does not converge on coarse meshes. Then the assessment must mark the
+    # result as unusable instead of showing numbers.
     if r.mass_error > run.MASS_TOL:
         v = run.assess(r)
         print(f"  [INFO] nicht auskonvergiert, Massenbilanz {100 * r.mass_error:.0f} % – bekannte Grenze")
@@ -150,7 +150,7 @@ def rohrbogen():
     q = 10 / 60000
     check("Volumenstrom Auslass = 10 l/min", r.openings["outlet_1"]["Q"], q)
     check("Massenbilanz", r.openings["inlet_0"]["Q"], r.openings["outlet_1"]["Q"])
-    # Plausibilität: Blasius-Rohrreibung für die gestreckte Länge (≈ 2 × 80 mm + Bogen) ± Faktor 3
+    # plausibility: Blasius pipe friction for the stretched length (≈ 2 × 80 mm + bend) ± factor 3
     u = q / (math.pi * 0.01 ** 2)
     fl = st.flow.fluid
     Re = u * 0.02 / fl.nu
@@ -171,7 +171,7 @@ def koerper():
 
 
 def rohr_turb():
-    D, L, q_lmin = 20.0, 400.0, 10.0                      # Wasser, Re ≈ 10 600 (wie der Rohrbogen)
+    D, L, q_lmin = 20.0, 400.0, 10.0                      # water, Re ≈ 10,600 (like the pipe bend)
     print(f"\nRohr turbulent (SST) Ø{D:.0f} × {L:.0f} mm, {q_lmin} l/min Wasser (Netz grob)")
     step = cv._write_step("rohr_turb.step", lambda occ: occ.cut([(3, occ.addCylinder(0, 0, 0, L, 0, 0, D / 2 + 2))],
                                                                 [(3, occ.addCylinder(0, 0, 0, L, 0, 0, D / 2))]))
@@ -194,10 +194,10 @@ def rohr_turb():
     fl = st.flow.fluid
     u = q_lmin / 60000 / (math.pi * (D / 2e3) ** 2)
     Re = u * D * 1e-3 / fl.nu
-    x0, x1 = 0.15, 0.30                                    # ausgebildet: 7,5–15 D hinter dem Einlass
+    x0, x1 = 0.15, 0.30                                    # developed: 7.5–15 D behind the inlet
     dp = p_at(x0) - p_at(x1)
     dp_bl = 0.3164 * Re ** -0.25 * (x1 - x0) / (D * 1e-3) * 0.5 * fl.rho * u ** 2
-    # Blasius ist eine Messkorrelation (Streuung ±3 %), SST trifft glatte Rohre typisch auf 5 % -> hier 8 %
+    # Blasius is a measured correlation (scatter ±3 %), SST typically matches smooth pipes to 5 % -> 8 % here
     check("Δp ausgebildet gegen Blasius [Pa]", dp, dp_bl, 0.08)
     return dp / dp_bl
 
@@ -273,8 +273,8 @@ def duese_frei(solver="su2"):
     q = 10 / 60000
     check("Zufluss = 10 l/min", r.openings["inlet_0"]["Q"], q)
     if solver == "su2" and r.mass_error > run.MASS_TOL:
-        # Bekannte Grenze (KI-13, docs/cfd/OPENFOAM.md): SU2 konvergiert den Strahl ins Freie nicht. Dann muss die
-        # Bewertung das Ergebnis als unbrauchbar kennzeichnen; rechnen kann es das Zusatzpaket OpenFOAM.
+        # Known limit (KI-13, docs/cfd/OPENFOAM.md): SU2 does not converge the jet into open space. Then the
+        # assessment must mark the result as unusable; the OpenFOAM add-on can compute it.
         v = run.assess(r)
         print(f"  [INFO] SU2: Massenbilanz {100 * r.mass_error:.0f} % – bekannte Grenze, dafür OpenFOAM")
         ok("als unbrauchbar gekennzeichnet", v.color == "#FF5F4F" and "unbrauchbar" in v.headline, v.headline)
@@ -283,8 +283,8 @@ def duese_frei(solver="su2"):
     nz = r.nozzle()
     A_m = math.pi * 0.004 ** 2
     cd = nz["A_eff"] / A_m
-    # Plausibilität (kein Referenzwert): erwartet ~0,9. OpenFOAM rechnet hier auf dem Tetraedernetz (Polyedernetz hat
-    # Negativzellen in den Schichten) und liegt bei 0,82 – bekannte Grenze KI-26, darum unten 0,78
+    # plausibility (no reference value): ~0.9 expected. OpenFOAM computes on the tetrahedral mesh here (the polyhedral
+    # mesh has negative cells in the layers) and gives 0.82 – known limit KI-26, hence 0.78 below
     lo = 0.85 if solver == "su2" else 0.78
     ok(f"Ausflusszahl A_eff/A_Mund {lo:.2f} … 1,02 (gerundete Düse)", lo <= cd <= 1.02, f"({cd:.3f})")
     check("K-Faktor = Q/√p", nz["K"], q * 60000 / math.sqrt(nz["p"] / 1e5), 1e-9)

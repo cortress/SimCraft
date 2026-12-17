@@ -10,8 +10,8 @@ SU2; OpenFOAM as optional add-on). Users unzip and run `SimCraft.exe` – no ins
 steady thermal, large deformation, bolts/welds, 3D-print (FDM) material model with G-code import, internal/external
 flow with SU2, nozzles/discharge into open space with OpenFOAM (downloaded on demand).
 
-Start here: [README.md](README.md) (features), [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md) (architecture,
-conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md), [TODO.md](TODO.md).
+Start here: [README.md](README.md) (features), [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (architecture,
+conventions, decision log), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md), [TODO.md](TODO.md).
 
 ## Environment
 
@@ -64,7 +64,8 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
   - Avoid gluing plural endings onto words (`f"Ergebnis{'se' if n > 1 else ''}"`) – write both forms.
 - Units inside SimCraft: mm, N, MPa, s, °C, W (SU2 works in m – convert at the boundary; `mesh_view.npz` is mm).
 - SU2 config: paths with `/` (`\` is a line continuation there). Read progress from `history.csv`, not stdout.
-- Code comments and docstrings: German or English, short; explain *why*, not *what*.
+- Code comments, docstrings, docs, commit messages and the changelog: **English**, short; explain *why*, not
+  *what*. Only user-facing UI text stays German in the code (see above).
 - UI design: "Glow" tokens in `gui/style.py` (accent `#59B233`), layout like SolidCraft (ribbon, panels,
   timeline). Use the tokens, no hard-coded colours.
 
@@ -85,7 +86,7 @@ conventions, decision log – German), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.
 
 - Tests above pass; validation tolerance ≤ 2 %.
 - GUI screenshots checked (DE + EN) if the UI changed; `build\i18n_check.py` shows no new missing strings.
-- `CHANGELOG.md` updated (German, under the upcoming version); `docs/ENTWICKLUNG.md` decision log / open points and
+- `CHANGELOG.md` updated (under the upcoming version); `docs/DEVELOPMENT.md` decision log / open points and
   `README.md` updated when behaviour changes; new known limitations go to `docs/KNOWN_ISSUES.md`.
 - Commit message: first line `SimCraft x.y.z: <summary>` (or a plain summary for docs/chores), then bullet points.
   Mention AI assistance with a `Co-Authored-By:` trailer if your tool adds one.

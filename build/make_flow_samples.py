@@ -1,8 +1,8 @@
-"""Erzeugt Beispielteile für Strömungsstudien in samples/ (gmsh/OpenCASCADE).
+"""Creates sample parts for flow studies in samples/ (gmsh/OpenCASCADE).
 
-rohrbogen.step:  Rohr Außen-D 24 / Innen-D 20 mm (Wand 2 mm): 60 mm gerade in +X, 90°-Bogen (R 40 mm) nach +Y,
-                 60 mm gerade in +Y. Öffnungen: Ringflächen bei x = 0 (Einlass) und am Ende (Auslass).
-koerper.step:    abgerundeter Quader 120 × 50 × 40 mm (Kantenradius 8 mm), Unterseite z = 10 mm (Bodenfreiheit).
+rohrbogen.step:  pipe outer D 24 / inner D 20 mm (wall 2 mm): 60 mm straight in +X, 90° bend (R 40 mm) to +Y,
+                 60 mm straight in +Y. Openings: annular faces at x = 0 (inlet) and at the end (outlet).
+koerper.step:    rounded box 120 × 50 × 40 mm (edge radius 8 mm), underside z = 10 mm (ground clearance).
 """
 import math
 import os
@@ -15,7 +15,7 @@ gmsh.initialize(interruptible=False)
 gmsh.option.setNumber("General.Terminal", 0)
 occ = gmsh.model.occ
 
-# --- Rohrbogen
+# --- pipe bend
 gmsh.model.add("rohrbogen")
 Ro, Ri, R, L1, L2 = 12.0, 10.0, 40.0, 60.0, 60.0
 p0 = occ.addPoint(0, 0, 0)
@@ -35,7 +35,7 @@ v = gmsh.model.getEntities(3)
 print("rohrbogen.step:", v, "Volumen", sum(occ.getMass(3, t) for _, t in v),
       "Soll", math.pi * (Ro ** 2 - Ri ** 2) * (L1 + L2 + math.pi / 2 * R))
 
-# --- abgerundeter Körper
+# --- rounded body
 gmsh.model.add("koerper")
 b = occ.addBox(0, 0, 10, 120, 50, 40)
 occ.synchronize()

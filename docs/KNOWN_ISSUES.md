@@ -2,7 +2,7 @@
 
 Bugs and limitations that are known but not fixed yet. Each item has an ID so issues and commits can refer to it
 (e.g. "fixes KI-07"). When you fix one, move it to the "Fixed" section with the version.
-Planned features are in [TODO.md](../TODO.md); the German decision log is in [ENTWICKLUNG.md](ENTWICKLUNG.md).
+Planned features are in [TODO.md](../TODO.md); the decision log is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 Severity: **bug** = wrong behaviour · **accuracy** = result may be off · **limit** = not supported (by design for now)
 
@@ -32,7 +32,7 @@ Severity: **bug** = wrong behaviour · **accuracy** = result may be off · **lim
 
 | ID | Type | Description |
 |---|---|---|
-| KI-13 | bug | With **SU2**, sprinklers/nozzles discharging into open air do not converge reliably (residual stalls, mass balance open). Workaround since 0.10.0: install the OpenFOAM add-on (Settings › Add-ons); the solver "automatic" then uses OpenFOAM for these cases. See [cfd/DUESEN.md](cfd/DUESEN.md), [cfd/OPENFOAM.md](cfd/OPENFOAM.md). |
+| KI-13 | bug | With **SU2**, sprinklers/nozzles discharging into open air do not converge reliably (residual stalls, mass balance open). Workaround since 0.10.0: install the OpenFOAM add-on (Settings › Add-ons); the solver "automatic" then uses OpenFOAM for these cases. See [cfd/NOZZLES.md](cfd/NOZZLES.md), [cfd/OPENFOAM.md](cfd/OPENFOAM.md). |
 | KI-14 | bug | Boundary layers are dropped in the narrowest gaps at small fillets (layer surfaces intersect; gmsh reports the location only on stdout). |
 | KI-15 | accuracy | Flow rate from nodal values on coarse boundary meshes is ~1 % off (mass balance check uses 2 %). |
 | KI-16 | accuracy | Turbulent cases validated only against Blasius (pipe, 8 %) and mass balance; reference cases with exact solutions (flat plate, NACA 0012) are missing. Behind bluff bodies the steady solution oscillates; forces are averaged. |

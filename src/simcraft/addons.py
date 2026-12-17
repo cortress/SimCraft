@@ -1,10 +1,10 @@
-"""Zusatzpakete: große, nicht von allen gebrauchte Programme, die SimCraft erst bei Bedarf lädt.
+"""Add-ons: large programs not needed by everyone, which SimCraft downloads only on demand.
 
-Ein Paket liegt als ZIP an einem eigenen GitHub-Release (Vorabversion, damit der Updater es nicht für ein
-SimCraft-Update hält) und wird nach <Programmordner>\\addons\\<id> entpackt. Updates von SimCraft lassen den Ordner
-`addons` unangetastet (updater.PROGRAM_ITEMS). Im Quellcode-Start ist der Programmordner `src`.
+A package is a ZIP attached to its own GitHub release (pre-release, so that the updater does not take it for a
+SimCraft update) and is unpacked to <program folder>\\addons\\<id>. SimCraft updates leave the `addons` folder
+untouched (updater.PROGRAM_ITEMS). When started from source, the program folder is `src`.
 
-Test: SIMCRAFT_ADDON_INDEX = JSON-Datei {id: {"url", "size", "sha256"}} statt der GitHub-Abfrage (url auch file://).
+Test: SIMCRAFT_ADDON_INDEX = JSON file {id: {"url", "size", "sha256"}} instead of the GitHub query (url also file://).
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def addon_dir(aid: str) -> str:
 
 
 def installed(aid: str) -> dict | None:
-    """Angaben aus addon.json, wenn das Paket vollständig installiert ist."""
+    """Data from addon.json if the package is completely installed."""
     d = addon_dir(aid)
     try:
         with open(os.path.join(d, "addon.json"), encoding="utf-8") as f:
@@ -64,7 +64,7 @@ def outdated(aid: str) -> bool:
 
 
 def remote_info(aid: str, timeout: float = 15.0) -> dict:
-    """Download-Angaben (url, size, sha256) des Pakets für diese SimCraft-Version."""
+    """Download data (url, size, sha256) of the package for this SimCraft version."""
     spec = CATALOG[aid]
     idx = os.environ.get("SIMCRAFT_ADDON_INDEX")
     if idx:
@@ -85,7 +85,7 @@ def remote_info(aid: str, timeout: float = 15.0) -> dict:
 
 
 def install(aid: str, progress=None, stop=None, info: dict | None = None) -> dict:
-    """Lädt, prüft und entpackt das Paket. progress(bytes, total); stop() -> True bricht ab."""
+    """Downloads, checks and unpacks the package. progress(bytes, total); stop() -> True cancels."""
     spec = CATALOG[aid]
     info = info or remote_info(aid)
     os.makedirs(root(), exist_ok=True)
@@ -117,7 +117,7 @@ def install(aid: str, progress=None, stop=None, info: dict | None = None) -> dic
         new = addon_dir(aid) + ".new"
         shutil.rmtree(new, ignore_errors=True)
         with zipfile.ZipFile(part) as z:
-            for n in z.namelist():                       # nur Pfade unterhalb des Paketordners
+            for n in z.namelist():                       # only paths below the package folder
                 p = os.path.normpath(n)
                 if os.path.isabs(p) or p.startswith("..") or not p.startswith(aid + os.sep):
                     raise AddonError(f"Unerwarteter Pfad im Paket: {n}")
@@ -150,5 +150,5 @@ def remove(aid: str) -> None:
     if os.path.exists(d):
         trash = d + ".del"
         shutil.rmtree(trash, ignore_errors=True)
-        os.replace(d, trash)                             # erst umbenennen: schlägt fehl, solange OpenFOAM läuft
+        os.replace(d, trash)                             # rename first: fails as long as OpenFOAM is running
         shutil.rmtree(trash, ignore_errors=True)

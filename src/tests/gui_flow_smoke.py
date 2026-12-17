@@ -1,6 +1,6 @@
-"""Oberflächentest Strömung (Phase 1/2): Studien Aero/Fluid anlegen, Randbedingungen setzen, Gebiet erzeugen,
-Projekt speichern/laden. Optional Bildschirmfotos.
-Aufruf:  ..\\_tools\\python\\python.exe tests\\gui_flow_smoke.py [Bildordner]"""
+"""Flow UI test (phase 1/2): create Aero/Fluid studies, set boundary conditions, create the domain,
+save/load the project. Optional screenshots.
+Usage:  ..\\_tools\\python\\python.exe tests\\gui_flow_smoke.py [image_folder]"""
 from __future__ import annotations
 
 import os
@@ -59,7 +59,7 @@ def shot(name):
 
 w._warm.wait()
 
-# ---------------------------------------------------------------- Durchströmung Rohrbogen
+# ---------------------------------------------------------------- internal flow pipe bend
 w.load_cad(os.path.join(ROOT, "samples", "rohrbogen.step"))
 wait()
 w.new_study(FLUID)
@@ -69,7 +69,7 @@ ends = [f for f in w.geo.faces if abs(gmsh.model.occ.getCenterOfMass(2, f)[0]) <
         abs(gmsh.model.occ.getCenterOfMass(2, f)[1] - 100) < 1e-6]
 fin = min(ends, key=lambda f: gmsh.model.occ.getCenterOfMass(2, f)[0])
 fout = [f for f in ends if f != fin][0]
-w.run_solve()                                     # ohne Einlass -> Hinweis
+w.run_solve()                                     # without inlet -> note
 assert errors and "Einlass" in str(errors[-1]), errors
 errors.clear()
 w.selection = {fin}
@@ -96,8 +96,8 @@ assert any(n.startswith("dom_") for n in w.viewer.plotter.actors)
 w.viewer.view("iso")
 shot("fluid_rohrbogen.png")
 
-# Phase 3: Vernetzen (Prismenschichten), Schnittanzeige
-w.flow_w["mesh_level"].setCurrentIndex(0)                # grob: schneller Test
+# phase 3: meshing (prism layers), section display
+w.flow_w["mesh_level"].setCurrentIndex(0)                # coarse: quick test
 w.run_mesh()
 wait()
 assert not errors, errors
@@ -118,15 +118,15 @@ w.chk_flow_mesh.setChecked(False)
 assert not any(n.startswith("dom_mesh") for n in w.viewer.plotter.actors)
 w.chk_flow_mesh.setChecked(True)
 
-# Phase 4: Rechnen (wenige Iterationen), Verlauf, Kennwerte
+# phase 4: solving (few iterations), history, key figures
 w.study.flow.iterations = 40
-w.run_solve()                                    # Netz ist aktuell -> rechnet direkt
+w.run_solve()                                    # mesh is current -> solves directly
 wait()
 assert not errors, errors
 fr = w.flow_results[id(w.study)][0]
 print("Strömung Fluid:", fr.iterations, "It.,", f"Δp = {fr.dp:.3g} Pa,",
       ", ".join(f"{k}: {o['Q'] * 60000:.3g} l/min" for k, o in fr.openings.items()))
-# 40 Iterationen sind nur Einschwingen (Δp kann noch negativ sein, Bewertung kennzeichnet das) – hier zählt die Kette
+# 40 iterations are only the initial transient (Δp may still be negative, the assessment marks that) – the chain counts here
 assert fr.iterations > 0 and np.isfinite(fr.dp) and set(fr.openings) == {"inlet_0", "outlet_1"}, fr
 assert len(w.conv_plot.it) >= 30, len(w.conv_plot.it)
 assert w.tbl_summary.rowCount() >= 5 and "Druckverlust" in w.tbl_summary.item(2, 0).text()
@@ -136,17 +136,17 @@ w.right_tabs.setCurrentIndex(w._conv_tab)
 shot("fluid_rohrbogen_verlauf.png")
 w.right_tabs.setCurrentIndex(0)
 
-# Phase 5: Ergebnisfelder im 3D-Fenster (Schnitt, Stromlinien, Wandfelder)
+# phase 5: result fields in the 3D view (section, streamlines, wall fields)
 assert id(w.study) in w.flow_fields, "keine Ergebnisfelder"
 assert w.resultbar.isEnabled() and not w.grp_flow.isHidden() and w.grp_fem_anim.isHidden()
-w._set_ribbon(2)                                         # Menüband „Ergebnisse“ fürs Bild
+w._set_ribbon(2)                                         # ribbon "Results" for the image
 names = [w.cmb_field.itemData(i) for i in range(w.cmb_field.count())]
 assert {"Geschwindigkeit |v|", "Druck", "Wandschubspannung", "y⁺"} <= set(names), names
-assert w.cmb_cut.currentIndex() == 3 and w.chk_stream.isChecked()      # Rohrbogen: Schnitt ⊥ Z
+assert w.cmb_cut.currentIndex() == 3 and w.chk_stream.isChecked()      # pipe bend: section ⊥ Z
 acts = set(w.viewer.plotter.actors)
 assert {"flow_cut", "flow_stream", "flow_wall"} <= acts, acts
 shot("fluid_rohrbogen_geschwindigkeit.png")
-# Teilchen-Animation in der Zeitleiste und Werte antasten
+# particle animation in the timeline and probing values
 assert w.viewer._particles is not None and w.timeline.isEnabled(), "keine Teilchen"
 assert "flow_particles" in w.viewer.plotter.actors
 p0 = np.array(w.viewer._particles["poly"].points)
@@ -170,17 +170,17 @@ w._cut_timer.stop()
 w._show_result()
 assert "Z = " in w.lbl_cut.text(), w.lbl_cut.text()
 w.cmb_field.setCurrentIndex(names.index("y⁺"))
-assert "flow_cut" not in w.viewer.plotter.actors          # Wandfeld: kein Schnitt
+assert "flow_cut" not in w.viewer.plotter.actors          # wall field: no section
 shot("fluid_rohrbogen_yplus.png")
 w.cmb_field.setCurrentIndex(names.index("Geschwindigkeit |v|"))
 
-# Änderung -> Gebiet als veraltet markiert
+# change -> domain marked as outdated
 w.flow_w["domain"].setCurrentIndex(1)
 assert "neu erzeugen" in w.lbl_domain.text()
 w.flow_w["domain"].setCurrentIndex(0)
 assert "neu erzeugen" not in w.lbl_domain.text()
 
-# ---------------------------------------------------------------- Projekt speichern / laden
+# ---------------------------------------------------------------- save / load project
 p = os.path.join(tempfile.gettempdir(), "simcraft_flow_test.simcraft")
 w.project_path = p
 w.save_project()
@@ -190,7 +190,7 @@ wait()
 st = [s for s in w.studies if s.kind == FLUID][0]
 assert len(w.studies) == n_st and st.flow.fluid.name.startswith("Wasser") and st.bcs[0].flow_spec == "volume"
 assert st.flow.mesh_level == "coarse" and st.flow.layers, (st.flow.mesh_level, st.flow.layers)
-wait()                                           # Strömungsergebnis wird nach dem CAD geladen
+wait()                                           # the flow result is loaded after the CAD
 wait()
 assert not errors, errors
 assert id(st) in w.flow_results and id(st) in w.flow_fields, "Strömungsergebnis nicht aus dem Projekt geladen"
@@ -202,7 +202,7 @@ assert "neu vernetzen" not in w.lbl_flow_mesh.text() and w.resultbar.isEnabled()
 assert "flow_cut" in w.viewer.plotter.actors or "flow_wall" in w.viewer.plotter.actors
 print("Projekt mit Strömungsstudie und Ergebnis gespeichert und geladen")
 
-# ---------------------------------------------------------------- Umströmung Körper
+# ---------------------------------------------------------------- external flow body
 w.load_cad(os.path.join(ROOT, "samples", "koerper.step"))
 wait()
 w.new_study(AERO)
@@ -228,7 +228,7 @@ fm = w.flow_meshes[id(w.study)][0]
 print("Netz Aero:", fm.summary(), "| Pyramiden:", fm.n_pyramids)
 assert fm.n_prisms > 0 and {"inlet", "outlet", "far", "ground", "wall"} == set(fm.markers), fm.markers
 assert any(n.startswith("dom_mesh_prisms") for n in w.viewer.plotter.actors)
-x0, y0, z0, x1, y1, z1 = w.geo.bbox                  # Ausschnitt: Körper und Boden (Seitenansicht)
+x0, y0, z0, x1, y1, z1 = w.geo.bbox                  # window: body and floor (side view)
 c = ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
 cam = w.viewer.plotter.camera
 
@@ -245,7 +245,7 @@ def look(focal, zoom):
 look(c, 8)
 shot("aero_koerper_netz.png")
 
-# Rechnen mit Abbruch: nach 110 Iterationen „Stopp“ (Zwischenstand liegt ab It. 100), wird ausgewertet
+# solving with abort: "Stop" after 110 iterations (intermediate state from it. 100), gets evaluated
 w.study.flow.iterations = 2000
 w.run_solve()
 assert w.btn_stop.isEnabled()
@@ -263,12 +263,12 @@ print("Aero abgebrochen nach", fr.iterations, "It.: c_W =", round(fr.forces["cd"
 assert fr.stopped and fr.iterations < 200 and not w.btn_stop.isEnabled(), (fr.stopped, fr.iterations)
 assert "Widerstand" in w.tbl_summary.item(2, 0).text()
 shot("aero_koerper_ergebnis.png")
-# Phase 5: c_p auf dem Körper, Schnitt seitlich, Stromlinien
+# phase 5: c_p on the body, side section, streamlines
 assert id(w.study) in w.flow_fields, "keine Ergebnisfelder (Zwischenstand It. 100)"
 assert w.cmb_field.currentData() == "Druckbeiwert c_p", w.cmb_field.currentData()
-assert w.cmb_cut.currentIndex() == 2                     # Strömung in X -> Schnitt ⊥ Y
+assert w.cmb_cut.currentIndex() == 2                     # flow in X -> section ⊥ Y
 assert {"flow_cut", "flow_stream", "flow_wall"} <= set(w.viewer.plotter.actors)
-shot("aero_koerper_cp_iso.png")                         # Kamera wie in der Anwendung (eingepasst)
+shot("aero_koerper_cp_iso.png")                         # camera as in the application (fitted)
 look(c, 4)
 shot("aero_koerper_cp.png")
 w.cmb_field.setCurrentIndex(w.cmb_field.findData("Geschwindigkeit |v|"))

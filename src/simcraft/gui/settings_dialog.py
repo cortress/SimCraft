@@ -1,4 +1,4 @@
-"""Einstellungen (Datei › Einstellungen …): alles, was SimCraft allgemein betrifft, nicht ein Projekt."""
+"""Settings (File › Settings …): everything that concerns SimCraft in general, not a project."""
 from __future__ import annotations
 
 import os
@@ -13,7 +13,7 @@ from . import style
 
 
 def restart_app():
-    """SimCraft neu starten (gleiches Programm, gleiche Argumente)."""
+    """Restart SimCraft (same program, same arguments)."""
     from PySide6.QtCore import QProcess
     from PySide6.QtWidgets import QApplication
     args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
@@ -32,7 +32,7 @@ class SettingsDialog(QDialog):
         v = QVBoxLayout(self)
         v.setSpacing(10)
 
-        # ---- Allgemein
+        # ---- general
         g = QGroupBox("Allgemein")
         f = QFormLayout(g)
         self.cmb_lang = QComboBox()
@@ -54,7 +54,7 @@ class SettingsDialog(QDialog):
         f.addRow("Projektion beim Start", self.cmb_proj)
         v.addWidget(g)
 
-        # ---- Berechnung
+        # ---- computation
         g = QGroupBox("Berechnung")
         f = QFormLayout(g)
         n = os.cpu_count() or 1
@@ -78,12 +78,12 @@ class SettingsDialog(QDialog):
         f.addWidget(b, 0, Qt.AlignLeft)
         v.addWidget(g)
 
-        # ---- Zusatzpakete (z. B. OpenFOAM)
+        # ---- add-ons (e.g. OpenFOAM)
         from .addons_ui import AddonsBox
         self.addons_box = AddonsBox()
         v.addWidget(self.addons_box)
 
-        # ---- Programme und Dateien
+        # ---- programs and files
         g = QGroupBox("Programme und Dateien")
         f = QFormLayout(g)
         row = QHBoxLayout()

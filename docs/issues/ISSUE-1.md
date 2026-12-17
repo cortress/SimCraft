@@ -1,60 +1,57 @@
-# Issue 1 – Absturz beim Öffnen größerer STEP-Baugruppen
+# Issue 1 – crash when opening larger STEP assemblies
 
 https://github.com/cortress/SimCraft/issues/1
 
-## Ziel
+## Goal
 
-Eine große Baugruppe (≈ 10 MB STEP, ≈ 40–170 Körper, ≈ 2 000–8 000 Flächen) bringt SimCraft nicht mehr zum
-Absturz:
+A large assembly (≈ 10 MB STEP, ≈ 40–170 bodies, ≈ 2,000–8,000 faces) no longer crashes SimCraft:
 
-1. **Öffnen:** Die 3D-Vorschau erscheint. Flächen, die gmsh nicht triangulieren kann, fehlen in der Vorschau und
-   werden im Protokoll gemeldet (Anzahl und Flächennummern). SimCraft bleibt bedienbar.
-2. **Vernetzen:** Stürzt gmsh beim Rechennetz ab, bleibt SimCraft offen und meldet verständlich, was passiert ist
-   und was der Nutzer tun kann.
-3. **Schneller:** Die Vorschau einer solchen Baugruppe ist deutlich gröber als heute (≈ 470 000 Dreiecke) und
-   braucht nur noch einen Bruchteil der Zeit.
-4. **Kleine Modelle unverändert:** `validate.py`, `gui_smoke.py` und der EXE-Selbsttest bestehen wie bisher.
+1. **Opening:** the 3D preview appears. Faces that gmsh cannot triangulate are missing in the preview and are reported
+   in the log (count and face numbers). SimCraft stays usable.
+2. **Meshing:** if gmsh crashes while building the analysis mesh, SimCraft stays open and reports clearly what
+   happened and what the user can do.
+3. **Faster:** the preview of such an assembly is clearly coarser than today (≈ 470,000 triangles) and takes only a
+   fraction of the time.
+4. **Small models unchanged:** `validate.py`, `gui_smoke.py` and the EXE self-test pass as before.
 
-Messbar: Die Baugruppen, mit denen der Fehler nachgestellt wird (lokal, vertraulich, nicht im Repo), öffnen ohne
-Absturz. Ein neuer Test erzwingt einen gmsh-Absturz und prüft, dass SimCraft weiterläuft.
+Measurable: the assemblies used to reproduce the bug (local, confidential, not in the repo) open without a crash. A
+new test forces a gmsh crash and checks that SimCraft keeps running.
 
-## Ursache (Stand der Untersuchung)
+## Cause (state of the investigation)
 
-- Der Absturz passiert in `gmsh.model.mesh.generate(2)` (Zugriffsverletzung in `gmsh-4.15.dll`). gmsh läuft im
-  selben Prozess wie die Oberfläche, deshalb reißt er SimCraft mit.
-- Er hängt an einzelnen Flächen (bei jedem 2D-Algorithmus bleiben 30–45 Flächen leer), mit 16 Threads tritt er
-  häufiger auf.
-- Abfangen im selben Prozess reicht nicht: Nach einer abgefangenen Zugriffsverletzung ist gmsh beschädigt.
+- The crash happens in `gmsh.model.mesh.generate(2)` (access violation in `gmsh-4.15.dll`). gmsh runs in the same
+  process as the GUI, so it takes SimCraft down with it.
+- It depends on individual faces (with every 2D algorithm 30–45 faces stay empty) and occurs more often with 16
+  threads.
+- Catching it in the same process is not enough: after a caught access violation gmsh is damaged.
 
 ## Plan
 
-| # | Schritt | Ergebnis |
+| # | Step | Result |
 |---|---|---|
-| 1 | Absturz mit lokalen Baugruppen nachstellen | Reproduktion, Liste der kritischen Flächen und ihrer Typen |
-| 2 | `gmsh_worker.py`: gmsh-Aufgaben in einem eigenen Prozess (Quellcode: `python -m`, EXE: `SimCraft.exe --gmsh-worker`), Austausch über Dateien, Absturz → Python-Ausnahme mit klarer Meldung | Grundlage für 3–5 |
-| 3 | Vorschau im Hilfsprozess: erst alles auf einmal (schnell, alle Kerne); stürzt das ab, Fläche für Fläche in mehreren Hilfsprozessen, eine abstürzende Fläche wird übersprungen und der Prozess neu gestartet | Schritt 1 des Ziels |
-| 4 | Vorschau gröber (Größe und Krümmungsauflösung an Modellgröße und Flächenzahl anpassen) | Schritt 3 des Ziels |
-| 5 | Rechennetz (`generate_mesh`) ebenfalls im Hilfsprozess; bei Absturz Meldung mit Hinweis auf die betroffenen Flächen und Abhilfe (Teil einzeln rechnen, Flächen in CAD vereinfachen) | Schritt 2 des Ziels |
-| 6 | Tests: erzwungener Absturz im Hilfsprozess (Testschalter), Vorschau und Netz über den Hilfsprozess, EXE-Selbsttest | Schritt 4 des Ziels |
-| 7 | Doku: CHANGELOG, KNOWN_ISSUES, ENTWICKLUNG, dieses Dokument mit Ergebnissen | |
+| 1 | Reproduce the crash with local assemblies | reproduction, list of the critical faces and their types |
+| 2 | `gmsh_worker.py`: gmsh tasks in a separate process (source: `python -m`, EXE: `SimCraft.exe --gmsh-worker`), exchange via files, crash → Python exception with a clear message | basis for 3–5 |
+| 3 | Preview in the helper process: first everything at once (fast, all cores); if that crashes, face by face in several helper processes, a crashing face is skipped and the process restarted | goal 1 |
+| 4 | Coarser preview (adapt size and curvature resolution to model size and face count) | goal 3 |
+| 5 | Analysis mesh (`generate_mesh`) in the helper process too; on a crash a message naming the affected faces and the remedy (compute the part alone, simplify faces in CAD) | goal 2 |
+| 6 | Tests: forced crash in the helper process (test switch), preview and mesh via the helper process, EXE self-test | goal 4 |
+| 7 | Docs: CHANGELOG, KNOWN_ISSUES, DEVELOPMENT, this document with results | |
 
-Nicht Teil dieses Issues: die kritischen Flächen selbst reparieren (gmsh-Fehler). Falls die Untersuchung einen
-einfachen Ausweg zeigt (z. B. `Geometry.OCCFixDegenerated`, `OCCSewFaces`, anderer Algorithmus je Fläche), wird er
-mitgenommen.
+Not part of this issue: repairing the critical faces themselves (gmsh bug). If the investigation shows a simple way
+out (e.g. `Geometry.OCCFixDegenerated`, `OCCSewFaces`, another algorithm per face), it is taken along.
 
-## Ergebnisse
+## Results
 
-Stand 2026-12-15 (lokale Baugruppen, vertraulich, nicht im Repo):
+As of 2026-12-15 (local assemblies, confidential, not in the repo):
 
-| Modell | vorher (im Hauptprozess) | jetzt |
+| Model | before (in the main process) | now |
 |---|---|---|
-| 37 Körper, 2746 BSpline-Flächen | Fehler „Identical points“ bzw. Absturz | Vorschau 40 200 Dreiecke, 27 s, alle Flächen; Flächennetz des Rechennetzes 10 s, Volumennetz scheitert sauber („HXT 3D mesh failed“, Meldung statt Absturz) |
-| 342 Körper, 12 792 Flächen | Fehler „Identical points“; Gesamtvorschau mit 1 Thread hängt > 15 min | erst Einzelflächen: 4,85 Mio. Dreiecke / 12 min; mit Gruppen und gröberer Vorschau: 893 000 Dreiecke, 5 min, 152 Flächen ausgelassen (2 abgestürzt/hängend), kein Absturz |
-| 73 Körper | Verschmelzen > 15 min (KI-27) | unverändert |
+| 37 bodies, 2746 BSpline faces | error "Identical points" or crash | preview 40,200 triangles, 27 s, all faces; surface mesh of the analysis mesh 10 s, volume mesh fails cleanly ("HXT 3D mesh failed", message instead of crash) |
+| 342 bodies, 12,792 faces | error "Identical points"; overall preview with 1 thread hangs > 15 min | first single faces: 4.85 million triangles / 12 min; with groups and a coarser preview: 893,000 triangles, 5 min, 152 faces skipped (2 crashed/hanging), no crash |
+| 73 bodies | merging > 15 min (KI-27) | unchanged |
 
-Erkenntnisse: paralleles 2D-Netz von gmsh ist die Hauptursache (1 Thread fehlerfrei); BREP-Umweg nummeriert Flächen
-um (Zuordnung über Inhalt + Schwerpunkt); einzelne Flächen hängen ohne Absturz (Zeitgrenze 60 s).
+Findings: gmsh's parallel 2D meshing is the main cause (1 thread error-free); the BREP detour renumbers faces (mapping
+via content + centroid); individual faces hang without crashing (time limit 60 s).
 
-Umgesetzt in 0.10.1 (EXE-Selbsttest prüft den Hilfsprozess). Offen:
-Volumennetz großer Baugruppen (Delaunay-Rückfall?), Import/Verschmelzen im Hauptprozess (KI-27), Strömungsgebiet
-(KI-28).
+Implemented in 0.10.1 (the EXE self-test checks the helper process). Open: volume mesh of large assemblies (Delaunay
+fallback?), import/merging in the main process (KI-27), flow domain (KI-28).

@@ -1,6 +1,6 @@
-"""Bewertung: einzelne Spannungsspitzen (Ausreißer) erkennen, verzerrte Elemente gerade ziehen.
+"""Assessment: detect isolated stress peaks (outliers), straighten distorted elements.
 
-Aufruf aus src: ..\\_tools\\python\\python.exe tests\\assess_test.py"""
+Usage from src: ..\\_tools\\python\\python.exe tests\\assess_test.py"""
 import os
 import sys
 
@@ -24,7 +24,7 @@ def faces_at(mesh, axis, value):
     return [f for f, t in mesh.face_tris.items() if np.allclose(mesh.nodes[t.ravel(), axis], value, atol=1e-6)]
 
 
-# Kragbalken 100 x 10 x 10 mm, Baustahl, 2 kN: glattes Spannungsfeld, SF um 1
+# cantilever 100 x 10 x 10 mm, structural steel, 2 kN: smooth stress field, SF around 1
 g.make_box(100, 10, 10)
 mesh = g.generate_mesh(2.5)
 st = Study(STATIC)
@@ -36,7 +36,7 @@ check("glattes Feld: keine Ausreißer", len(interpret.peak_outliers(mesh, sf)) =
 check("glattes Feld: kein Hinweis Spannungsspitze",
       not any(f.title == "Einzelne Spannungsspitze" for f in a0.findings))
 
-# Mitten im Balken ein einzelner Knoten mit 5-facher Spannung (wie ein verzerrtes Element)
+# a single node in the middle of the beam with 5 times the stress (like a distorted element)
 X = mesh.nodes
 k = int(np.argmin(np.linalg.norm(X - [50, 5, 10], axis=1)))
 r.fields["Von-Mises-Spannung"][k] *= 5
@@ -48,18 +48,18 @@ check("Hinweis Spannungsspitze", any(f.title == "Einzelne Spannungsspitze" for f
 check("Urteil unverändert", a1.level == a0.level and abs(a1.load_factor - a0.load_factor) < 1e-9,
       f"{a0.level}/{a1.level} {a0.load_factor:.3f}/{a1.load_factor:.3f}")
 
-# Echte Kerbe: mehrere benachbarte Knoten steigen gemeinsam an -> kein Ausreißer
+# real notch: several neighbouring nodes rise together -> no outlier
 r.fields["Sicherheitsfaktor"][:] = sf
 nb = np.unique(mesh.tets[(mesh.tets == k).any(axis=1)])
 r.fields["Sicherheitsfaktor"][nb] = sf.min() / 3
 r.fields["Sicherheitsfaktor"][k] = sf.min() / 4
 check("Kerbe mit Anstieg kein Ausreißer", len(interpret.peak_outliers(mesh, r.fields["Sicherheitsfaktor"])) == 0)
 
-# Verzerrtes quadratisches Element: Mittelknoten weit aus der Kante -> wird gerade gezogen
+# distorted quadratic element: mid-node far off the edge -> gets straightened
 P = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
 E10 = [(4, 0, 1), (5, 1, 2), (6, 0, 2), (7, 0, 3), (8, 2, 3), (9, 1, 3)]
 C = np.vstack([P, [(P[a] + P[b]) / 2 for _, a, b in E10]])
-C[4] += [0, 0.22, 0.0]                         # stark gebogen, aber nicht umgestülpt
+C[4] += [0, 0.22, 0.0]                         # strongly curved, but not inverted
 T = np.arange(10)[None]
 J = mesh_repair._jacobians(C[T])
 check("Testelement verzerrt, nicht umgestülpt", J.min() > 0 and J.min() / J.max() < 0.2,

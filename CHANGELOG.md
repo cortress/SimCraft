@@ -1,388 +1,400 @@
-# Änderungen
+# Changelog
 
-Format: neueste Version oben. Jede Version hat ein GitHub-Release mit portabler ZIP (`SimCraft-x.y.z-win64.zip`,
-bis 0.2.0 `FEMSim-x.y.z-win64.zip`).
+Format: newest version on top. Every version has a GitHub release with a portable ZIP (`SimCraft-x.y.z-win64.zip`,
+up to 0.2.0 `FEMSim-x.y.z-win64.zip`).
+
+## Unreleased
+
+- Repository language is now English: documentation, changelog, release notes, code comments and docstrings. UI texts
+  stay German in the code with the English translation in `locale/en.json`.
+- English UI: the assessment conclusion is now translated completely (composed sentences were split at the wrong
+  place and stayed German).
 
 ## 0.10.4 – 2026-12-16
 
-- Bewertung: einzelne Knoten, deren Spannung mehr als 1,5-mal über allen Nachbarn liegt, gelten als Ausreißer. Sie werden als „Einzelne Spannungsspitze“ gemeldet (mit Wert), das Urteil nutzt den Wert ohne sie. Test `assess_test.py`.
-- Gussteile: stark verzerrte quadratische Elemente werden gerade gezogen; sie erzeugten einzelne Scheinspannungen (z. B. 5.900 MPa neben 950 MPa) und damit eine falsche Bewertung „Versagen“.
-- Ergebnisanzeige: liegen einzelne Spitzen weit über dem Rest, endet die Farbskala beim 99,9-%-Wert; ein Hinweis nennt die Spitze.
+- Assessment: single nodes whose stress is more than 1.5 times above all their neighbours count as outliers. They are
+  reported as "Isolated stress peak" (with value); the verdict uses the value without them. Test `assess_test.py`.
+- Castings: strongly distorted quadratic elements are straightened; they produced single spurious stresses (e.g.
+  5,900 MPa next to 950 MPa) and thus a wrong "failure" assessment.
+- Result display: if single peaks lie far above the rest, the colour scale ends at the 99.9 % value; a note names the
+  peak.
 
 ## 0.10.3 – 2026-12-16
 
-- Neuer Werkstoff **Sphäroguss EN-GJS-400-15** (duktil, Mindestsicherheit 1,5).
-- STL-Teile werden wieder wie bis 0.10.1 direkt quadratisch vernetzt; die Umstellung in 0.10.2 war nur für
-  CAD-Gussteile nötig.
+- New material **ductile cast iron EN-GJS-400-15** (ductile, minimum safety factor 1.5).
+- STL parts are meshed directly as quadratic again, as up to 0.10.1; the change in 0.10.2 was only needed for CAD
+  castings.
 
 ## 0.10.2 – 2026-12-16
 
-- **Gussteile vernetzen** (`simcraft/mesh_repair.py`): Eine winzige Restfläche, die gmsh nicht vernetzen kann,
-  verhindert nicht mehr das Netz des ganzen Teils; sie wird aus ihren Randknoten geschlossen.
-- **Falsch vernetzte Flächen erkannt:** gmsh füllte manche Zylinderfläche ohne Fehlermeldung auf der falschen Seite
-  des Randes (9510 statt 2398 mm²). Jede Fläche wird jetzt mit dem CAD verglichen und bei Abweichung neu vernetzt;
-  bleibt sie auffällig, steht ihre Nummer im Protokoll.
-- **Durchdringungen im Flächennetz** („HXT 3D mesh failed“): An schmalen Spalten durchdringen, falten oder berühren sich
-  Dreiecke. SimCraft findet sie, schneidet sie samt Nachbarn heraus und schließt das Loch neu; das Volumennetz entsteht
-  dann aus dieser Hülle in einem eigenen gmsh-Modell, die Mittelknoten kommen zurück auf die CAD-Fläche. Geht auch bei
-  mehreren Körpern mit gemeinsamen Kontaktflächen. Vier Gussteile (2229–3957 Flächen) vernetzen jetzt bei allen
-  getesteten Größen.
-- **Feinere Anzeige großer Teile:** bis 20 Körper und 5000 Flächen 36 statt 6 Teilstücke je Vollkreis; Bohrungen
-  sahen vorher sechseckig aus. Falsch oder gar nicht gefüllte Flächen werden auch in der Anzeige repariert.
-- **Sehr flache Elemente** werden aufgerichtet (Eckknoten um wenige Prozent der kürzesten Kante verschoben), sonst
-  war das Gleichungssystem nicht lösbar (PARDISO -4).
-- Vernetzt wird linear, erst das fertige Volumennetz wird quadratisch; umgestülpte Elemente werden begradigt statt
-  mit der gmsh-Optimierung, die an Gussteilen abstürzte.
-- Der Hilfsprozess vernetzt die Original-STEP/IGES-Datei, die BREP-Kopie nur ersatzweise und mit Zeitlimit (gmsh blieb
-  an der Kopie eines Gussteils hängen).
-- Test `tests/mesh_repair_test.py`, auch in der CI.
+- **Meshing castings** (`simcraft/mesh_repair.py`): a tiny leftover face that gmsh cannot mesh no longer prevents the
+  mesh of the whole part; it is closed from its boundary nodes.
+- **Wrongly meshed faces detected:** gmsh filled some cylinder faces on the wrong side of the boundary without an
+  error (9510 instead of 2398 mm²). Every face is now compared with the CAD and remeshed if it deviates; if it stays
+  suspicious, its number is in the log.
+- **Intersections in the surface mesh** ("HXT 3D mesh failed"): at narrow gaps triangles intersect, fold or touch.
+  SimCraft finds them, cuts them out together with their neighbours and closes the hole again; the volume mesh is
+  then built from this shell in a separate gmsh model, and the mid-nodes go back onto the CAD surface. Also works for
+  several bodies with shared contact faces. Four castings (2229–3957 faces) now mesh at all tested sizes.
+- **Finer display of large parts:** up to 20 bodies and 5000 faces 36 instead of 6 segments per full circle; holes
+  looked hexagonal before. Wrongly filled or unfilled faces are repaired in the display too.
+- **Very flat elements** are raised (corner nodes moved by a few percent of the shortest edge); otherwise the
+  equation system could not be solved (PARDISO -4).
+- Meshing is linear; only the finished volume mesh becomes quadratic. Inverted elements are straightened instead of
+  using the gmsh optimisation, which crashed on castings.
+- The helper process meshes the original STEP/IGES file; the BREP copy only as a fallback and with a time limit (gmsh
+  hung on the copy of a casting).
+- Test `tests/mesh_repair_test.py`, also in CI.
 
 ## 0.10.1 – 2026-12-15
 
-- **Große STEP-Baugruppen stürzen nicht mehr ab** ([Issue 1](https://github.com/cortress/SimCraft/issues/1)):
-  gmsh trianguliert die Vorschau und erzeugt das Rechennetz in einem Hilfsprozess (`simcraft/gmsh_worker.py`, EXE:
-  `SimCraft.exe --gmsh-worker`). Stürzt gmsh ab, bleibt SimCraft offen: die Vorschau wird dann Fläche für Fläche in
-  mehreren Hilfsprozessen erzeugt, abstürzende Flächen fehlen in der Ansicht und werden im Protokoll mit Nummer
-  gemeldet; beim Rechennetz erscheint eine Meldung mit Abhilfe. Flächen und Körper werden nach dem BREP-Umweg über
-  Inhalt und Schwerpunkt zugeordnet (gmsh nummeriert dort bis zu 44 % der Flächen anders).
-- **Flächennetz mit einem Thread** (`Mesh.MaxNumThreads2D = 1`, Volumennetz weiter parallel): das parallele
-  Flächennetz von gmsh 4.15 scheitert an großen Baugruppen („unable to find“, „Identical points“) oder stürzt ab.
-- **Vorschau in Gruppen und gröber:** die Flächen werden in Gruppen zu 64 trianguliert (große Modelle in 4
-  Hilfsprozessen parallel); scheitert eine Gruppe, wird sie halbiert, stürzt gmsh ab oder hängt eine Fläche länger als
-  60 s, wird sie einzeln wiederholt bzw. ausgelassen. Große Baugruppen bekommen eine gröbere Vorschau (Mindestgröße,
-  Randgröße nicht ins Innere übernommen). 37 Körper/2746 Flächen: vorher Fehler bzw. Absturz, jetzt 40 000 Dreiecke in
-  27 s, alle Flächen da. 342 Körper/12 792 Flächen: 893 000 Dreiecke in 5 min, 152 Flächen ausgelassen und gemeldet.
-- Meldung bei gescheitertem Rechennetz („HXT 3D mesh failed“ u. ä.) verständlich mit Abhilfe.
-- EXE-Selbsttest prüft Vorschau und Netz über den Hilfsprozess.
-- Test `tests/gmsh_worker_test.py` (erzwungene Zugriffsverletzung im Hilfsprozess über `SIMCRAFT_GMSH_CRASH`,
-  Zuordnung vertauschter Flächennummern, Netz und STL über den Hilfsprozess); auch in der CI.
+- **Large STEP assemblies no longer crash** ([Issue 1](https://github.com/cortress/SimCraft/issues/1)): gmsh
+  triangulates the preview and creates the analysis mesh in a helper process (`simcraft/gmsh_worker.py`, EXE:
+  `SimCraft.exe --gmsh-worker`). If gmsh crashes, SimCraft stays open: the preview is then created face by face in
+  several helper processes, crashing faces are missing in the view and reported with their number in the log; for the
+  analysis mesh a message with a remedy appears. Faces and bodies are mapped after the BREP detour via content and
+  centroid (gmsh renumbers up to 44 % of the faces there).
+- **Surface mesh with one thread** (`Mesh.MaxNumThreads2D = 1`, volume mesh still parallel): the parallel surface
+  meshing of gmsh 4.15 fails on large assemblies ("unable to find", "Identical points") or crashes.
+- **Preview in groups and coarser:** faces are triangulated in groups of 64 (large models in 4 helper processes in
+  parallel); if a group fails it is halved, if gmsh crashes or a face hangs longer than 60 s it is retried alone or
+  skipped. Large assemblies get a coarser preview (minimum size, boundary size not carried into the interior). 37
+  bodies/2746 faces: before error or crash, now 40,000 triangles in 27 s, all faces present. 342 bodies/12,792 faces:
+  893,000 triangles in 5 min, 152 faces skipped and reported.
+- Message for a failed analysis mesh ("HXT 3D mesh failed" etc.) is understandable and names a remedy.
+- The EXE self-test checks preview and mesh via the helper process.
+- Test `tests/gmsh_worker_test.py` (forced access violation in the helper process via `SIMCRAFT_GMSH_CRASH`, mapping of
+  swapped face numbers, mesh and STL via the helper process); also in CI.
 
 ## 0.10.0 – 2026-12-15
 
-- **Zusatzpakete:** Große, nicht von allen gebrauchte Programme lädt SimCraft erst bei Bedarf von GitHub
-  (Datei › Einstellungen › Zusatzpakete: Installieren / Aktualisieren / Entfernen mit Fortschritt). Eigenes
-  GitHub-Release je Paket (Vorabversion, Tag `addon-<id>-<version>`), Größe und SHA-256 geprüft, nur Pfade im
-  Paketordner, Austausch atomar über `.new`/`.old`. Ordner `addons` neben der EXE; Updates lassen ihn stehen.
-  `simcraft/addons.py`, `gui/addons_ui.py`, Test `tests/addons_test.py`.
-- **OpenFOAM als zweiter Strömungslöser (Zusatzpaket, 50 MB Download):** rechnet Düsen und Sprinkler mit Austritt
-  ins Freie, an denen SU2 nicht konvergiert (Sprinkler 2 l/min: Massenbilanz 0,00 % statt 66 % daneben).
-  Druckrand mit Rückströmung (`totalPressure`), Volumenstrom exakt (`flowRateInletVelocity`), Polyedernetz um die
-  Knoten (polyDualMesh, auf Tetraedern sonst 18 % zu viel Wandreibung), zweistufig robust → genau. Ergebnis in
-  SU2-Form, Auswertung, Felder und Anzeige bleiben gleich. Ein Prozessorkern (MS-MPI bräuchte Adminrechte).
-- Karte Strömung: **Löser** automatisch / SU2 / OpenFOAM. Automatisch = OpenFOAM bei Austritt ins Freie, wenn
-  installiert; ohne Paket empfiehlt SimCraft es einmal. Umströmung rechnet immer SU2. Kennwertetabelle nennt den Löser.
-- Paketbau `build/make_addon_openfoam.py` (aus dem offiziellen Windows-Installer, ohne ihn auszuführen; 65 von
-  414 Dateien, 209 MB statt 650 MB), Upload `build/release_addon.ps1`. Bericht `docs/cfd/OPENFOAM.md`.
-- Konvergenz bei OpenFOAM auch über den Kennwert: Einlassdruck 100 Iterationen auf 0,2 % fest (Residuen bleiben bei
-  Strahlen ins Freie bei 10⁻⁵ stehen).
-- Tests: `cfd_run_test.py rohr_of` (Hagen-Poiseuille 1,85 %, Netz mittel), `duese_frei_of` (Massenbilanz 0,00 %;
-  Ausflusszahl grob 0,82, mittel 0,87, erwartet ~0,9 – KI-26). `duese_frei` (SU2) prüft jetzt, dass das nicht
-  konvergierte Ergebnis als unbrauchbar gekennzeichnet wird (war schon in 0.9.0 89 % daneben).
-- Empfehlungen in der Karte Strömung: Überschriften jetzt auch auf Englisch.
-- Lizenzen: `LICENSES.md` Abschnitt „Optional add-ons“ (OpenFOAM GPL-3.0 mit Quellcode-Link, GCC-Laufzeit,
-  winpthreads, zlib, Scotch, METIS; MS-MPI nicht enthalten). `CONTRIBUTING.md`/`AGENTS.md`: Zusatzpakete.
+- **Add-ons:** large programs not needed by everyone are downloaded from GitHub on demand (File › Settings › Add-ons:
+  install / update / remove with progress). Separate GitHub release per package (pre-release, tag
+  `addon-<id>-<version>`), size and SHA-256 checked, only paths inside the package folder, atomic replacement via
+  `.new`/`.old`. Folder `addons` next to the EXE; updates leave it in place. `simcraft/addons.py`,
+  `gui/addons_ui.py`, test `tests/addons_test.py`.
+- **OpenFOAM as second flow solver (add-on, 50 MB download):** computes nozzles and sprinklers discharging into open
+  space, where SU2 does not converge (sprinkler 2 l/min: mass balance 0.00 % instead of 66 % off). Pressure boundary
+  with backflow (`totalPressure`), exact flow rate (`flowRateInletVelocity`), polyhedral mesh around the nodes
+  (polyDualMesh; on tetrahedra otherwise 18 % too much wall friction), two stages robust → accurate. Result in SU2
+  form, so evaluation, fields and display stay the same. One processor core (MS-MPI would need admin rights).
+- Flow card: **Solver** automatic / SU2 / OpenFOAM. Automatic = OpenFOAM for discharge into open space if installed;
+  without the package SimCraft recommends it once. External flow always computes with SU2. The key-figure table names
+  the solver.
+- Package build `build/make_addon_openfoam.py` (from the official Windows installer, without running it; 65 of 414
+  files, 209 MB instead of 650 MB), upload `build/release_addon.ps1`. Report `docs/cfd/OPENFOAM.md`.
+- Convergence with OpenFOAM also via the key figure: inlet pressure fixed to 0.2 % over 100 iterations (residuals
+  stall at 10⁻⁵ for jets into open space).
+- Tests: `cfd_run_test.py rohr_of` (Hagen-Poiseuille 1.85 %, medium mesh), `duese_frei_of` (mass balance 0.00 %;
+  discharge coefficient coarse 0.82, medium 0.87, expected ~0.9 – KI-26). `duese_frei` (SU2) now checks that the
+  unconverged result is marked as unusable (it was already 89 % off in 0.9.0).
+- Recommendations in the Flow card: headings now in English too.
+- Licences: `LICENSES.md` section "Optional add-ons" (OpenFOAM GPL-3.0 with source link, GCC runtime, winpthreads,
+  zlib, Scotch, METIS; MS-MPI not included). `CONTRIBUTING.md`/`AGENTS.md`: add-ons.
 
 ## 0.9.0 – 2026-12-14
 
-- **Englische Oberfläche:** Datei › Einstellungen › Sprache (Automatisch nach Windows-Sprache, Deutsch, English).
-  Texte im Code bleiben deutsch; `simcraft/i18n.py` übersetzt an der Qt-Grenze (Beschriftungen, Knöpfe, Menüs,
-  Tooltips, Meldungen, Auswahllisten, Protokoll) aus `simcraft/locale/en.json` (~1100 Einträge, Vorlagen für
-  f-Strings mit `{}`), dazu 3D-Fenster und PDF-Bericht. Zahlen je Sprache (0,5 / 0.5; 66.230 / 66,230).
-  `build/i18n_check.py` findet Texte ohne Übersetzung; `SIMCRAFT_I18N_MISSING` protokolliert zur Laufzeit.
-- **Einstellungsdialog** (Datei › Einstellungen …, Strg+,): Sprache, Design, Projektion beim Start, Threads für
-  Löser/Vernetzung, automatische Updates, SolidCraft-Pfad, Dateizuordnung; Neustart auf Wunsch.
-- **Open Source:** Lizenz GPL-3.0 (`LICENSE`), Drittlizenzen und Danksagungen in `LICENSES.md` (auch in der EXE und
-  im „Über SimCraft“-Hinweis). Für Mitwirkende: `CONTRIBUTING.md`, `AGENTS.md` (Anleitung für KI-Agenten),
-  `CODE_OF_CONDUCT.md`, `SECURITY.md`, `TODO.md`, `docs/KNOWN_ISSUES.md` (Fehlerliste mit IDs), Issue- und
-  PR-Vorlagen, GitHub-Actions-Tests (`.github/workflows/tests.yml`).
+- **English UI:** File › Settings › Language (automatic by Windows language, German, English). Texts in the code stay
+  German; `simcraft/i18n.py` translates at the Qt boundary (labels, buttons, menus, tooltips, messages, combo boxes,
+  log) from `simcraft/locale/en.json` (~1100 entries, templates for f-strings with `{}`), plus 3D view and PDF report.
+  Numbers per language (0,5 / 0.5; 66.230 / 66,230). `build/i18n_check.py` finds texts without translation;
+  `SIMCRAFT_I18N_MISSING` logs them at run time.
+- **Settings dialog** (File › Settings …, Ctrl+,): language, theme, projection at start, threads for solver/meshing,
+  automatic updates, SolidCraft path, file association; restart on request.
+- **Open source:** licence GPL-3.0 (`LICENSE`), third-party licences and acknowledgements in `LICENSES.md` (also in the
+  EXE and in the "About SimCraft" note). For contributors: `CONTRIBUTING.md`, `AGENTS.md` (guide for AI agents),
+  `CODE_OF_CONDUCT.md`, `SECURITY.md`, `TODO.md`, `docs/KNOWN_ISSUES.md` (issue list with IDs), issue and PR
+  templates, GitHub Actions tests (`.github/workflows/tests.yml`).
 
 ## 0.8.0 – 2026-12-14
 
-- **Automatische Updates:** Die EXE prüft beim Start (nach 4 s, im Hintergrund) das neueste Release auf GitHub
-  (`cortress/SimCraft`, öffentlich, ohne Anmeldung). Ist es neuer, lädt sie das ZIP in `_update` im Programmordner,
-  prüft Größe und SHA-256 und entpackt es. Oben rechts erscheint „Update x.y.z – neu starten“; sonst wird das Update
-  beim Beenden eingespielt. Ein Hilfsskript tauscht nach dem Beenden `SimCraft.exe`, `_internal`, `samples`, `su2`
-  und `README.md` per Umbenennen (Sekunden), leert den Numba-Cache und startet neu. `settings.json` und eigene
-  Dateien bleiben; bei einem Fehler (Datei gesperrt) stellt es den alten Stand wieder her (`_update\update.log`).
-- Datei-Menü: „Nach Updates suchen …“ und „Beim Start automatisch aktualisieren“ (abschaltbar).
-- Kein Schreibrecht im Programmordner oder zu wenig Speicher: kein Update, Hinweis bei der manuellen Suche.
-- Test `src/tests/updater_test.py` (kleines Test-Release, Austausch, Rückfall); Selbsttest der EXE prüft HTTPS.
-- Repo heißt jetzt `cortress/SimCraft`.
+- **Automatic updates:** at start (after 4 s, in the background) the EXE checks the newest release on GitHub
+  (`cortress/SimCraft`, public, no login). If it is newer, it downloads the ZIP into `_update` in the program folder,
+  checks size and SHA-256 and unpacks it. "Update x.y.z – restart" appears at the top right; otherwise the update is
+  applied on exit. A helper script swaps `SimCraft.exe`, `_internal`, `samples`, `su2` and `README.md` by renaming
+  after exit (seconds), clears the Numba cache and restarts. `settings.json` and own files stay; on an error (file
+  locked) it restores the old state (`_update\update.log`).
+- File menu: "Check for updates …" and "Update automatically at start" (can be switched off).
+- No write permission in the program folder or too little space: no update, note on the manual check.
+- Test `src/tests/updater_test.py` (small test release, replacement, fallback); the EXE self-test checks HTTPS.
+- The repo is now called `cortress/SimCraft`.
 
 ## 0.7.0 – 2026-12-14
 
-- **Große Verformung (geometrisch nichtlinear)** als Option der Statik („Rechnung“ → Häkchen). Total-Lagrange,
-  St. Venant–Kirchhoff mit den vorhandenen Werkstoffmatrizen (3D-Druck transversal isotrop, Hülle/Füllung je
-  Integrationspunkt), Newton-Raphson mit Laststufen und selbst angepasster Schrittweite; Spannungen als
-  Cauchy-Spannung in der verformten Lage. Wärmedehnung, vorgegebene Verschiebungen und Schrauben laufen mit.
-  Kräfte und Druck bleiben richtungstreu (wirken in der Ausgangsrichtung).
-- Überlast mit großer Verformung: SimCraft sucht den Lastanteil, bei dem der kleinste Sicherheitsfaktor 1 erreicht
-  (Sekante, auf 1 % genau), und zeigt in der 1:1-Ansicht diesen Zustand; die Animation folgt den echten Laststufen.
-- Findet der Löser keine Lösung (Knicken, Durchschlagen), meldet er, bis zu welchem Lastanteil er kam.
-- Prüffall `validate.py` 10: Kragbalken mit großer Endlast gegen die exakte Elastica (Mattiasson 1981):
-  Absenkung 0,14 %, Verkürzung 0,27 %. Selbsttest der EXE prüft die große Verformung mit.
-- Bewertung: lineare Rechnung mit großer Verformung empfiehlt die Option; „Versagen bei … %“ aus der nichtlinearen
-  Rechnung.
+- **Large deformation (geometrically nonlinear)** as an option of the static analysis ("Analysis" → checkbox). Total
+  Lagrangian, St. Venant–Kirchhoff with the existing material matrices (3D printing transversely isotropic,
+  shell/infill per integration point), Newton-Raphson with load steps and adaptive step size; stresses as Cauchy
+  stress in the deformed configuration. Thermal expansion, prescribed displacements and bolts are included. Forces
+  and pressure keep their direction (act in the original direction).
+- Overload with large deformation: SimCraft searches the load fraction at which the smallest safety factor reaches 1
+  (secant, accurate to 1 %) and shows this state in the 1:1 view; the animation follows the real load steps.
+- If the solver finds no solution (buckling, snap-through), it reports the load fraction it reached.
+- Validation case `validate.py` 10: cantilever with a large end load against the exact elastica (Mattiasson 1981):
+  deflection 0.14 %, shortening 0.27 %. The EXE self-test checks large deformation too.
+- Assessment: a linear analysis with large deformation recommends the option; "failure at … %" from the nonlinear
+  analysis.
 
 ## 0.6.1 – 2026-12-14
 
-- **Bambu Studio / OrcaSlicer `.gcode.3mf`** direkt laden (ZIP mit `Metadata/plate_N.gcode`); Slicer-Name aus der
-  Kopfzeile „; BambuStudio …“ erkannt.
-- **Druckrichtung aus dem G-Code:** Gesucht wird über alle drei Achsen × 4 Drehungen × aufrecht/kopfüber; die
-  gefundene Richtung gilt für Werkstoffrichtung und Layer-Bewertung und wird in der Oberfläche übernommen.
-- Lage-Maß jetzt exakt (Abstand Außenwand-Bahn zum nächsten Oberflächendreieck). Vorher bei großen Teilen über
-  ausgedünnte Stichproben zu grob (Median 0,4–0,5 statt 0,21 mm).
-- Hülle aus G-Code: Elemente mit massiven Bahnen werden an allen 64 Integrationspunkten geprüft. Zwischen echten
-  Bahnen bleiben Lücken; „rein massive“ Elemente waren nur zu ~90 % gefüllt, die Hülle war 4–5 % zu groß.
-- Geprüft mit einem Bambu-Teil des Nutzers (ABS, 400 Schichten, 104 × 104 × 80 mm): Außenwand 0,21 mm von der
-  Oberfläche (= halbe Linienbreite 0,42), Masse 105,4 g gegen 106,9 g laut G-Code (Überlappung zählt nicht doppelt).
-- Langer G-Code-Dateiname verbreitert das Panel nicht mehr.
-- **Überlast in 1:1:** Hält ein Teil die Last nicht (Sicherheitsfaktor < 1), zeigt die 1:1-Ansicht Verformung und
-  Werte im Moment des Versagens (Last = kleinster Sicherheitsfaktor) statt der unmöglichen vollen Last; die Animation
-  läuft bis dorthin („Last 4 %“). Vorher wurden überlastete Teile riesig verzerrt dargestellt.
-- 3D-Ansicht: Bleibt die Verformung über 10 % der Bauteilgröße (oder ist sie überhöht), erklärt ein Hinweis, dass die
-  lineare Rechnung die Form verzerrt (Punkte wandern geradlinig statt auf einem Bogen).
-- **3D-Druck in allen Analysearten geprüft:**
-  - Wärmedehnung: Die Last wird an den Grenzen Hülle/Füllung je Integrationspunkt gerechnet wie die Steifigkeit.
-    Vorher erzeugte freie Wärmedehnung Scheinspannungen (16 MPa bei 40 K an einem PLA-Stab, jetzt 0).
-  - Wärmeleitung: Hülle und Füllung in Reihe je Integrationspunkt. Die Füllung leitet jetzt auch über die Luft in
-    den Zellen (vorher nur Kunststoff × Fülldichte, bei 15 % halb so viel wie richtig).
-  - Statik mit Temperaturlast: Bewertung warnt, wenn die Bauteiltemperatur die Gebrauchsgrenze des Werkstoffs
-    erreicht (PLA etwa 50 °C, ABS 80 °C); Zusammenfassung zeigt „Bauteiltemperatur max.“.
-  - Neue Prüffälle in `validate.py`: 6e freie Wärmedehnung (0,00 %, keine Scheinspannung), 6f Wärmeleitung quer
-    durch eine gedruckte Platte (0,6 %), 6g Längseigenfrequenz eines gedruckten Stabs (0,8 %).
+- **Bambu Studio / OrcaSlicer `.gcode.3mf`** loaded directly (ZIP with `Metadata/plate_N.gcode`); slicer name
+  recognised from the header line "; BambuStudio …".
+- **Print direction from the G-code:** the search runs over all three axes × 4 rotations × upright/upside down; the
+  direction found is used for the material direction and the layer assessment and is applied in the UI.
+- Placement measure now exact (distance of the outer-wall path to the nearest surface triangle). Before, for large
+  parts it was too coarse due to thinned samples (median 0.4–0.5 instead of 0.21 mm).
+- Shell from G-code: elements with solid paths are checked at all 64 integration points. Gaps remain between real
+  paths; "purely solid" elements were only ~90 % filled, the shell was 4–5 % too large.
+- Checked with a user's Bambu part (ABS, 400 layers, 104 × 104 × 80 mm): outer wall 0.21 mm from the surface (= half
+  the line width 0.42), mass 105.4 g against 106.9 g according to the G-code (overlap does not count twice).
+- A long G-code file name no longer widens the panel.
+- **Overload in 1:1:** if a part does not withstand the load (safety factor < 1), the 1:1 view shows deformation and
+  values at the moment of failure (load = smallest safety factor) instead of the impossible full load; the animation
+  runs up to there ("Load 4 %"). Before, overloaded parts were shown hugely distorted.
+- 3D view: if the deformation exceeds 10 % of the part size (or is exaggerated), a note explains that the linear
+  analysis distorts the shape (points move in straight lines instead of on an arc).
+- **3D printing checked in all analysis types:**
+  - Thermal expansion: the load is computed per integration point at the shell/infill boundaries like the stiffness.
+    Before, free thermal expansion produced spurious stresses (16 MPa at 40 K in a PLA bar, now 0).
+  - Heat conduction: shell and infill in series per integration point. The infill now also conducts through the air
+    in the cells (before only plastic × infill density, at 15 % half the correct value).
+  - Statics with temperature load: the assessment warns when the part temperature reaches the service limit of the
+    material (PLA about 50 °C, ABS 80 °C); the summary shows "part temperature max.".
+  - New validation cases in `validate.py`: 6e free thermal expansion (0.00 %, no spurious stress), 6f heat conduction
+    across a printed plate (0.6 %), 6g longitudinal natural frequency of a printed bar (0.8 %).
 
 ## 0.6.0 – 2026-12-14
 
-**3D-Druck mit Wänden und Füllung**
-- Neue Druckeinstellungen unter *Werkstoff* (bei gedruckten Werkstoffen): Wandstärke, Fülldichte, Füllmuster
-  (Gyroid, Gitter, Dreiecke, Kubisch), Decklagen, Bodenlagen, Schichthöhe. Werte wie im Slicer.
-- Wände (um alle Seitenflächen und Bohrungen), Deck- und Bodenlagen rechnen massiv, der Kern mit der Füllung.
-  Steifigkeit, Festigkeit, Masse und Wärmeleitung der Füllung nach Richtwerten je Muster (Gibson/Ashby).
-- Elemente an der Grenze Hülle/Füllung: Werkstoff je Integrationspunkt (64 Punkte), so bleibt die dünne Hülle
-  auch bei grobem Netz an ihrem Ort. Ohne das war der Stab 2–3 % zu weich, der Balken bis 4 %.
-- Zusammenfassung zeigt Einstellungen, Anteil Hülle/Füllung und gedruckte Masse in g.
-- Prüfung (`validate.py` 6b/6c): Zugstab EA 0,03 %, Kragbalken EI 0,42 %, Masse 0,35 % gegen Handrechnung.
-- Ältere Projekte ohne Druckeinstellungen rechnen wie bisher massiv (100 %); neue Studien starten mit 0,8 mm Wand,
-  15 % Gyroid, 5/3 Lagen à 0,2 mm.
+**3D printing with walls and infill**
+- New print settings under *Material* (for printed materials): wall thickness, infill density, infill pattern (gyroid,
+  grid, triangles, cubic), top layers, bottom layers, layer height. Values as in the slicer.
+- Walls (around all side faces and holes), top and bottom layers compute as solid, the core with the infill.
+  Stiffness, strength, mass and heat conduction of the infill from guide values per pattern (Gibson/Ashby).
+- Elements at the shell/infill boundary: material per integration point (64 points), so the thin shell stays in place
+  even with a coarse mesh. Without it the bar was 2–3 % too soft, the beam up to 4 %.
+- The summary shows settings, shell/infill share and printed mass in g.
+- Check (`validate.py` 6b/6c): tension bar EA 0.03 %, cantilever EI 0.42 %, mass 0.35 % against hand calculation.
+- Older projects without print settings compute as solid as before (100 %); new studies start with 0.8 mm wall, 15 %
+  gyroid, 5/3 layers of 0.2 mm.
 
-**G-Code statt Einstellungen**
-- *Druckeinstellungen › G-Code laden*: Die echten Bahnen aus PrusaSlicer, OrcaSlicer, Bambu Studio oder Cura
-  (Kommentare `;TYPE:` / `; FEATURE:`) bestimmen Wände, Deck-/Bodenlagen und die örtliche Fülldichte.
-  Schürze, Rand, Stützen und Reinigungsturm zählen nicht. G0/G1, G2/G3-Bögen, M82/M83, G92, G90/G91.
-- Lage im Drucker automatisch: Druckrichtung → Drucker-Z, 4 Drehungen × aufrecht/kopfüber, Verschiebung über die
-  Begrenzungsbox, Maß = Abstand der Außenwand zur Bauteiloberfläche. Die Zusammenfassung zeigt die Lage, den Abstand
-  (≈ halbe Linienbreite, wenn es passt) und warnt ab 0,6 mm.
-- Ein Punkt zählt zur Hülle, wenn er in einer massiven Bahn liegt (Quader aus Mittellinie, Breite aus dem Volumen,
-  Schichthöhe). Füllmuster aus dem Kopf oder aus den Bahnen erkannt (Cura schreibt den Standard nicht hin).
-- Neue Ergebnisfelder *3D-Druck: Hüllanteil* und *3D-Druck: Fülldichte*; Zusammenfassung mit Masse laut G-Code.
-- Test `gcode_test.py`: Volumen exakt, Hülle im Netz 1,3 %, Füllung 0,9 %, EA 0,8 %, Masse 0,8 %. Echter
-  Cura-Kalibrierwürfel: Hülle 3009 statt 3044 mm³ (Überlappung), Füllung 1479 statt 1473 mm³.
+**G-code instead of settings**
+- *Print settings › Load G-code*: the real paths from PrusaSlicer, OrcaSlicer, Bambu Studio or Cura (comments
+  `;TYPE:` / `; FEATURE:`) determine walls, top/bottom layers and the local infill density. Skirt, brim, supports and
+  wipe tower do not count. G0/G1, G2/G3 arcs, M82/M83, G92, G90/G91.
+- Placement in the printer automatically: print direction → printer Z, 4 rotations × upright/upside down, offset via
+  the bounding box, measure = distance of the outer wall to the part surface. The summary shows the placement, the
+  distance (≈ half the line width when it fits) and warns from 0.6 mm.
+- A point counts as shell if it lies in a solid path (box from the centre line, width from the volume, layer height).
+  Infill pattern recognised from the header or from the paths (Cura does not write the default).
+- New result fields *3D print: shell share* and *3D print: infill density*; summary with mass according to the G-code.
+- Test `gcode_test.py`: volume exact, shell in the mesh 1.3 %, infill 0.9 %, EA 0.8 %, mass 0.8 %. Real Cura
+  calibration cube: shell 3009 instead of 3044 mm³ (overlap), infill 1479 instead of 1473 mm³.
 
-## 0.5.1 – 2026-12-14 (nicht als eigenes Release veröffentlicht, enthalten in 0.6.0)
+## 0.5.1 – 2026-12-14 (not published as a separate release, included in 0.6.0)
 
-- Schrift im 3D-Fenster (Farbskala, Titel, Legende, Min/Max) ist wieder scharf. Kantenglättung jetzt MSAA statt SSAA;
-  SSAA rendert das ganze Bild größer und rechnet es herunter, das zeichnete auch die Schrift weich.
-- Legende oben rechts ragte aus dem Fenster („Feste Einspa…“). Ursache: pyvista berechnet bei „upper right“ die
-  x-Position aus der Höhe statt der Breite. SimCraft setzt die Position jetzt selbst und bemisst die Breite nach dem
-  längsten Eintrag.
+- Text in the 3D view (colour bar, title, legend, min/max) is sharp again. Anti-aliasing now MSAA instead of SSAA;
+  SSAA renders the whole image larger and scales it down, which also blurred the text.
+- The legend at the top right stuck out of the window ("Feste Einspa…"). Cause: for "upper right" pyvista computes the
+  x position from the height instead of the width. SimCraft now sets the position itself and sizes the width by the
+  longest entry.
 
 ## 0.5.0 – 2026-12-14
 
-**Helles Design**
-- Schalter „Hell/Dunkel“ im Menüband unter Ansicht › Design. Die Wahl wird gespeichert und gilt beim nächsten Start.
-- Umgeschaltet werden Oberfläche, Icons, 3D-Fenster (Hintergrund, Beschriftungen, Kanten, Stromlinien) und
-  Verlaufsdiagramm, ohne Neustart.
+**Light theme**
+- Switch "Light/Dark" in the ribbon under View › Theme. The choice is saved and applies at the next start.
+- UI, icons, 3D view (background, labels, edges, streamlines) and history chart switch without restart.
 
-**Turbulente Strömung robust (Phase 4b, [Bericht](docs/cfd/PHASE4B.md))**
-- Der turbulente Rohrbogen (SST) konvergiert jetzt in 600 Iterationen (vorher nach 2000 nicht, Ergebnis
-  unbrauchbar). Massenbilanz 0,5 %, Volumenstrom 0,6 %.
-- Ursache: Die Rekonstruktion 2. Ordnung lief aus dem Anfangsfeld in eine falsche Lösung (Auslass 5× Einlass), obwohl
-  das Residuum gut aussah.
-- Lösung: zweistufiger Start, zuerst 400 Iterationen mit dem strengen Barth-Jespersen-Begrenzer, dann genau mit
-  Venkatakrishnan. Barth-Jespersen allein wäre zu ungenau (Körper: c_W 0,55 statt 0,29).
-- Durchströmung rechnet mit 5 % Turbulenzgrad am Einlass (vorher 1 %, Turbulenz klang im Rohr ab).
-- Gerades Rohr Re 10 600 gegen Blasius: neuer Test `cfd_run_test.py rohr_turb`.
-- Mitlaufender Boden ist jetzt eine bewegte Wand mit Anströmgeschwindigkeit (vorher reibungsfrei angenähert).
+**Robust turbulent flow (phase 4b, [report](docs/cfd/PHASE4B.md))**
+- The turbulent pipe bend (SST) now converges in 600 iterations (before not after 2000, result unusable). Mass balance
+  0.5 %, flow rate 0.6 %.
+- Cause: the 2nd-order reconstruction ran from the initial field into a wrong solution (outlet 5× inlet), although the
+  residual looked good.
+- Solution: two-stage start, first 400 iterations with the strict Barth-Jespersen limiter, then accurately with
+  Venkatakrishnan. Barth-Jespersen alone would be too inaccurate (body: c_D 0.55 instead of 0.29).
+- Internal flow computes with 5 % turbulence intensity at the inlet (before 1 %, turbulence decayed in the pipe).
+- Straight pipe Re 10,600 against Blasius: new test `cfd_run_test.py rohr_turb`.
+- The moving floor is now a wall moving with the free-stream velocity (before approximated as frictionless).
 
-**Düsen und Sprinkler, Empfehlungen ([Bericht](docs/cfd/DUESEN.md))**
-- „Austritt ins Freie“ (Versuch, noch nicht verlässlich, siehe Bericht): Für Düsen und Sprinkler, deren Austritt auf gewölbten Flächen liegt, braucht es keinen
-  Auslass mehr. SimCraft legt einen Umgebungsraum um das Bauteil, der Strahl tritt dort aus.
-- Neue Kennwerte: K-Faktor, Strahlgeschwindigkeit, wirksamer Querschnitt und ζ bezogen auf die engste Öffnung.
-- Das Netz wird je Fläche nach dem engsten durchströmten Spalt verfeinert. Kaum durchströmte Spalte (Gewinde, Rändel)
-  und Passungsspalte zwischen Teilen bleiben grob, das spart Zellen (Sprinkler 0,9 Mio. statt 16,5 Mio.).
-- Die erste Wandzelle richtet sich nach der höchsten Geschwindigkeit, nicht mehr nach dem Einlass. Wo sich Schichten in
-  engen Spalten schneiden, wird dort ohne Schichten vernetzt statt überall.
-- Empfehlungen in der Karte Strömung: Vorschläge aus Bauteil, Studie, Netz und Ergebnis (Strömungsart, Iterationen,
-  Netzstufe, Wandschichten, Austritt ins Freie …), mit einem Klick übernehmen. Dazu allgemeine Hinweise.
+**Nozzles and sprinklers, recommendations ([report](docs/cfd/NOZZLES.md))**
+- "Discharge into open space" (experimental, not yet reliable, see report): nozzles and sprinklers whose outlet lies
+  on curved faces no longer need an outlet. SimCraft places an ambient region around the part, the jet discharges
+  there.
+- New key figures: K-factor, jet velocity, effective cross-section and ζ referred to the narrowest opening.
+- The mesh is refined per face according to the narrowest flowed-through gap. Gaps hardly flowed through (thread,
+  knurl) and fit gaps between parts stay coarse, which saves cells (sprinkler 0.9 million instead of 16.5 million).
+- The first wall cell follows the highest velocity, no longer the inlet. Where layers intersect in narrow gaps,
+  meshing is done without layers there instead of everywhere.
+- Recommendations in the Flow card: proposals from part, study, mesh and result (flow type, iterations, mesh level,
+  wall layers, discharge into open space …), applied with one click. Plus general notes.
 
-**Strömungsergebnisse ([Bericht](docs/cfd/PHASE5.md#nachtrag-2026-12-10-bisher-offene-punkte))**
-- Teilchen wandern in der Zeitleiste mit der echten Geschwindigkeit entlang der Stromlinien.
-- Werte antasten: Klick auf Schnittebene oder Wand zeigt den Wert in der Statuszeile.
-- Verlustbeiwert ζ für Durchströmungen in der Wertetabelle.
-- Strömungsergebnisse werden im Projekt gespeichert; nach dem Öffnen muss nicht neu gerechnet werden.
+**Flow results ([report](docs/cfd/PHASE5.md#addendum-2026-12-10-points-open-until-then))**
+- Particles move along the streamlines in the timeline with the real velocity.
+- Probing values: a click on the section plane or wall shows the value in the status bar.
+- Loss coefficient ζ for internal flow in the value table.
+- Flow results are saved in the project; after opening no recomputation is needed.
 
 ## 0.4.0 – 2026-12-09
 
-**STL-Import**
-- STL-Dateien (ASCII und binär) lassen sich wie STEP öffnen und mit FEM rechnen.
-- Flächen werden nach Knickwinkel (40°) erkannt: Ebenen, Bohrungen und Rundungen sind einzeln anklickbar.
-- Beim Vernetzen baut gmsh die STL-Oberfläche neu auf (Reparametrisierung) und vernetzt sie in der gewählten
-  Netzgröße. Die dabei entstehenden Flächenstücke werden den Flächen wieder zugeordnet.
-  - Robust bei Splitterdreiecken aus CAD-Exporten (Fächer auf Deckeln, lange Streifen) und bei sehr feinen STL
-    (270.000 Dreiecke → ca. 32.000 Elemente in 20 s).
-  - Verworfen: eigene Verfeinerung der STL-Dreiecke (hängt bei Fächern) und Ausdünnen mit VTK (erzeugt Splitter,
-    an denen der Vernetzer abstürzt). Die Verfeinerung bleibt als Rückfall.
-- Offene STL (Löcher, Mehrfachkanten) werden mit klarer Meldung abgelehnt. Maße werden als mm gelesen.
-- Strömungsstudien brauchen weiterhin STEP (Meldung bei STL).
-- Genauigkeit (`src/tests/stl_test.py`):
-  - Kragbalken aus 12 Dreiecken 0,96 % zu Timoshenko.
-  - Platte mit Bohrungen, STL gegen STEP: Durchbiegung 0,08 %, Spannung 0,62 %; feine STL 0,09 %.
-  - Zylinder mit Splitter-Fächern: Stauchung 0,36 % zur Handrechnung.
-- Der Selbsttest der EXE (`--selftest`) rechnet jetzt auch einen STL-Zylinder.
-- Beispiel `samples/platte_bohrungen.stl`.
+**STL import**
+- STL files (ASCII and binary) can be opened like STEP and computed with FEM.
+- Faces are detected by crease angle (40°): planes, holes and fillets can be clicked individually.
+- When meshing, gmsh rebuilds the STL surface (reparametrisation) and meshes it at the chosen mesh size. The resulting
+  surface patches are mapped back to the faces.
+  - Robust with sliver triangles from CAD exports (fans on caps, long strips) and with very fine STL (270,000
+    triangles → about 32,000 elements in 20 s).
+  - Rejected: own refinement of the STL triangles (hangs on fans) and decimation with VTK (produces slivers on which
+    the mesher crashes). The refinement remains as a fallback.
+- Open STL (holes, non-manifold edges) are rejected with a clear message. Dimensions are read as mm.
+- Flow studies still need STEP (message for STL).
+- Accuracy (`src/tests/stl_test.py`):
+  - cantilever from 12 triangles 0.96 % to Timoshenko.
+  - plate with holes, STL against STEP: deflection 0.08 %, stress 0.62 %; fine STL 0.09 %.
+  - cylinder with sliver fans: compression 0.36 % to hand calculation.
+- The EXE self-test (`--selftest`) now also computes an STL cylinder.
+- Sample `samples/platte_bohrungen.stl`.
 
-**Schlankere portable Version (1,25 GB → 815 MB entpackt, inkl. Strömungslöser)**
-- `import vtk` lud alle ~170 VTK-Module; jetzt gezielte Importe (VTK 243 → 160 MB).
-  - Erlaubte Module stehen in `build/vtk_modules.txt`.
-  - `build/vtk_check.py` lässt Tests mit genau diesen Modulen laufen. Fehlende Module (pyvista lädt viele erst beim
-    Benutzen) fallen so vor dem Build auf, nicht erst in der EXE.
-- Intel MKL nur mit AVX2-Kernen (`MKL_ENABLE_INSTRUCTIONS=AVX2`), ohne AVX-512/AVX10/SSE4 und VML (500 → 220 MB).
-  Voraussetzung: Prozessor mit AVX2 (Intel ab 2013, AMD ab 2015).
-- Ohne Qt Quick/QML/PDF/Netzwerk, Software-OpenGL, fremde Übersetzungen, unbenutzte SciPy-Teile, AVIF-Codec und
-  matplotlib-Schriften.
-- Der Strömungslöser `SU2_CFD.exe` liegt jetzt im Build (`su2\`), dazu die Beispielmodelle unter `samples\`.
+**Leaner portable version (1.25 GB → 815 MB unpacked, incl. flow solver)**
+- `import vtk` loaded all ~170 VTK modules; now specific imports (VTK 243 → 160 MB).
+  - Allowed modules are listed in `build/vtk_modules.txt`.
+  - `build/vtk_check.py` runs tests with exactly these modules. Missing modules (pyvista loads many only on use) thus
+    show up before the build, not only in the EXE.
+- Intel MKL only with AVX2 kernels (`MKL_ENABLE_INSTRUCTIONS=AVX2`), without AVX-512/AVX10/SSE4 and VML
+  (500 → 220 MB). Requirement: processor with AVX2 (Intel from 2013, AMD from 2015).
+- Without Qt Quick/QML/PDF/network, software OpenGL, foreign translations, unused SciPy parts, AVIF codec and
+  matplotlib fonts.
+- The flow solver `SU2_CFD.exe` is now in the build (`su2\`), plus the sample models under `samples\`.
 
-**Strömung Phase 0–5** (Einzelheiten unten)
+**Flow phases 0–5** (details below)
 
-**Strömungssimulation, Phase 0 (Machbarkeit) – GO für SU2** ([Bericht](docs/cfd/PHASE0.md))
-- SU2 8.6.0 (OpenMP-Build) portabel in `_tools\su2`, `build/setup.ps1` lädt es automatisch.
-- `src/simcraft/cfd/su2.py`: SU2 finden und starten (Threads, Abbruch, Log), Konfiguration schreiben, CSV lesen,
-  Grundkonfiguration inkompressibel-laminar (CFL 1000, FGMRES/ILU 10 Iterationen bei 10⁻⁴).
-- `src/tests/cfd_validate.py`: Rohrströmung Hagen-Poiseuille (3D), Zylinder Schäfer/Turek 2D-1, Kugel Re 100 (3D) –
-  alle < 2 %. Noch nicht in der Oberfläche.
+**Flow simulation, phase 0 (feasibility) – GO for SU2** ([report](docs/cfd/PHASE0.md))
+- SU2 8.6.0 (OpenMP build) portable in `_tools\su2`; `build/setup.ps1` downloads it automatically.
+- `src/simcraft/cfd/su2.py`: find and start SU2 (threads, abort, log), write the configuration, read CSV, base
+  configuration incompressible laminar (CFL 1000, FGMRES/ILU 10 iterations at 10⁻⁴).
+- `src/tests/cfd_validate.py`: pipe flow Hagen-Poiseuille (3D), cylinder Schäfer/Turek 2D-1, sphere Re 100 (3D) – all
+  < 2 %. Not yet in the UI.
 
-**Strömung: Rechenzeit, Phase 1 (Datenmodell) und Phase 2 (Strömungsgebiet)** ([Bericht](docs/cfd/PHASE1_2.md))
-- Rechenzeit gemessen (`src/tests/cfd_bench.py`): Vorkonditionierer LU_SGS statt ILU (−30 %), Threads = physische
-  Kerne (16 logische Threads waren langsamer als 8). Ergebnisse unverändert (Rohr Δp 1,50 %, Kugel c_W 1,10 %).
-- Neue Studien **Aero (Umströmung)** und **Strömung (Durchströmung)** im Menüband und im „+“-Menü.
-- Fluid-Bibliothek `simcraft/fluids.py` (Luft 20/40 °C, Wasser 20/60 °C, Wasser-Glykol, HLP 46).
-- Randbedingungen Einlass (Geschwindigkeit, Volumenstrom l/min, Massenstrom kg/s), Auslass (Druck),
-  reibungsfreie Wand, Symmetrieebene – Menüband *Lasten & Lager › Strömung*.
-- Karte *Strömung*: Fluid, Anströmung, Richtung, Boden, Kanalabstände, Fluidraum, Strömungsart, Reynolds-/Machzahl.
-- Volumenstrom-Regelung (`su2.regulate_inflow`): Einlassgeschwindigkeit wird bis ±0,5 % auf den Sollwert geregelt.
-- `simcraft/cfd/domain.py`: virtueller Windkanal, Hohlraum mit automatisch gesetzten Deckeln, Bauteil als Fluid;
-  Menüband *Gebiet* erzeugt und zeigt es im 3D-Fenster. Speichern in `.simcraft`.
-- Beispielteile `samples/rohrbogen.step`, `samples/koerper.step`; Tests `cfd_domain_test.py`, `gui_flow_smoke.py`.
-- Vernetzen und Rechnen der Strömung in der Oberfläche folgen (Phase 3/4).
+**Flow: computing time, phase 1 (data model) and phase 2 (flow domain)** ([report](docs/cfd/PHASE1_2.md))
+- Computing time measured (`src/tests/cfd_bench.py`): preconditioner LU_SGS instead of ILU (−30 %), threads = physical
+  cores (16 logical threads were slower than 8). Results unchanged (pipe Δp 1.50 %, sphere c_D 1.10 %).
+- New studies **Aero (external flow)** and **Flow (internal flow)** in the ribbon and in the "+" menu.
+- Fluid library `simcraft/fluids.py` (air 20/40 °C, water 20/60 °C, water-glycol, HLP 46).
+- Boundary conditions inlet (velocity, flow rate l/min, mass flow kg/s), outlet (pressure), frictionless wall,
+  symmetry plane – ribbon *Loads & supports › Flow*.
+- *Flow* card: fluid, free stream, direction, floor, channel distances, fluid region, flow type, Reynolds/Mach number.
+- Flow-rate control (`su2.regulate_inflow`): the inlet velocity is controlled to the target within ±0.5 %.
+- `simcraft/cfd/domain.py`: virtual wind tunnel, cavity with automatically placed caps, part as fluid; ribbon *Domain*
+  creates it and shows it in the 3D view. Saved in `.simcraft`.
+- Sample parts `samples/rohrbogen.step`, `samples/koerper.step`; tests `cfd_domain_test.py`, `gui_flow_smoke.py`.
+- Meshing and solving the flow in the UI follow (phase 3/4).
 
-**Strömung: Phase 3 (Vernetzung)** ([Bericht](docs/cfd/PHASE3.md))
-- `src/simcraft/cfd/mesh.py`: Strömungsnetz aus dem Gebiet.
-  - Tetraeder im Kern, verfeinert an der Wand und im Nachlauf.
-  - Eigene Prismenschichten an haftenden Wänden: erste Zellhöhe aus y⁺ ≈ 1 bei turbulent, 6 Schichten bei
-    laminar. In Spalten und an Berührstellen laufen die Schichten aus (Pyramiden/Tetraeder).
-  - Netzstufen grob/mittel/fein; Ausgabe `.su2` mit SU2-gerechten Randmarkern.
-- y⁺-Rechner (Platte/Rohr) für die erste Zellhöhe.
-- Oberfläche:
-  - *Vernetzen* erzeugt in Strömungsstudien das Strömungsnetz; *Rechnen* erzeugt Gebiet und Netz.
-  - Karte *Strömung*: Netzstufe, Wandschichten an/aus, Netzzusammenfassung; „neu vernetzen“ erscheint bei
-    geänderten Einstellungen.
-  - Schnittansicht des Netzes im 3D-Fenster.
-- Validierung über die ganze Kette (STEP → Gebiet → Netz → SU2):
-  - Rohr: Δp 0,5–1,3 % auf allen Stufen.
-  - Kugel Re 100: c_W 1,44 % (mittel), 0,41 % (fein).
-- Neue Tests: `cfd_mesh_test.py`; `cfd_validate.py rohr_netz / kugel_netz`.
+**Flow: phase 3 (meshing)** ([report](docs/cfd/PHASE3.md))
+- `src/simcraft/cfd/mesh.py`: flow mesh from the domain.
+  - Tetrahedra in the core, refined at the wall and in the wake.
+  - Own prism layers at no-slip walls: first cell height from y⁺ ≈ 1 for turbulent, 6 layers for laminar. In gaps and
+    at contact points the layers fade out (pyramids/tetrahedra).
+  - Mesh levels coarse/medium/fine; output `.su2` with SU2-compatible boundary markers.
+- y⁺ calculator (plate/pipe) for the first cell height.
+- UI:
+  - *Mesh* creates the flow mesh in flow studies; *Solve* creates domain and mesh.
+  - *Flow* card: mesh level, wall layers on/off, mesh summary; "remesh" appears when settings change.
+  - Section view of the mesh in the 3D view.
+- Validation over the whole chain (STEP → domain → mesh → SU2):
+  - pipe: Δp 0.5–1.3 % on all levels.
+  - sphere Re 100: c_D 1.44 % (medium), 0.41 % (fine).
+- New tests: `cfd_mesh_test.py`; `cfd_validate.py rohr_netz / kugel_netz`.
 
-**Strömung: Phase 4 (Rechnen aus der Oberfläche)** ([Bericht](docs/cfd/PHASE4.md))
-- *Rechnen* löst Strömungsstudien vollständig: Gebiet → Netz → SU2 im Hintergrund.
-  - *Stopp* bricht ab und wertet den Zwischenstand aus.
-  - Neuer Reiter *Verlauf* mit Residuum und c_W live.
-- `src/simcraft/cfd/run.py`: SU2-Konfiguration aus der Studie (alle Randarten, laminar oder turbulent mit SST),
-  Volumenstrom-Regelung und Auswertung.
-  - Aero: Kräfte [N], c_W, c_A.
-  - Durchströmung: Druckverlust statisch und total, Volumenstrom je Öffnung.
-  - Beide: größte Geschwindigkeit.
-- Aero endet, sobald c_W stabil ist (Cauchy 10⁻⁴; gemessen −24 % Rechenzeit bei +0,02 % c_W).
-- Fester Boden bekommt Prismenschichten. Ohne sie verstopfte die SST-Bodengrenzschicht den Windkanal.
-- Auslässe werden um 5 hydraulische Durchmesser verlängert, damit am Druckauslass keine Rückströmung entsteht.
-- Fluid-Ergebnisse mit verletzter Massenbilanz (> 5 %) heißen in der Bewertung „Ergebnis unbrauchbar“.
-  - Bekannte Grenze: Turbulente Durchströmung mit Umlenkung (Rohrbogen, SST) konvergiert noch nicht.
+**Flow: phase 4 (solving from the UI)** ([report](docs/cfd/PHASE4.md))
+- *Solve* computes flow studies completely: domain → mesh → SU2 in the background.
+  - *Stop* aborts and evaluates the intermediate state.
+  - New tab *History* with residual and c_D live.
+- `src/simcraft/cfd/run.py`: SU2 configuration from the study (all boundary types, laminar or turbulent with SST),
+  flow-rate control and evaluation.
+  - Aero: forces [N], c_D, c_L.
+  - Internal flow: static and total pressure loss, flow rate per opening.
+  - Both: maximum velocity.
+- Aero ends as soon as c_D is stable (Cauchy 10⁻⁴; measured −24 % computing time at +0.02 % c_D).
+- A fixed floor gets prism layers. Without them the SST floor boundary layer blocked the wind tunnel.
+- Outlets are extended by 5 hydraulic diameters so that no backflow occurs at the pressure outlet.
+- Fluid results with a violated mass balance (> 5 %) are called "result unusable" in the assessment.
+  - Known limit: turbulent internal flow with deflection (pipe bend, SST) does not converge yet.
 
-**Strömung: Phase 5 (Ergebnisse im 3D-Fenster)** ([Bericht](docs/cfd/PHASE5.md))
-- Das 3D-Fenster zeigt nach dem Rechnen das Strömungsfeld.
-  - Felder: Geschwindigkeit, Druck, c_p (Aero), Totaldruck, Wandschubspannung, y⁺, turbulente Energie.
-  - Schnittebene ⊥ X/Y/Z mit Regler, Stromlinien; Aero-Ausschnitt um das Bauteil.
-- Wandschubspannung und y⁺ aus den Prismenschichten (2. Ordnung; Rohr 1,32 % zu Hagen-Poiseuille).
-  - y⁺ steht in den Kennwerten.
-  - Bei SST mit y⁺ > 5 erscheint ein Hinweis in der Bewertung.
-- Behoben: Die Netzanzeige der Strömung war 1000-fach skaliert (mm doppelt umgerechnet).
-- Neuer Test `cfd_fields_test.py`. `gui_flow_smoke.py` prüft Schnitt, Stromlinien und Wandfelder.
-- Neuer Test `cfd_run_test.py`; `gui_flow_smoke.py` rechnet und bricht ab; `cfd_bench.py --base`.
+**Flow: phase 5 (results in the 3D view)** ([report](docs/cfd/PHASE5.md))
+- After solving, the 3D view shows the flow field.
+  - Fields: velocity, pressure, c_p (aero), total pressure, wall shear stress, y⁺, turbulent energy.
+  - Section plane ⊥ X/Y/Z with slider, streamlines; aero window around the part.
+- Wall shear stress and y⁺ from the prism layers (2nd order; pipe 1.32 % to Hagen-Poiseuille).
+  - y⁺ is listed in the key figures.
+  - With SST and y⁺ > 5 a note appears in the assessment.
+- Fixed: the flow mesh display was scaled by 1000 (mm converted twice).
+- New test `cfd_fields_test.py`. `gui_flow_smoke.py` checks section, streamlines and wall fields.
+- New test `cfd_run_test.py`; `gui_flow_smoke.py` solves and aborts; `cfd_bench.py --base`.
 
-## 0.3.0 – 2026-12-09 · „SimCraft“
+## 0.3.0 – 2026-12-09 · "SimCraft"
 
-**Umbenennung FEMSim → SimCraft**
-- Paket `src/femsim` → `src/simcraft`, `femsim_app.py` → `simcraft_app.py`, `build/femsim.spec` → `build/simcraft.spec`,
-  EXE `dist\SimCraft\SimCraft.exe`, App-ID `SimCraft.SimCraft`, Einstellungen unter `%APPDATA%\SimCraft`.
-- GitHub-Repo heißt weiterhin `cortress/SimCraft` (Umbenennen nur auf github.com möglich).
+**Renaming FEMSim → SimCraft**
+- Package `src/femsim` → `src/simcraft`, `femsim_app.py` → `simcraft_app.py`, `build/femsim.spec` →
+  `build/simcraft.spec`, EXE `dist\SimCraft\SimCraft.exe`, app ID `SimCraft.SimCraft`, settings under
+  `%APPDATA%\SimCraft`.
+- The GitHub repo is still called `cortress/SimCraft` (renaming only possible on github.com).
 
-**Projektdatei `.simcraft`** (`src/simcraft/project.py`)
-- ZIP mit `project.json` (Studien, Lasten, Werkstoffe, Netz) und `cad/<datei>` – das CAD ist eingebettet,
-  die Datei allein genügt zum Weitergeben. Beim Öffnen wird das CAD nach `%LOCALAPPDATA%\SimCraft\projekte\<sha1>` entpackt.
-- Speichern atomar (temporäre Datei + `os.replace`). Alte `.femsim`-JSON-Projekte werden weiter gelesen.
-- *Datei › .simcraft-Dateien mit SimCraft öffnen*: Dateizuordnung pro Benutzer (HKCU), nur aus der EXE heraus.
+**Project file `.simcraft`** (`src/simcraft/project.py`)
+- ZIP with `project.json` (studies, loads, materials, mesh) and `cad/<file>` – the CAD is embedded, the file alone is
+  enough to pass on. On opening, the CAD is unpacked to `%LOCALAPPDATA%\SimCraft\projekte\<sha1>`.
+- Saving is atomic (temporary file + `os.replace`). Old `.femsim` JSON projects are still read.
+- *File › Open .simcraft files with SimCraft*: file association per user (HKCU), only from the EXE.
 
-**Bewertung der Ergebnisse** (`src/simcraft/interpret.py`)
-- Stufen: Versagen (rot) · knapp (orange) · sicher (grün) · deutlich überdimensioniert (blau) · Info.
-- Mindestsicherheit je Werkstoffart: duktil 1,5 · Kunststoff 2,0 · spröde/Guss 2,5 · 3D-Druck 2,5;
-  „überdimensioniert“ ab SF ≥ 4 × Mindestsicherheit. Bei Versagen: ab welchem Lastanteil.
-- Zusatzpunkte: ungenutztes Material, Singularitätshinweis (Minimum auf Einspannknoten), Verformung relativ zur
-  Bauteildiagonale (> 2 % Warnung, > 0,5 % Info), Schrauben/Nähte, verklebte Mehrkörper, Layerhaftung.
-- Modal: Starrkörpermoden, 1. Eigenfrequenz gegen 20/120 Hz, effektive Masse < 80 %. Thermik: Gebrauchstemperatur.
+**Assessment of the results** (`src/simcraft/interpret.py`)
+- Levels: failure (red) · tight (orange) · safe (green) · clearly oversized (blue) · info.
+- Minimum safety factor per material kind: ductile 1.5 · plastic 2.0 · brittle/cast 2.5 · 3D print 2.5; "oversized"
+  from SF ≥ 4 × minimum safety factor. On failure: from which load fraction.
+- Additional points: unused material, singularity note (minimum on fixed nodes), deformation relative to the part
+  diagonal (> 2 % warning, > 0.5 % info), bolts/welds, bonded multi-body parts, layer adhesion.
+- Modal: rigid-body modes, 1st natural frequency against 20/120 Hz, effective mass < 80 %. Thermal: service
+  temperature.
 
-**Animation und Zeitleiste**
-- Statik: Lastfaktor 0 → 1 → 0 (statt ±). Felder skalieren mit dem Lastfaktor, Sicherheitsfaktor mit 1/f.
-  Max/Min-Marken nur bei voller Last. Modal schwingt weiter ± (Eigenform hat keine Last).
-- Zeitleiste unten (Anfang, zurück, Play/Pause, vor, Ende, Regler mit Maus ziehbar, „Last x %“).
+**Animation and timeline**
+- Statics: load factor 0 → 1 → 0 (instead of ±). Fields scale with the load factor, safety factor with 1/f. Max/min
+  markers only at full load. Modal keeps oscillating ± (a mode shape has no load).
+- Timeline at the bottom (start, back, play/pause, forward, end, slider draggable with the mouse, "Load x %").
 
-**Ansichtsauswahl (Leertaste)** wie SolidWorks: Würfel mit 26 Blickrichtungen um das Modell, Hover grün,
-Klick dreht animiert dorthin, Esc/Leertaste schließt.
+**View selector (space bar)** like SolidWorks: cube with 26 view directions around the model, hover green, click
+rotates there animated, Esc/space closes.
 
-**Projektion perspektivisch / parallel** (orthografisch): Menüband *Ansicht › Projektion*, Knopf in der Ansichtsleiste,
-Taste **P**. Wird gespeichert, gilt auch für Ansichtsauswahl, Ergebnisse und PDF.
+**Projection perspective / parallel** (orthographic): ribbon *View › Projection*, button in the view bar, key **P**.
+Saved; also applies to the view selector, results and PDF.
 
-**PDF-Bericht** (`src/simcraft/report.py`, *Ergebnisse › PDF-Bericht*)
-- Titelseite mit Urteil · Ausgangslage (Geometrie, Werkstoffe, Randbedingungen, einfließende Kräfte, Lagerreaktionen,
-  Modellbild mit Lasten) · Von-Mises, Verformung, Sicherheitsfaktor je 7 Ansichten · Ergebniswerte, Schrauben/Nähte ·
-  Bewertung, Fazit, Annahmen und Grenzen. Modal: bis 6 Eigenformen. Thermik: Temperatur, Wärmestrom.
-- Technik: Offscreen-pyvista-Plotter, HTML über `QTextDocument` → `QPdfWriter` (A4, 220 dpi).
+**PDF report** (`src/simcraft/report.py`, *Results › PDF report*)
+- Title page with verdict · initial situation (geometry, materials, boundary conditions, applied forces, support
+  reactions, model image with loads) · von Mises, deformation, safety factor in 7 views each · result values,
+  bolts/welds · assessment, conclusion, assumptions and limits. Modal: up to 6 mode shapes. Thermal: temperature,
+  heat flux.
+- Technique: off-screen pyvista plotter, HTML via `QTextDocument` → `QPdfWriter` (A4, 220 dpi).
 
-**Oberfläche im SolidCraft-Aufbau** (Glow-Farbschema bleibt)
-- Titelzeile mit *Datei*-Menü, Menüband mit Reitern *Studie · Lasten & Lager · Ergebnisse · Ansicht*,
-  links Panel *Studie*, rechts *Bewertung · Werte · Protokoll*, unten Zeitleiste und Statusleiste.
-- Fix: linke Seitenleiste wurde bei schmaler Breite abgeschnitten (Mindestbreite, schrumpfbare Felder, Zeilenumbruch).
-- Fix: Ecken des 3D-Fensters standen über den Rahmen (VTK kann keine runden Ecken → Viewport jetzt eckig).
+**UI in the SolidCraft layout** (Glow colour scheme stays)
+- Title bar with *File* menu, ribbon with tabs *Study · Loads & supports · Results · View*, panel *Study* on the left,
+  *Assessment · Values · Log* on the right, timeline and status bar at the bottom.
+- Fix: the left sidebar was cut off at a narrow width (minimum width, shrinkable fields, line wrapping).
+- Fix: corners of the 3D view stood over the frame (VTK cannot do round corners → viewport now square).
 
 **Tests**
-- Alle Toleranzen in `validate.py` und im EXE-Selbsttest auf ≤ 2 % (vorher bis 6 %); größte Abweichung 1,02 %.
-- `gui_smoke.py` prüft zusätzlich Bewertung, Zeitleiste, Ansichtsauswahl, PDF (> 50 KB) und `.simcraft` mit CAD.
+- All tolerances in `validate.py` and in the EXE self-test at ≤ 2 % (before up to 6 %); largest deviation 1.02 %.
+- `gui_smoke.py` additionally checks assessment, timeline, view selector, PDF (> 50 KB) and `.simcraft` with CAD.
 
-**Planung:** Strömungssimulation (Aero/Fluid) siehe [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
+**Planning:** flow simulation (aero/fluid) see [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
 
 ## 0.2.0 – 2026-12-09
 
-- Schrauben M2–M20, Festigkeitsklassen 4.6 … 12.9, A2-70/A4-80: Timoshenko-Balken mit verteilender Kopplung (RBE3),
-  optionale Vorspannung, Nachweis σv gegen Rp0,2.
-- Schweißnähte (Kehl-/Stumpfnaht) zwischen sich berührenden Körpern, Nachweis nach EN 1993-1-8 (vereinfacht).
-- Kraft an einem Punkt (Klick, Einflussradius), Richtung als Komponenten, Vektor oder Flächennormale; Kraftpfeile.
-- Farblegende der Randbedingungen, Schrauben/Nähte im Ergebnis nach Sicherheitsfaktor eingefärbt.
-- Fenster-/Taskleisten-Icon, hellere Farbskala. Fix: Farbskala verschwand nach erstem Neuzeichnen.
-- Beispiel `samples/winkel_verschraubt.step`.
+- Bolts M2–M20, property classes 4.6 … 12.9, A2-70/A4-80: Timoshenko beam with distributing coupling (RBE3), optional
+  preload, check of σv against Rp0.2.
+- Welds (fillet/butt weld) between touching bodies, check according to EN 1993-1-8 (simplified).
+- Force at a point (click, influence radius), direction as components, vector or face normal; force arrows.
+- Colour legend of the boundary conditions; bolts/welds coloured by safety factor in the result.
+- Window/taskbar icon, brighter colour scale. Fix: the colour scale disappeared after the first redraw.
+- Sample `samples/winkel_verschraubt.step`.
 
 ## 0.1.0 – 2026-12-09
 
-- Erste Version „FEMSim“: linear-statisch, Modalanalyse, stationäre Thermik, Wärmespannung.
-- Quadratische Tetraeder (Tet10), Vernetzung gmsh, Elementmatrizen Numba, Löser PARDISO – alle Kerne.
-- Import STEP/IGES/BREP, SolidCraft `.sc` über `solidcraft-cli`.
-- 3D-Druck-Werkstoffe (PLA, PETG, PLA-CF, PETG-CF, ASA, ABS), transversal isotrop, Layerhaftungs-Kriterium.
-- Portable EXE (PyInstaller), Selbsttest `--selftest`, Glow-Oberfläche (PySide6 + pyvista).
+- First version "FEMSim": linear static, modal analysis, steady thermal, thermal stress.
+- Quadratic tetrahedra (Tet10), meshing gmsh, element matrices Numba, solver PARDISO – all cores.
+- Import STEP/IGES/BREP, SolidCraft `.sc` via `solidcraft-cli`.
+- 3D-print materials (PLA, PETG, PLA-CF, PETG-CF, ASA, ABS), transversely isotropic, layer adhesion criterion.
+- Portable EXE (PyInstaller), self-test `--selftest`, Glow UI (PySide6 + pyvista).

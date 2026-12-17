@@ -1,4 +1,4 @@
-# Portables Python und Build-Ergebnisse (zu gross fuer Git; mit build\build.ps1 neu erzeugbar)
+# portable Python and build output (too large for git; recreated by build\build.ps1)
 _tools/
 dist/
 build/work/

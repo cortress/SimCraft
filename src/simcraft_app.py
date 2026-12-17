@@ -1,4 +1,4 @@
-"""Startpunkt von SimCraft (auch fuer die portable EXE)."""
+"""Entry point of SimCraft (also for the portable EXE)."""
 import os
 import sys
 
@@ -17,7 +17,7 @@ def _setup_env():
         os.makedirs(cache, exist_ok=True)
     os.environ.setdefault("NUMBA_CACHE_DIR", cache)
     threads = 0
-    try:                                   # Einstellung „Threads“ (0 = alle)
+    try:                                   # setting "Threads" (0 = all)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from simcraft import settings
         threads = int(settings.get("threads", 0) or 0)
@@ -29,9 +29,9 @@ def _setup_env():
         os.environ.setdefault("MKL_NUM_THREADS", n)
         os.environ.setdefault("OMP_NUM_THREADS", n)
     if getattr(sys, "frozen", False):
-        # Die portable Version liefert die MKL-Kerne nur bis AVX2 mit (Größe); MKL darf keine anderen suchen.
+        # The portable version only ships the MKL kernels up to AVX2 (size); MKL must not look for others.
         os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX2")
-        # MKL (PARDISO) im EXE-Ordner finden
+        # find MKL (PARDISO) in the EXE folder
         internal = getattr(sys, "_MEIPASS", base)
         for cand in ("mkl_rt.2.dll", "mkl_rt.dll", "mkl_rt.3.dll"):
             p = os.path.join(internal, cand)
@@ -43,8 +43,8 @@ def _setup_env():
 
 
 def main():
-    if "--gmsh-worker" in sys.argv:        # gmsh-Hilfsprozess (Issue 1): ohne Qt, ohne Einstellungen
-        try:                               # kein Fehlerfenster der EXE: der Hauptprozess meldet den Fehler
+    if "--gmsh-worker" in sys.argv:        # gmsh helper process (issue 1): without Qt, without settings
+        try:                               # no error window of the EXE: the main process reports the error
             from simcraft import gmsh_worker
             code = gmsh_worker.main(sys.argv[sys.argv.index("--gmsh-worker") + 1:])
         except BaseException:  # noqa: BLE001
@@ -59,7 +59,7 @@ def main():
     from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QIcon
 
     if sys.platform == "win32":
-        # eigene App-ID: Taskleiste zeigt das SimCraft-Icon statt des Python-Icons
+        # own app ID: the taskbar shows the SimCraft icon instead of the Python icon
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SimCraft.SimCraft")
@@ -77,7 +77,7 @@ def main():
     from simcraft import settings as _settings
     from simcraft import i18n
     i18n.init()
-    i18n.install_qt()          # vor dem Import der Oberfläche (Englisch: Texte an der Qt-Grenze übersetzen)
+    i18n.install_qt()          # before importing the UI (English: translate texts at the Qt boundary)
     style.set_theme(_settings.get("theme", "dark"))
     app.setStyle("Fusion")
     app.setPalette(style.palette())

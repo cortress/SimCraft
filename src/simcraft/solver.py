@@ -1,4 +1,4 @@
-"""Loeser fuer linear-statische, modale und stationaer-thermische Analysen."""
+"""Solvers for linear static, modal and steady thermal analyses."""
 from __future__ import annotations
 
 import time
@@ -24,22 +24,22 @@ class SolverError(RuntimeError):
 class Result:
     kind: str
     mesh: Mesh
-    fields: dict[str, np.ndarray] = field(default_factory=dict)   # nodal skalar/vektor
-    modes: list[np.ndarray] = field(default_factory=list)          # (nn,3) je Mode
+    fields: dict[str, np.ndarray] = field(default_factory=dict)   # nodal scalar/vector
+    modes: list[np.ndarray] = field(default_factory=list)          # (nn,3) per mode
     frequencies: np.ndarray | None = None
-    eff_mass: np.ndarray | None = None                             # (nmodes,3) Anteil
+    eff_mass: np.ndarray | None = None                             # (nmodes,3) share
     summary: dict[str, str] = field(default_factory=dict)
     reactions: dict[str, np.ndarray] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
-    connectors: list[dict] = field(default_factory=list)          # Schrauben/Naehte mit Nachweis
-    t_max: float | None = None                                     # Statik: höchste Bauteiltemperatur der Temperaturlast
-    nonlinear: bool = False                                        # Statik mit großer Verformung gerechnet
-    steps: list = field(default_factory=list)                      # große Verformung: [(Lastanteil, U (nn,3))]
-    fail: dict | None = None                                       # große Verformung: Zustand beim Versagen
+    connectors: list[dict] = field(default_factory=list)          # bolts/welds with check
+    t_max: float | None = None                                     # statics: highest part temperature of the temperature load
+    nonlinear: bool = False                                        # statics computed with large deformation
+    steps: list = field(default_factory=list)                      # large deformation: [(load fraction, U (nn,3))]
+    fail: dict | None = None                                       # large deformation: state at failure
 
 
 class FEModel:
-    """Netz + vorberechnete Daten, wiederverwendbar fuer mehrere Studien."""
+    """Mesh + precomputed data, reusable for several studies."""
 
     def __init__(self, mesh: Mesh, log=print):
         self.mesh = mesh
@@ -49,7 +49,7 @@ class FEModel:
         self.log(f"Sparsity-Muster: {self.asm.indices.size:,} Knotenpaare ({time.perf_counter() - t:.2f} s)")
         self._face_cache: dict[int, tuple] = {}
 
-    # --------------------------------------------------------------- Hilfen
+    # --------------------------------------------------------------- helpers
     def elem_props(self, study: Study):
         vt = self.mesh.tet_volume
         props = {k: np.empty(vt.size) for k in ("E", "nu", "rho", "k", "alpha", "fy", "sz", "tz")}
@@ -66,13 +66,13 @@ class FEModel:
 
         ps = getattr(study, "printing", None)
         skin_vol = core_vol = 0.0
-        mixed_el, mixed_mi, mixed_k = [], [], []   # Elemente mit Werkstoff je Integrationspunkt (Grenze Hülle/Füllung)
-        frac_all = np.ones(vt.size)          # Hüllanteil (nicht gedruckt: 1 = massiv)
+        mixed_el, mixed_mi, mixed_k = [], [], []   # elements with material per integration point (shell/infill boundary)
+        frac_all = np.ones(vt.size)          # shell share (not printed: 1 = solid)
         infill_all = np.full(vt.size, 100.0)
         gc_info = None
         printed_vols = [int(v) for v in np.unique(vt) if study.material_for(int(v)).printed]
         if ps is not None and ps.gcode and printed_vols:
-            # Druckrichtung aus dem G-Code (gilt dann für Werkstoffrichtung und Layer-Bewertung)
+            # print direction from the G-code (then applies to the material direction and the layer assessment)
             lay0 = self.print_layout(printed_vols[0], np.flatnonzero(vt == printed_vols[0]), study, ps, printed_vols)
             ax = lay0["info"]["axis"]
             if ax != study.build_axis:
@@ -86,8 +86,8 @@ class FEModel:
             props["alpha"][sel] = m.alpha
             props["printed"][sel] = m.printed and m.strength_z > 0
             if m.printed and ps is not None and not ps.solid:
-                # 3D-Druck: Wände/Deck-/Bodenlagen massiv, Kern mit Füllung. Elemente an der Grenze: Steifigkeit
-                # je Integrationspunkt; Masse, Festigkeit, Wärmeleitung und Spannungsrückrechnung anteilig.
+                # 3D printing: walls/top/bottom layers solid, core with infill. Elements at the boundary: stiffness
+                # per integration point; mass, strength, heat conduction and stress recovery proportionally.
                 from dataclasses import replace as _rep
                 from .printing import LEVELS
                 lay = self.print_layout(int(v), sel, study, ps, printed_vols)
@@ -107,7 +107,7 @@ class FEModel:
                                    inf_mat(r).D(axis))
 
                 if len(mixed):
-                    sq = np.round(np.asarray(skin_q, dtype=float) * 10).astype(np.int64)      # Zehntel
+                    sq = np.round(np.asarray(skin_q, dtype=float) * 10).astype(np.int64)      # tenths
                     rq = np.repeat(inf_pct[mixed][:, None], sq.shape[1], axis=1).astype(np.int64)
                     combo = sq * 1000 + rq
                     uc, inv = np.unique(combo, return_inverse=True)
@@ -161,13 +161,13 @@ class FEModel:
         return self._tet_vol
 
     def print_layout(self, vol: int, sel, study, ps, printed_vols):
-        """Hülle/Füllung eines Körpers: aus den Druckeinstellungen oder aus dem G-Code (zwischengespeichert)."""
+        """Shell/infill of a body: from the print settings or from the G-code (cached)."""
         cache = self.__dict__.setdefault("_skin_cache", {})
         axis = study.build_axis
         if ps.gcode:
             from .gcode import load
             from .printing import gcode_layout
-            key = ("gcode", ps.key(), tuple(printed_vols))      # Druckrichtung kommt aus dem G-Code
+            key = ("gcode", ps.key(), tuple(printed_vols))      # print direction comes from the G-code
             if key not in cache:
                 allp = np.flatnonzero(np.isin(self.mesh.tet_volume, printed_vols))
                 tp = load(ps.gcode)
@@ -191,7 +191,7 @@ class FEModel:
         return {"frac": frac, "mixed": mixed, "skin_q": skin_q, "infill": np.full(sel.size, float(ps.infill))}
 
     def face_data(self, faces):
-        """Verkettete Tri6 + Integrale fuer eine Flaechenliste."""
+        """Concatenated Tri6 + integrals for a list of faces."""
         tris, iN, iNn, iNN, area = [], [], [], [], []
         for f in faces:
             if f not in self.mesh.face_tris:
@@ -214,7 +214,7 @@ class FEModel:
             return np.ones(self.mesh.n_elements, dtype=bool)
         return np.isin(self.mesh.tet_volume, volumes)
 
-    # ---------------------------------------------------------- Matrizen
+    # ---------------------------------------------------------- matrices
     def stiffness(self, p):
         nodes, tets = self.mesh.nodes, self.mesh.tets
         mixed = mixed_mi = None
@@ -225,7 +225,7 @@ class FEModel:
             out = np.empty((e - s, 30, 30))
             el.tet10_stiffness_batch(nodes, tets[s:e], p["Dm"], p["mi"][s:e],
                                      el.TET4_P, el.TET4_W, out)
-            if mixed is not None:      # 3D-Druck: Elemente an der Grenze Hülle/Füllung je Integrationspunkt
+            if mixed is not None:      # 3D printing: elements at the shell/infill boundary per integration point
                 a, b = np.searchsorted(mixed, [s, e])
                 if b > a:
                     sub = np.empty((b - a, 30, 30))
@@ -252,7 +252,7 @@ class FEModel:
         def kern(s, e):
             out = np.empty((e - s, 10, 10))
             el.tet10_scalar_batch(nodes, tets[s:e], p["k"][s:e], 0, el.TET4_P, el.TET4_W, out)
-            if mixed is not None:      # 3D-Druck: Hülle/Füllung in Reihe richtig erfassen
+            if mixed is not None:      # 3D printing: capture shell/infill in series correctly
                 a, b = np.searchsorted(mixed, [s, e])
                 if b > a:
                     sub = np.empty((b - a, 10, 10))
@@ -261,7 +261,7 @@ class FEModel:
             return out
         return self.asm.assemble(kern, 1)
 
-    # ------------------------------------------------------ Randbedingungen
+    # ------------------------------------------------------ boundary conditions
     def structural_constraints(self, study: Study):
         fixed = {}
         owner = {}
@@ -290,7 +290,7 @@ def _split(n, fixed: dict):
 
 
 def _nodal_average(mesh: Mesh, per_elem_node: np.ndarray):
-    """(ne,10,c) -> Knotenmittel (nn,c)."""
+    """(ne,10,c) -> nodal mean (nn,c)."""
     nn = mesh.n_nodes
     c = per_elem_node.shape[2]
     acc = np.zeros((nn, c))
@@ -317,20 +317,20 @@ def principal(s):
     return np.linalg.eigvalsh(T)[:, ::-1]   # s1 >= s2 >= s3
 
 
-# ======================================================================= Statik
+# ======================================================================= statics
 def _nodal_stress(mesh, p, u, dT, has_dT, nl):
-    if nl:      # Cauchy-Spannung in der verformten Lage
+    if nl:      # Cauchy stress in the deformed configuration
         return el.tet10_nodal_stress_nl(mesh.nodes, mesh.tets, u, p["Dm"], p["mi"], p["alpha"],
                                         dT if has_dT else np.zeros(mesh.n_nodes), el.TET_NODE_P)
     return el.tet10_nodal_stress(mesh.nodes, mesh.tets, u, p["Dm"], p["mi"], p["alpha"], dT, has_dT, el.TET_NODE_P)
 
 
 class _NonlinearStatic:
-    """Große Verformung: Total-Lagrange, St. Venant–Kirchhoff, Newton-Raphson mit Laststufen.
+    """Large deformation: total Lagrangian, St. Venant–Kirchhoff, Newton-Raphson with load steps.
 
-    Last (Kräfte, vorgegebene Verschiebungen, Temperatur) wächst mit dem Lastanteil λ von 0 auf 1. Die Schrittweite
-    passt sich an: wenige Iterationen -> größer, keine Konvergenz -> halbieren. Lasten bleiben richtungstreu
-    (Druck wirkt in der Ausgangsrichtung der Fläche)."""
+    The load (forces, prescribed displacements, temperature) grows with the load fraction λ from 0 to 1. The step size
+    adapts: few iterations -> larger, no convergence -> halve. Loads keep their direction
+    (pressure acts in the original direction of the face)."""
     TOL = 1e-6
     MAX_IT = 15
 
@@ -350,7 +350,7 @@ class _NonlinearStatic:
         self.fint = None
 
     def system(self, u, lam):
-        """Tangentensteifigkeit und innere Kräfte bei Verschiebung u und Lastanteil lam (Temperatur × lam)."""
+        """Tangent stiffness and internal forces at displacement u and load fraction lam (temperature × lam)."""
         mesh, p = self.fe.mesh, self.p
         nodes, tets = mesh.nodes, mesh.tets
         dT = self.dT * lam
@@ -361,7 +361,7 @@ class _NonlinearStatic:
             fe_ = np.empty((e - s, 30))
             el.tet10_nl_batch(nodes, tets[s:e], u, p["Dm"], self.miq4[s:e], p["alpha"][s:e], dT,
                               el.TET4_P, el.TET4_W, K, fe_)
-            if self.mixed is not None:        # 3D-Druck: Grenze Hülle/Füllung je Integrationspunkt
+            if self.mixed is not None:        # 3D printing: shell/infill boundary per integration point
                 a, b = np.searchsorted(self.mixed, [s, e])
                 if b > a:
                     m = self.mixed[a:b]
@@ -374,13 +374,13 @@ class _NonlinearStatic:
             return K
 
         K = self.fe.asm.assemble(kern, 3)
-        if self.Kb is not None:                # Schrauben: lineare Federn
+        if self.Kb is not None:                # bolts: linear springs
             K = (K + self.Kb).tocsr()
             fint += self.Kb @ u
         return K, fint
 
     def newton(self, u, lam):
-        """Gleichgewicht bei Lastanteil lam ab Startwert u. Rückgabe (u, Iterationen) oder (None, Iterationen)."""
+        """Equilibrium at load fraction lam from start value u. Returns (u, iterations) or (None, iterations)."""
         free, fdofs = self.free, self.fdofs
         u = u.copy()
         u[fdofs] = lam * self.fvals
@@ -409,14 +409,14 @@ class _NonlinearStatic:
         return None, self.MAX_IT
 
     def run(self, u_lin):
-        """Laststufen 0 -> 1. u_lin (lineare Lösung) dient nur als Größenmaß."""
+        """Load steps 0 -> 1. u_lin (linear solution) only serves as a size measure."""
         u = np.zeros(self.n)
         lam, dl = 0.0, 0.25
         self.steps = [(0.0, u.copy())]
         while lam < 1.0 - 1e-12:
             lt = min(1.0, lam + dl)
             start = u.copy()
-            if len(self.steps) >= 2:          # Vorhersage aus den beiden letzten Stufen
+            if len(self.steps) >= 2:          # prediction from the last two steps
                 (l0, u0), (l1, u1) = self.steps[-2], self.steps[-1]
                 start = u1 + (lt - l1) / (l1 - l0) * (u1 - u0)
             un, it = self.newton(start, lt)
@@ -436,7 +436,7 @@ class _NonlinearStatic:
         return u
 
     def failure_state(self, mesh, p, dT, has_dT, fy_node, axis):
-        """Lastanteil, bei dem der kleinste Sicherheitsfaktor 1 erreicht, und der Zustand dort (Felder)."""
+        """Load fraction at which the smallest safety factor reaches 1, and the state there (fields)."""
         def state(u, lam):
             tmp = Result(STATIC, mesh)
             s = _nodal_average(mesh, _nodal_stress(mesh, p, u, dT * lam, has_dT, True))
@@ -451,7 +451,7 @@ class _NonlinearStatic:
         for lam, u in self.steps[1:]:
             _, _, _, sf = state(u, lam)
             if sf < 1.0:
-                # Auslastung g = 1/SF zwischen zwei Lastanteilen linear annehmen, dann nachrechnen (Sekante, eingegrenzt)
+                # assume the utilisation g = 1/SF linear between two load fractions, then recompute (secant, bracketed)
                 l0, s0, u0 = prev
                 g0 = 0.0 if not np.isfinite(s0) else 1.0 / s0
                 l1, g1, u1 = lam, 1.0 / sf, u
@@ -535,7 +535,7 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
     if dT is not None:
         fth = el.tet10_thermal_strain_load(mesh.nodes, mesh.tets, p["Dm"], p["mi"], p["alpha"], dT,
                                            el.TET4_P, el.TET4_W)
-        if "mixed" in p:     # gleiche Werkstoffverteilung wie in der Steifigkeit, sonst Scheinspannungen
+        if "mixed" in p:     # same material distribution as in the stiffness, otherwise spurious stresses
             mx = p["mixed"]
             fth[mx] = el.tet10_thermal_strain_load_qp(mesh.nodes, mesh.tets[mx], p["Dm"], p["mixed_mi"],
                                                       p["alpha"][mx], dT, el.TETM_P, el.TETM_W)
@@ -575,7 +575,7 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
         raise SolverError(f"Gleichungssystem nicht lösbar ({ex}). Ist das Bauteil ausreichend gelagert "
                           "(keine Starrkörperbewegung möglich)?") from ex
     log(f"PARDISO gelöst ({time.perf_counter() - t0:.2f} s)")
-    f_ext = f - f_th if f_th is not None else f            # große Verformung: Wärmedehnung steckt in den inneren Kräften
+    f_ext = f - f_th if f_th is not None else f            # large deformation: thermal expansion is contained in the internal forces
     dT0 = dT if dT is not None else np.zeros(nn)
     if nl:
         t0 = time.perf_counter()
@@ -588,7 +588,7 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
     if not np.isfinite(u).all() or np.abs(u).max() > 1e6 * max(np.ptp(mesh.nodes, axis=0)):
         raise SolverError("Unplausible Verschiebungen - das Bauteil ist vermutlich nicht vollständig gelagert.")
 
-    # Reaktionen je Lager
+    # reactions per support
     r = (nls.fint - f_ext) if nl else (K @ u - f)
     for dof, i in owner.items():
         name = study.bcs[i].label()
@@ -648,10 +648,10 @@ def solve_static(fe: FEModel, study: Study, thermal: Result | None = None) -> Re
     return res
 
 
-# ================================================================ Kraft-Angriff
+# ================================================================ force application
 def force_patch(fe: FEModel, b: BC):
-    """Flaechenstueck, auf das eine Kraft verteilt wird: ganze Flaechen oder
-    (Punktlast) alle Oberflaechendreiecke im Einflussradius um den Punkt."""
+    """Surface patch onto which a force is distributed: whole faces or
+    (point load) all surface triangles within the influence radius around the point."""
     if b.apply != "point":
         tris, iN, iNn, _, area = fe.face_data(b.faces)
         return tris, iN, iNn, area
@@ -669,7 +669,7 @@ def force_patch(fe: FEModel, b: BC):
 
 
 def force_vector(b: BC, iNn=None) -> np.ndarray:
-    """Gesamtkraftvektor [N] nach gewaehlter Richtungsdefinition."""
+    """Total force vector [N] according to the chosen direction definition."""
     if b.dir_mode == "vector":
         v = np.asarray(b.dvec, dtype=float)
         nv = np.linalg.norm(v)
@@ -682,21 +682,21 @@ def force_vector(b: BC, iNn=None) -> np.ndarray:
         nv = iNn.sum(axis=(0, 1))
         if np.linalg.norm(nv) < 1e-12:
             raise SolverError(f"{b.label()}: Flächennormale nicht eindeutig (z. B. ganze Bohrung gewählt).")
-        return -b.magnitude * nv / np.linalg.norm(nv)     # in die Flaeche hinein
+        return -b.magnitude * nv / np.linalg.norm(nv)     # into the face
     return np.array([b.fx, b.fy, b.fz], dtype=float)
 
 
-# ==================================================================== Schrauben
-# Modell: Timoshenko-Balken (Schaft, Spannungsquerschnitt As) zwischen zwei
-# Masterpunkten. Jeder Masterpunkt ist verteilend an seine Flaechen gekoppelt
-# (RBE3): Verschiebung = gewichtetes Mittel, Rotation = Ausgleichsrotation der
-# Flaechenknoten. Damit traegt die Schraube Laengs-, Quer-, Biege- und Torsions-
-# lasten, ohne die Flaechen kuenstlich zu versteifen.
+# ==================================================================== bolts
+# Model: Timoshenko beam (shank, stress cross-section As) between two
+# master points. Every master point is coupled to its faces in a distributing way
+# (RBE3): displacement = weighted mean, rotation = best-fit rotation of the
+# face nodes. So the bolt carries axial, transverse, bending and torsional
+# loads without artificially stiffening the faces.
 MAX_BOLT_NODES = 1200
 
 
 def _cross_mat(r):
-    """(m,3) -> (m,3,3) mit [r]x u = r x u."""
+    """(m,3) -> (m,3,3) with [r]x u = r x u."""
     Z = np.zeros((r.shape[0], 3, 3))
     Z[:, 0, 1], Z[:, 0, 2] = -r[:, 2], r[:, 1]
     Z[:, 1, 0], Z[:, 1, 2] = r[:, 2], -r[:, 0]
@@ -705,8 +705,8 @@ def _cross_mat(r):
 
 
 def _face_coupling(fe: FEModel, faces):
-    """Knoten, Gewichte (Summe 1), Schwerpunkt und Kopplungsmatrix (6, 3m):
-    [u_master; theta_master] = T u_knoten."""
+    """Nodes, weights (sum 1), centroid and coupling matrix (6, 3m):
+    [u_master; theta_master] = T u_nodes."""
     tris, iN, _, _, _ = fe.face_data(faces)
     nodes, inv = np.unique(tris.ravel(), return_inverse=True)
     w = np.bincount(inv, weights=iN.ravel(), minlength=nodes.size)
@@ -730,7 +730,7 @@ def _face_coupling(fe: FEModel, faces):
 
 
 def _beam_local(E, G, A, I, L):
-    """12x12 Timoshenko-Balken, lokale x-Achse = Schraubenachse."""
+    """12x12 Timoshenko beam, local x axis = bolt axis."""
     J = 2 * I
     phi = 12 * E * I / (0.9 * G * A * L ** 2)
     a = 12 * E * I / (L ** 3 * (1 + phi))
@@ -743,14 +743,14 @@ def _beam_local(E, G, A, I, L):
     k[0, 6] = -ea
     k[3, 3] = k[9, 9] = gj
     k[3, 9] = -gj
-    # Biegung in x-y (v, theta_z)
+    # bending in x-y (v, theta_z)
     k[1, 1] = k[7, 7] = a
     k[1, 7] = -a
     k[1, 5] = k[1, 11] = b
     k[5, 7] = k[7, 11] = -b
     k[5, 5] = k[11, 11] = c
     k[5, 11] = d
-    # Biegung in x-z (w, theta_y)
+    # bending in x-z (w, theta_y)
     k[2, 2] = k[8, 8] = a
     k[2, 8] = -a
     k[2, 4] = k[2, 10] = -b
@@ -784,7 +784,7 @@ def bolt_data(fe: FEModel, study: Study) -> list[dict]:
         nv = axis / np.linalg.norm(axis)
         e1 = np.cross(nv, [1.0, 0, 0] if abs(nv[0]) < 0.9 else [0, 1.0, 0])
         e1 /= np.linalg.norm(e1)
-        R = np.vstack([nv, e1, np.cross(nv, e1)])                 # global -> lokal
+        R = np.vstack([nv, e1, np.cross(nv, e1)])                 # global -> local
         Lam = np.kron(np.eye(4), R)
         E, As = bp["E"], bp["As"]
         G = E / 2.6
@@ -792,7 +792,7 @@ def bolt_data(fe: FEModel, study: Study) -> list[dict]:
         I = np.pi * ds ** 4 / 64
         kl = _beam_local(E, G, As, I, max(L, 0.5 * bp["d"]))
         Kg = Lam.T @ kl @ Lam
-        # Gesamt-Kopplung: q (12) = T u  mit q = [uA, thA, uB, thB]
+        # total coupling: q (12) = T u  with q = [uA, thA, uB, thB]
         mA = nA.size
         T = np.zeros((12, 3 * (mA + nB.size)))
         T[:6, :3 * mA] = TA
@@ -802,7 +802,7 @@ def bolt_data(fe: FEModel, study: Study) -> list[dict]:
         Fv = (b.preload if b.preload > 0 else cn.default_preload(b.bolt_size, b.bolt_grade)) \
             if b.preload_on and study.kind == STATIC else 0.0
         fq = np.zeros(12)
-        fq[0:3], fq[6:9] = Fv * nv, -Fv * nv                     # zieht die Seiten zusammen
+        fq[0:3], fq[6:9] = Fv * nv, -Fv * nv                     # pulls the sides together
         out.append(dict(b=b, dofs=dofs, T=T, Kg=Kg, kl=kl, Lam=Lam, n=nv, L=L, props=bp,
                         cA=cA, cB=cB, Fv=Fv, f=T.T @ fq, k_ax=E * As / max(L, 0.5 * bp["d"]),
                         W=np.pi * ds ** 3 / 32))
@@ -823,8 +823,8 @@ def bolt_matrix(bolts, n):
 def _bolt_evaluation(res: Result, B, u):
     b, bp, nv = B["b"], B["props"], B["n"]
     q = B["T"] @ u[B["dofs"]]
-    fl = B["kl"] @ (B["Lam"] @ q)                                # Stabendkraefte lokal
-    N = B["k_ax"] * float((q[6:9] - q[0:3]) @ nv) + B["Fv"]       # Zug positiv
+    fl = B["kl"] @ (B["Lam"] @ q)                                # bar end forces, local
+    N = B["k_ax"] * float((q[6:9] - q[0:3]) @ nv) + B["Fv"]       # tension positive
     Q = float(np.hypot(fl[1], fl[2]))
     Mb = float(max(np.hypot(fl[4], fl[5]), np.hypot(fl[10], fl[11])))
     Mt = abs(float(fl[3]))
@@ -845,7 +845,7 @@ def _bolt_evaluation(res: Result, B, u):
                                N=N, Q=Q, Mb=Mb, sv=sv, details=details))
 
 
-# =============================================================== Schweissnaehte
+# =============================================================== welds
 def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
     if len(b.volumes) < 2 or b.volumes[0] == b.volumes[1]:
         raise SolverError(f"{b.label()}: zwei verschiedene Körper wählen.")
@@ -863,7 +863,7 @@ def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
     sA = np.stack([np.bincount(idx, weights=flat[:, j], minlength=nn) for j in range(6)], axis=1) / cnt[:, None]
 
     tri = np.vstack([mesh.face_tris[f] for f in faces if f in mesh.face_tris]).copy()
-    _orient_face_tris(mesh.nodes, tetsA, {0: tri})              # Normale aus Koerper A heraus
+    _orient_face_tris(mesh.nodes, tetsA, {0: tri})              # normal out of body A
     _, iNn, _, area = el.tri6_integrals(mesh.nodes, tri, el.TRI_P, el.TRI_W)
     s = sA[tri]                                                  # (nt,6,6 Voigt)
     T = np.empty(s.shape[:2] + (3, 3))
@@ -871,7 +871,7 @@ def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
     T[..., 0, 1] = T[..., 1, 0] = s[..., 3]
     T[..., 1, 2] = T[..., 2, 1] = s[..., 4]
     T[..., 0, 2] = T[..., 2, 0] = s[..., 5]
-    t = np.einsum("tiab,tib->tia", T, iNn)                       # Knotenkraefte
+    t = np.einsum("tiab,tib->tia", T, iNn)                       # nodal forces
     F = t.sum(axis=(0, 1))
 
     mid, seg_len, poly = cn.perimeter_segments(mesh.nodes, tri)
@@ -889,8 +889,8 @@ def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
     r = mid - cw
     r1, r2 = r @ e1, r @ e2
     Aw = a * Lw
-    I1 = scale * a * (seg_len * r2 ** 2).sum() + 1e-30          # um e1
-    I2 = scale * a * (seg_len * r1 ** 2).sum() + 1e-30          # um e2
+    I1 = scale * a * (seg_len * r2 ** 2).sum() + 1e-30          # about e1
+    I2 = scale * a * (seg_len * r1 ** 2).sum() + 1e-30          # about e2
     Ip = I1 + I2
     N = float(F @ nw)
     Q = float(np.linalg.norm(F - N * nw))
@@ -916,13 +916,13 @@ def _weld_evaluation(res: Result, mesh: Mesh, b: BC, S):
     res.connectors.append(dict(type="weld", name=name, lines=poly, sf=sf, sv=sv, N=N, Q=Q, details=details))
 
 
-# Voigt-Indizes der Schubanteile, die eine Achse enthalten (xy=3, yz=4, zx=5)
+# Voigt indices of the shear components that contain an axis (xy=3, yz=4, zx=5)
 _SHEAR_OF_AXIS = {0: (3, 5), 1: (3, 4), 2: (4, 5)}
 AXIS_NAMES = ("X", "Y", "Z")
 
 
 def layer_stresses(s: np.ndarray, axis: int):
-    """Normal- und Schubspannung auf der Layer-Ebene (Normale = Druckrichtung)."""
+    """Normal and shear stress on the layer plane (normal = print direction)."""
     sn = s[:, axis]
     a, b = _SHEAR_OF_AXIS[axis]
     tau = np.sqrt(s[:, a] ** 2 + s[:, b] ** 2)
@@ -930,9 +930,9 @@ def layer_stresses(s: np.ndarray, axis: int):
 
 
 def layer_safety(sn, tau, sz, tz):
-    """Quadratisches Interaktionskriterium fuer die Layerhaftung:
-    (max(sn,0)/S_z)^2 + (tau/T_z)^2 = 1 bei Versagen. Druck quer zu den
-    Layern schadet der Haftung nicht."""
+    """Quadratic interaction criterion for layer adhesion:
+    (max(sn,0)/S_z)^2 + (tau/T_z)^2 = 1 at failure. Compression across the
+    layers does not harm the adhesion."""
     fi = (np.maximum(sn, 0.0) / np.maximum(sz, 1e-9)) ** 2 + (tau / np.maximum(tz, 1e-9)) ** 2
     return np.minimum(1.0 / np.sqrt(np.maximum(fi, 1e-24)), 100.0)
 
@@ -956,7 +956,7 @@ def _layer_evaluation(res: Result, mesh: Mesh, p, s, vm, fy_node, axis):
     res.summary["Max. Zug quer zu Layern"] = f"{np.where(pr, sn, 0).max():.4g} MPa"
     res.summary["Max. Layer-Schub"] = f"{np.where(pr, tau, 0).max():.4g} MPa"
     res.summary["Versagt zuerst"] = crit
-    # Abschaetzung fuer andere Druckrichtungen (gleiches Spannungsfeld)
+    # estimate for other print directions (same stress field)
     est = []
     for ax in range(3):
         sn2, t2 = layer_stresses(s, ax)
@@ -989,7 +989,7 @@ def solve_modal(fe: FEModel, study: Study) -> Result:
 
     nm = max(1, min(int(study.n_modes), Kff.shape[0] - 2))
     shift_hz = study.modal_shift_hz
-    # Verschiebung: negativ -> (K - sigma M) positiv definit, auch ohne Lagerung
+    # shift: negative -> (K - sigma M) positive definite, also without supports
     sigma = (2 * np.pi * shift_hz) ** 2 if shift_hz > 0 else -(2 * np.pi * 1.0) ** 2 * 1e-2
     t0 = time.perf_counter()
     A = (Kff - sigma * Mff).tocsr()
@@ -1004,7 +1004,7 @@ def solve_modal(fe: FEModel, study: Study) -> Result:
     freqs = np.sqrt(np.maximum(vals, 0.0)) / (2 * np.pi)
     res = Result(MODAL, mesh)
     res.frequencies = freqs
-    # Massennormierung + effektive Massen
+    # mass normalisation + effective masses
     total_mass = p["rho"] @ el.tet10_volumes(mesh.nodes, mesh.tets, el.TET4_P, el.TET4_W)
     eff = np.zeros((nm, 3))
     for j in range(nm):
@@ -1027,7 +1027,7 @@ def solve_modal(fe: FEModel, study: Study) -> Result:
     return res
 
 
-# ===================================================================== Thermisch
+# ===================================================================== thermal
 def solve_thermal(fe: FEModel, study: Study) -> Result:
     log = fe.log
     mesh = fe.mesh
@@ -1037,7 +1037,7 @@ def solve_thermal(fe: FEModel, study: Study) -> Result:
     K = fe.conductivity(p)
     q = np.zeros(nn)
     extra_r, extra_c, extra_v = [], [], []
-    conv = []          # (tris, iN, area, h, T_inf) fuer die Energiebilanz
+    conv = []          # (tris, iN, area, h, T_inf) for the energy balance
     fixed = {}
     for b in study.bcs:
         if not b.enabled:
@@ -1048,7 +1048,7 @@ def solve_thermal(fe: FEModel, study: Study) -> Result:
         elif b.kind == "heat_flux":        # W/m^2 -> mW/mm^2: *1e-3
             tris, iN, *_ = fe.face_data(b.faces)
             np.add.at(q, tris.ravel(), (iN * b.value * 1e-3).ravel())
-        elif b.kind == "heat_power":       # W gesamt -> mW
+        elif b.kind == "heat_power":       # W total -> mW
             tris, iN, _, _, area = fe.face_data(b.faces)
             np.add.at(q, tris.ravel(), (iN * (b.value * 1000.0 / area.sum())).ravel())
         elif b.kind == "convection":       # h W/(m^2K) -> mW/(mm^2 K): *1e-3
@@ -1059,7 +1059,7 @@ def solve_thermal(fe: FEModel, study: Study) -> Result:
             extra_r.append(np.repeat(tris, 6, axis=1).ravel())
             extra_c.append(np.tile(tris, (1, 6)).ravel())
             extra_v.append((iNN * h).ravel())
-        elif b.kind == "volume_heat":      # W gesamt im Volumen
+        elif b.kind == "volume_heat":      # W total in the volume
             mask = fe.element_mask(b.volumes)
             vol = el.tet10_volumes(mesh.nodes, mesh.tets, el.TET4_P, el.TET4_W)
             V = vol[mask].sum()
@@ -1097,7 +1097,7 @@ def solve_thermal(fe: FEModel, study: Study) -> Result:
     res.fields["Wärmestromdichte |q|"] = np.linalg.norm(flux, axis=1)
     reaction = K @ T - q
     q_conv = sum(h * ((iN * T[tris]).sum() - Tinf * A) for tris, iN, A, h, Tinf in conv)
-    q_src = q.sum() - sum(h * Tinf * A for _, _, A, h, Tinf in conv)   # ohne Konvektionsanteil
+    q_src = q.sum() - sum(h * Tinf * A for _, _, A, h, Tinf in conv)   # without convection share
     res.summary = {
         "Max. Temperatur": f"{T.max():.4g} °C",
         "Min. Temperatur": f"{T.min():.4g} °C",
@@ -1112,8 +1112,8 @@ def solve_thermal(fe: FEModel, study: Study) -> Result:
 
 
 def warmup(log=None):
-    """Kompiliert alle Numba-Kernel an einem einzelnen Element vor (einmalig,
-    danach aus dem Cache), damit die erste echte Rechnung sofort startet."""
+    """Precompiles all Numba kernels on a single element (once,
+    then from the cache), so that the first real computation starts immediately."""
     t0 = time.perf_counter()
     corner = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)
     nodes = np.vstack([corner, 0.5 * (corner[el.TET_EDGES[:, 0]] + corner[el.TET_EDGES[:, 1]])])
@@ -1132,11 +1132,11 @@ def warmup(log=None):
     dT = np.zeros(10)
     el.tet10_thermal_strain_load(nodes, tets, p["Dm"], p["mi"], p["alpha"], dT, el.TET4_P, el.TET4_W)
     el.tet10_nodal_stress(nodes, tets, np.zeros(30), p["Dm"], p["mi"], p["alpha"], dT, False, el.TET_NODE_P)
-    miq = np.zeros((1, len(el.TETM_W)), dtype=np.int64)          # 3D-Druck: Werkstoff je Integrationspunkt
+    miq = np.zeros((1, len(el.TETM_W)), dtype=np.int64)          # 3D printing: material per integration point
     el.tet10_stiffness_qp_batch(nodes, tets, p["Dm"], miq, el.TETM_P, el.TETM_W, np.empty((1, 30, 30)))
     el.tet10_scalar_qp_batch(nodes, tets, np.ones((1, len(el.TETM_W))), el.TETM_P, el.TETM_W, np.empty((1, 10, 10)))
     el.tet10_thermal_strain_load_qp(nodes, tets, p["Dm"], miq, p["alpha"], dT, el.TETM_P, el.TETM_W)
-    miq4 = np.zeros((1, len(el.TET4_W)), dtype=np.int64)        # große Verformung
+    miq4 = np.zeros((1, len(el.TET4_W)), dtype=np.int64)        # large deformation
     el.tet10_nl_batch(nodes, tets, np.zeros(30), p["Dm"], miq4, p["alpha"], dT, el.TET4_P, el.TET4_W,
                       np.empty((1, 30, 30)), np.empty((1, 30)))
     el.tet10_nodal_stress_nl(nodes, tets, np.zeros(30), p["Dm"], p["mi"], p["alpha"], dT, el.TET_NODE_P)

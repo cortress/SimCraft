@@ -1,8 +1,8 @@
-"""Empfehlungen für Strömungsstudien: aus Geometrie (Gebiet, Spaltweiten, Körper), Einstellungen, Netz und Ergebnis.
+"""Recommendations for flow studies: from geometry (domain, gap widths, bodies), settings, mesh and result.
 
-recommend() liefert eine Liste Advice (Stufe, Titel, Text, optional Einstellungen zum Übernehmen). Die Oberfläche
-zeigt sie in der Karte „Strömung“; „Übernehmen“ setzt alle vorgeschlagenen Werte (apply). GENERAL sind allgemeine
-Regeln, die immer gelten. Reihenfolge: Warnungen zuerst.
+recommend() returns a list of Advice (level, title, text, optionally settings to apply). The UI shows them in the
+"Flow" card; "Apply" sets all proposed values (apply). GENERAL are general rules that always apply. Order: warnings
+first.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class Advice:
     level: str                       # warn | tip | info | ok
     title: str
     text: str
-    apply: dict = field(default_factory=dict)        # FlowSettings-Feld -> Wert
+    apply: dict = field(default_factory=dict)        # FlowSettings field -> value
 
     def describe_apply(self) -> str:
         parts = []
@@ -75,7 +75,7 @@ def recommended_iterations(turbulent: bool, free_jet: bool) -> int:
 
 
 def flow_gaps(dom) -> tuple[float, float]:
-    """(engster Strömungsspalt, engster Passungsspalt zwischen Teilen) [mm]; 0 wenn keiner."""
+    """(narrowest flow gap, narrowest fit gap between parts) [mm]; 0 if none."""
     gaps = getattr(dom, "face_gaps", None) or {}
     between = getattr(dom, "gap_between", None) or {}
     quiet = set(getattr(dom, "quiet_faces", None) or ())
@@ -85,7 +85,7 @@ def flow_gaps(dom) -> tuple[float, float]:
 
 
 def recommend(study: Study, dom=None, fmesh=None, res=None, n_bodies: int = 1) -> list[Advice]:
-    """Empfehlungen zum aktuellen Stand (dom/fmesh/res dürfen fehlen)."""
+    """Recommendations for the current state (dom/fmesh/res may be missing)."""
     if not study.is_flow:
         return []
     from .mesh import flow_reference, opening_velocities, gap_size, mesh_sizes, is_turbulent
@@ -95,7 +95,7 @@ def recommend(study: Study, dom=None, fmesh=None, res=None, n_bodies: int = 1) -
     inlets = [b for b in study.bcs if b.enabled and b.kind == "inlet"]
     outlets = [b for b in study.bcs if b.enabled and b.kind == "outlet"]
 
-    # ---------------------------------------------------------------- Aufbau
+    # ---------------------------------------------------------------- structure
     if fluid:
         if not inlets:
             out.append(Advice("warn", "Einlass fehlt", "Randbedingung „Einlass“ anlegen und die ebene Stirnfläche "
@@ -115,7 +115,7 @@ def recommend(study: Study, dom=None, fmesh=None, res=None, n_bodies: int = 1) -
         out.append(Advice("info", f"Baugruppe aus {nb} Körpern", "Die Körper werden zu einem Festkörper vereinigt; "
                           "Berührflächen gelten als dicht, eingeschlossene Taschen werden verworfen."))
 
-    # ---------------------------------------------------------------- Kennzahlen aus dem Gebiet
+    # ---------------------------------------------------------------- key figures from the domain
     ref = flow_reference(study, dom)
     turb = None
     if ref:
@@ -177,7 +177,7 @@ def recommend(study: Study, dom=None, fmesh=None, res=None, n_bodies: int = 1) -
                                   f"vorsehen (eingestellt {fs.iterations}). Konvergiert die Rechnung früher, hört "
                                   "sie von selbst auf.", {"iterations": rec}))
 
-    # ---------------------------------------------------------------- Spalte, Netz
+    # ---------------------------------------------------------------- gaps, mesh
     if fluid and dom is not None and getattr(dom, "face_gaps", None):
         g_flow, g_fit = flow_gaps(dom)
         h_wall = mesh_sizes(dom, fs.mesh_level)[0]
@@ -202,7 +202,7 @@ def recommend(study: Study, dom=None, fmesh=None, res=None, n_bodies: int = 1) -
                           "Zum Ausprobieren erst „grob“ rechnen.", {"mesh_level": "coarse"}
                           if fs.mesh_level != "coarse" else {}))
 
-    # ---------------------------------------------------------------- Ergebnis
+    # ---------------------------------------------------------------- result
     if res is not None and not res.stopped:
         if not res.converged:
             out.append(Advice("tip", "Nicht konvergiert", f"Nach {res.iterations} Iterationen noch nicht "
@@ -225,7 +225,7 @@ def recommend(study: Study, dom=None, fmesh=None, res=None, n_bodies: int = 1) -
 
 
 def merged_apply(advices: list[Advice]) -> dict:
-    """Alle Übernahme-Werte (spätere/wichtigere gewinnen nicht – erste Nennung je Feld, Warnungen stehen vorn)."""
+    """All values to apply (later/more important ones do not win – first mention per field; warnings come first)."""
     out: dict = {}
     for a in advices:
         for k, v in a.apply.items():
@@ -234,7 +234,7 @@ def merged_apply(advices: list[Advice]) -> dict:
 
 
 def apply(study: Study, advices: list[Advice]) -> list[str]:
-    """Setzt die vorgeschlagenen Werte; Rückgabe: Beschreibung der Änderungen."""
+    """Sets the proposed values; returns a description of the changes."""
     done = []
     for k, v in merged_apply(advices).items():
         if getattr(study.flow, k) != v:

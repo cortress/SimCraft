@@ -1,5 +1,5 @@
-"""Skript-Test der Oberflaeche: laedt ein Teil, legt Studien an, rechnet alle drei
-Analysearten und koppelt Thermik -> Waermedehnung. Aufruf: python tests\\gui_smoke.py <cad>"""
+"""Scripted GUI test: loads a part, creates studies, computes all three
+analysis types and couples thermal -> thermal expansion. Usage: python tests\\gui_smoke.py <cad>"""
 import os
 import sys
 
@@ -39,7 +39,7 @@ w.load_cad(sys.argv[1])
 wait_worker()
 geo = w.geo
 print("geladen:", len(geo.faces), "Flaechen")
-# groesste und kleinste z-Flaeche bestimmen: unterste Flaeche = Einspannung
+# find the largest and smallest z face: lowest face = fixed support
 w.run_mesh()
 wait_worker()
 m = w.mesh
@@ -48,7 +48,7 @@ bottom = min(zmin, key=zmin.get)
 top = max(zmin, key=zmin.get)
 print("Netz:", m.n_nodes, "Knoten; unten Flaeche", bottom, "oben", top)
 
-# Thermik
+# thermal
 w.new_study(THERMAL)
 w.study.bcs = [BC("temperature", faces=[bottom], value=20.0),
                BC("heat_power", faces=[top], value=5.0),
@@ -59,7 +59,7 @@ wait_worker()
 rt = w.results.get(id(w.study))
 print("Thermik:", rt and rt.summary)
 
-# Statik mit Waermedehnung aus Thermik + Schwerkraft
+# statics with thermal expansion from the thermal study + gravity
 w.cur = 0
 w._refresh_study()
 w.study.bcs = [BC("fixed", faces=[bottom]), BC("gravity", fz=-9.81),
@@ -69,11 +69,11 @@ w.run_solve()
 wait_worker()
 rs = w.results.get(id(w.study))
 print("Statik:", rs and rs.summary)
-for i in range(w.cmb_field.count()):       # alle Ergebnisfelder anzeigen
+for i in range(w.cmb_field.count()):       # show all result fields
     w.cmb_field.setCurrentIndex(i)
     app.processEvents()
 
-# 3D-Druck: PETG-CF, Druckrichtung Y -> Layer-Felder vorhanden
+# 3D printing: PETG-CF, print direction Y -> layer fields present
 i = w.cmb_mat.findText("PETG-CF (3D-Druck)")
 w.cmb_mat.setCurrentIndex(i)
 w._on_material_chosen(i)
@@ -86,7 +86,7 @@ print("3D-Druck:", {k: v for k, v in rp.summary.items() if "Layer" in k or "Empf
 assert w.cmb_field.currentData() == "Sicherheitsfaktor gesamt"
 assert w.cmb_build.isVisible() and w.mat_fields["strength_z"].isVisible()
 
-# Punktlast per simuliertem Klick, Richtung als Vektor
+# point load via a simulated click, direction as a vector
 w.study.bcs = [BC("fixed", faces=[bottom])]
 w._refresh_bc_list()
 w.add_bc("force")
@@ -114,13 +114,13 @@ for _ in range(20):
     app.processEvents()
 w.btn_anim.setChecked(False)
 
-# Projekt speichern / laden
+# save / load project
 p = os.path.join(os.environ.get("TEMP", "."), "femsim_smoke.simcraft")
 w.project_path = p
 w.save_project()
 print("Projekt gespeichert:", os.path.getsize(p), "Bytes")
 
-# Verschraubung + Schweissnaht am Beispielteil
+# bolt + weld on the sample part
 sample = os.path.join(os.path.dirname(__file__), "..", "..", "samples", "winkel_verschraubt.step")
 w.load_cad(sample)
 wait_worker()
@@ -174,7 +174,7 @@ for c in (rc.connectors if rc else []):
     print(f"  {c['name']}: SF {c['sf']:.3g}")
 assert rc and len(rc.connectors) == 3, "Schrauben/Naht fehlen im Ergebnis"
 assert legend_ok, "Farblegende fehlt"
-# Bewertung, Zeitleiste, Ansichtsauswahl, PDF, Projektdatei mit eingebettetem CAD
+# assessment, timeline, view selector, PDF, project file with embedded CAD
 assert w.assessment is not None and w.assessment.findings, "Bewertung fehlt"
 print("Bewertung:", w.assessment.headline)
 w._seek(0.3)

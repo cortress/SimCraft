@@ -1,130 +1,129 @@
-# Strömung – Rechenzeit, Phase 1 (Datenmodell) und Phase 2 (Strömungsgebiet)
+# Flow – computing time, phase 1 (data model) and phase 2 (flow domain)
 
-Stand: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · vorher: [PHASE0.md](PHASE0.md)
+As of: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · before: [PHASE0.md](PHASE0.md)
 
-## 1. Rechenzeit SU2
+## 1. Computing time SU2
 
-Messfall: Kugel Re 100, Viertelmodell, ca. 73 000 Knoten (`cache/cfd_validate/kugel_hs0.0125_hw0.04`),
-16 logische Prozessoren. Skript: `src/tests/cfd_bench.py` (Varianten im Dict `VARIANTS`).
+Test case: sphere Re 100, quarter model, about 73,000 nodes (`cache/cfd_validate/kugel_hs0.0125_hw0.04`),
+16 logical processors. Script: `src/tests/cfd_bench.py` (variants in the dict `VARIANTS`).
 
-| Variante | Threads | Zeit | Iterationen | ms/Iteration | c_W |
+| Variant | Threads | Time | Iterations | ms/iteration | c_D |
 |---|---|---|---|---|---|
-| FGMRES + ILU (bisherige Vorgabe) | 8 | 68,8 s | 131 | 525 | 1,07505 |
-| FGMRES + ILU | 16 | 113,0 s | 329 | 343 | 1,07505 |
-| FGMRES + ILU | 4 | 78,6 s | 85 | 925 | 1,07505 |
-| **FGMRES + LU_SGS (neue Vorgabe)** | 8 | **48,5 s** | 144 | 337 | 1,07505 |
-| FGMRES + Jacobi | 8 | 313,4 s | 1766 | 177 | 1,07505 |
-| ILU, 5 lineare Iterationen | 8 | 351,6 s | 842 | 418 | 1,07505 |
+| FGMRES + ILU (previous default) | 8 | 68.8 s | 131 | 525 | 1.07505 |
+| FGMRES + ILU | 16 | 113.0 s | 329 | 343 | 1.07505 |
+| FGMRES + ILU | 4 | 78.6 s | 85 | 925 | 1.07505 |
+| **FGMRES + LU_SGS (new default)** | 8 | **48.5 s** | 144 | 337 | 1.07505 |
+| FGMRES + Jacobi | 8 | 313.4 s | 1766 | 177 | 1.07505 |
+| ILU, 5 linear iterations | 8 | 351.6 s | 842 | 418 | 1.07505 |
 
-**Ergebnis:** c_W ist in allen Varianten identisch (gleiches Konvergenzkriterium). Übernommen in `su2.py`:
-- Vorkonditionierer **LU_SGS** statt ILU (−30 % Zeit).
-- Thread-Vorgabe **logische Kerne / 2** (= physische Kerne). Mit 16 Threads braucht ILU mehr Iterationen
-  (OpenMP-Aufteilung schwächt den Vorkonditionierer) und ist insgesamt langsamer.
-- Gesamt seit Phase 0: alte Einstellung (CFL 10, ILU 20 It. bei 10⁻⁶) → jetzt ca. **5× schneller**.
+**Result:** c_D is identical in all variants (same convergence criterion). Adopted in `su2.py`:
+- Preconditioner **LU_SGS** instead of ILU (−30 % time).
+- Default threads **logical cores / 2** (= physical cores). With 16 threads ILU needs more iterations (the OpenMP
+  split weakens the preconditioner) and is slower overall.
+- Overall since phase 0: old setting (CFL 10, ILU 20 it. at 10⁻⁶) → now about **5× faster**.
 
-Nachprüfung mit neuer Vorgabe: Rohr (mit Regelung) Δp 1,50 %, u_max 0,63 %; Kugel c_W 1,10 % – unverändert.
+Re-check with the new default: pipe (with control) Δp 1.50 %, u_max 0.63 %; sphere c_D 1.10 % – unchanged.
 
-**Nicht mehr gemessen (Messreihe für den PC-Wechsel abgebrochen):** Mehrgitter `mg2`/`mg3`, CFL 10⁴, Abbruch
-nach Cauchy-Kriterium auf c_W (`cauchy`, `cauchy_mg2`, `cauchy_lusgs…`) und relativer Residuenabfall (`rel4_…`).
-Vor allem das Cauchy-Kriterium verspricht viel: Bei Kugel und Zylinder steht c_W nach einem Bruchteil der
-Iterationen auf 4 Stellen fest, gerechnet wird aber bis rms[P] < 10⁻¹¹. Fortsetzen mit
-`..\_tools\python\python.exe tests\cfd_bench.py mg2 mg3 cfl1e4 cauchy_lusgs rel4_lusgs` (bereits gemessene
-Ordner in `cache/cfd_bench` werden neu gerechnet).
+**Not measured any more (series aborted for the PC change):** multigrid `mg2`/`mg3`, CFL 10⁴, stop by Cauchy
+criterion on c_D (`cauchy`, `cauchy_mg2`, `cauchy_lusgs…`) and relative residual drop (`rel4_…`). The Cauchy
+criterion in particular promises a lot: for sphere and cylinder c_D is fixed to 4 digits after a fraction of the
+iterations, but the computation continues until rms[P] < 10⁻¹¹. Continue with
+`..\_tools\python\python.exe tests\cfd_bench.py mg2 mg3 cfl1e4 cauchy_lusgs rel4_lusgs` (folders already measured in
+`cache/cfd_bench` are recomputed).
 
-## 2. Phase 1 – Datenmodell
+## 2. Phase 1 – data model
 
-**Studienarten** (`simcraft/model.py`): `AERO` „Aerodynamik (Umströmung)“ und `FLUID` „Strömung (Durchströmung)“,
-`FLOW_KINDS`, `Study.is_flow`. Neue Studien im Menüband *Studie › Neue Studie › Aero / Strömung* und im „+“-Menü.
+**Study types** (`simcraft/model.py`): `AERO` "Aerodynamics (external flow)" and `FLUID` "Flow (internal flow)",
+`FLOW_KINDS`, `Study.is_flow`. New studies in the ribbon *Study › New study › Aero / Flow* and in the "+" menu.
 
-**Fluid-Bibliothek** (`simcraft/fluids.py`, SI-Einheiten wie SU2):
+**Fluid library** (`simcraft/fluids.py`, SI units like SU2):
 
 | Fluid | ρ [kg/m³] | μ [Pa·s] | c_p [J/(kg·K)] | k [W/(m·K)] | c [m/s] |
 |---|---|---|---|---|---|
-| Luft 20 °C | 1,204 | 1,813·10⁻⁵ | 1005 | 0,0257 | 343,2 |
-| Luft 40 °C | 1,127 | 1,907·10⁻⁵ | 1007 | 0,0271 | 355,3 |
-| Wasser 20 °C | 998,2 | 1,002·10⁻³ | 4184 | 0,598 | 1482 |
-| Wasser 60 °C | 983,2 | 0,467·10⁻³ | 4185 | 0,651 | 1551 |
-| Wasser-Glykol 50 % 20 °C | 1071 | 3,9·10⁻³ | 3300 | 0,38 | 1600 |
-| Hydrauliköl HLP 46 (40 °C) | 862 | 0,0397 | 1900 | 0,13 | 1400 |
-| Hydrauliköl HLP 46 (20 °C) | 875 | 0,112 | 1850 | 0,13 | 1450 |
+| Air 20 °C | 1.204 | 1.813·10⁻⁵ | 1005 | 0.0257 | 343.2 |
+| Air 40 °C | 1.127 | 1.907·10⁻⁵ | 1007 | 0.0271 | 355.3 |
+| Water 20 °C | 998.2 | 1.002·10⁻³ | 4184 | 0.598 | 1482 |
+| Water 60 °C | 983.2 | 0.467·10⁻³ | 4185 | 0.651 | 1551 |
+| Water-glycol 50 % 20 °C | 1071 | 3.9·10⁻³ | 3300 | 0.38 | 1600 |
+| Hydraulic oil HLP 46 (40 °C) | 862 | 0.0397 | 1900 | 0.13 | 1400 |
+| Hydraulic oil HLP 46 (20 °C) | 875 | 0.112 | 1850 | 0.13 | 1450 |
 
-Neue Aero-Studien starten mit Luft 20 °C, Fluid-Studien mit Wasser 20 °C.
+New aero studies start with air 20 °C, fluid studies with water 20 °C.
 
-**Randbedingungen** (Flächen anklicken, Menüband *Lasten & Lager › Strömung*):
+**Boundary conditions** (click faces, ribbon *Loads & supports › Flow*):
 
-| Typ | Studien | Werte |
+| Type | Studies | Values |
 |---|---|---|
-| Einlass | Fluid | Vorgabe Geschwindigkeit [m/s], Volumenstrom [l/min] oder Massenstrom [kg/s] (`BC.flow_spec`, `BC.value`) |
-| Auslass (Druck) | Fluid | statischer Überdruck [Pa], meist 0 |
-| Wand reibungsfrei | Aero, Fluid | – |
-| Symmetrieebene | Aero, Fluid | – (Halbmodell) |
+| Inlet | Fluid | velocity [m/s], flow rate [l/min] or mass flow [kg/s] (`BC.flow_spec`, `BC.value`) |
+| Outlet (pressure) | Fluid | static gauge pressure [Pa], usually 0 |
+| Frictionless wall | Aero, Fluid | – |
+| Symmetry plane | Aero, Fluid | – (half model) |
 
-Alle übrigen Bauteilflächen sind haftende Wände. Bei Aero ergeben sich Einlass, Auslass und Kanalwände aus dem Windkanal.
+All other part faces are no-slip walls. For aero, inlet, outlet and channel walls follow from the wind tunnel.
 
-**Strömungseinstellungen** (`model.FlowSettings`, Karte *Strömung* im linken Panel): Fluid, Anströmgeschwindigkeit,
-Richtung (±X/±Y/±Z), Boden (kein / fest / mitlaufend), Vorlauf/Nachlauf/seitlicher Abstand in Bauteillängen L
-(Vorgabe 3 / 8 / 3), Fluidraum (Hohlraum oder Bauteil = Fluid), Strömungsart (automatisch / laminar / turbulent SST),
-Iterationen. Gespeichert in der `.simcraft`-Datei (`Study.to_json` → `"flow"`), ältere Projekte ohne `"flow"` laden
-unverändert.
+**Flow settings** (`model.FlowSettings`, card *Flow* in the left panel): fluid, free-stream velocity, direction
+(±X/±Y/±Z), floor (none / fixed / moving), upstream/downstream/lateral distance in part lengths L (default 3 / 8 / 3),
+fluid region (cavity or part = fluid), flow type (automatic / laminar / turbulent SST), iterations. Saved in the
+`.simcraft` file (`Study.to_json` → `"flow"`); older projects without `"flow"` load unchanged.
 
-**Kennzahlen** live in der Karte: Reynoldszahl (Aero: Bauteillänge, Fluid: Kreis-Ø der Einlassfläche aus dem
-Gebiet) und Machzahl für Gase mit Warnung über 0,3. „Automatisch“ wählt laminar unter Re 1000 (Aero) bzw. 2300 (Fluid),
-sonst SST – das ist ein Faustwert und wird in Phase 6 (Bewertung) verfeinert.
+**Key figures** live in the card: Reynolds number (aero: part length, fluid: circle diameter of the inlet face from
+the domain) and Mach number for gases with a warning above 0.3. "Automatic" chooses laminar below Re 1000 (aero) or
+2300 (fluid), otherwise SST – this is a rule of thumb and will be refined in phase 6 (assessment).
 
-**Volumenstrom-Regelung** (`cfd/su2.py: regulate_inflow`): rechnen, Q je Einlass über die Randdreiecke integrieren
-(`flow_rate`, Knotenwerte linear), Einlassgeschwindigkeit mit Q_soll/Q_ist skalieren, mit Restart weiterrechnen bis
-±0,5 %. **Geprüft** (`cfd_validate.py rohr`): Nach der Regelung fließen 99,18 % des Sollwerts durch den Rohrquerschnitt
-(Einlassgeschwindigkeit 1,052 × u_m, 83 s), Δp zum Soll-Volumenstrom 0,66 % Abweichung. Die verbleibenden 0,8 %
-entstehen, weil die Regelung den Durchfluss *am Einlassrand* misst, der Test aber *im Rohr* – am Rand liegen die
-haftenden Randknoten. Liegt unter 2 %, kann in Phase 4 verfeinert werden (Messung auf einem Schnitt kurz hinter
-dem Einlass).
+**Flow-rate control** (`cfd/su2.py: regulate_inflow`): solve, integrate Q per inlet over the boundary triangles
+(`flow_rate`, nodal values linear), scale the inlet velocity by Q_target/Q_actual, continue with a restart until
+±0.5 %. **Checked** (`cfd_validate.py rohr`): after control 99.18 % of the target flows through the pipe
+cross-section (inlet velocity 1.052 × u_m, 83 s), Δp for the target flow rate 0.66 % off. The remaining 0.8 % arise
+because the control measures the flow rate *at the inlet boundary*, the test *in the pipe* – the sticking boundary
+nodes lie at the boundary. It is below 2 % and can be refined in phase 4 (measurement on a section shortly behind the
+inlet).
 
-## 3. Phase 2 – Strömungsgebiet (`simcraft/cfd/domain.py`)
+## 3. Phase 2 – flow domain (`simcraft/cfd/domain.py`)
 
-Menüband *Studie › Berechnen › Gebiet* (oder *Rechnen*, das vorerst nur das Gebiet erzeugt). Läuft im Hintergrund in
-einem eigenen gmsh-Modell; das Bauteil-Modell bleibt unverändert. Ergebnis: `domain.brep` (mm) + `domain.json` in
-`%LOCALAPPDATA%\SimCraft\cfd\<pid>_<studie>`, Ränder als benannte Gruppen (= spätere SU2-Marker).
+Ribbon *Study › Compute › Domain* (or *Solve*, which for now only creates the domain). Runs in the background in its
+own gmsh model; the part model stays unchanged. Result: `domain.brep` (mm) + `domain.json` in
+`%LOCALAPPDATA%\SimCraft\cfd\<pid>_<study>`, boundaries as named groups (= later SU2 markers).
 
-**Aero – virtueller Windkanal:** Quader um das Bauteil, Bauteil ausgeschnitten. Gruppen `inlet`, `outlet`, `far`
-(Seiten und oben, später reibungsfrei), `ground` (bei Boden: Unterseite des Kanals = Bauteil-Unterseite), `wall`
-(Bauteil), `slip_wall_<i>` / `symmetry_<i>` für entsprechend markierte Bauteilflächen. Zusätzlich die Stirnfläche
-quer zur Strömung (Rasterung der Silhouette, 400 × 400) als Bezugsfläche für c_W.
+**Aero – virtual wind tunnel:** box around the part, part cut out. Groups `inlet`, `outlet`, `far` (sides and top,
+later frictionless), `ground` (with floor: bottom of the channel = bottom of the part), `wall` (part),
+`slip_wall_<i>` / `symmetry_<i>` for part faces marked accordingly. In addition the frontal area normal to the flow
+(rasterising the silhouette, 400 × 400) as the reference area for c_D.
 
-**Fluid – Hohlraum mit Deckeln:** Für jede als Einlass/Auslass angeklickte ebene Stirnfläche wird aus ihrer größten
-inneren Kontur ein Deckel erzeugt (Ringfläche am Rohrende → Kreisscheibe). Dann: Hüllquader − Bauteil, mit den Deckeln
-fragmentiert; Fluidraum = alle Teilvolumen, die den Hüllquader nicht berühren. Fehlt ein Deckel, gibt es keinen
-geschlossenen Innenraum → klare Fehlermeldung.
+**Fluid – cavity with caps:** for every planar end face clicked as inlet/outlet a cap is created from its largest
+inner contour (annular face at the pipe end → circular disc). Then: bounding box − part, fragmented with the caps;
+fluid region = all sub-volumes that do not touch the bounding box. If a cap is missing there is no closed inner
+space → clear error message.
 
-**Fluid – Bauteil ist der Fluidkörper:** Das Volumenmodell selbst ist das Fluid (wenn im CAD der Innenraum modelliert
-wurde). Einlass/Auslass sind dann direkt die angeklickten Flächen.
+**Fluid – the part is the fluid body:** the volume model itself is the fluid (if the inner space was modelled in the
+CAD). Inlet/outlet are then directly the clicked faces.
 
-Gebietsflächen werden nach dem Wiedereinlesen der BREP geometrisch eingeteilt (Kanalebenen, Deckel-Schwerpunkt,
-Abgleich Schwerpunkt + Fläche mit den CAD-Flächen → `face_origin`).
+Domain faces are classified geometrically after re-reading the BREP (channel planes, cap centroid, matching centroid
++ area with the CAD faces → `face_origin`).
 
-**Anzeige:** Fluid – Bauteil halbtransparent, Fluidraum blau, Einlass/Auslass farbig. Aero – Kanal als zarte Hülle
-mit Kanten, Einlass blau, Auslass rot, Boden, Pfeil der Anströmung mit Geschwindigkeit. Ändern sich Einstellungen, die
-das Gebiet betreffen, steht „⚠ Einstellungen geändert – Gebiet neu erzeugen“.
+**Display:** fluid – part semi-transparent, fluid region blue, inlet/outlet coloured. Aero – channel as a faint hull
+with edges, inlet blue, outlet red, floor, arrow of the free stream with velocity. If settings that affect the domain
+change, "⚠ Settings changed – rebuild domain" is shown.
 
-**Tests:** `src/tests/cfd_domain_test.py` (Geometrie) und `src/tests/gui_flow_smoke.py` (Oberfläche).
+**Tests:** `src/tests/cfd_domain_test.py` (geometry) and `src/tests/gui_flow_smoke.py` (GUI).
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---|
-| Rohrbogen Hohlraum: Fluidvolumen = π R_i² · Rohrlänge (57 438 mm³) | 0,00 % |
-| Rohrbogen Bauteil als Fluid: Volumen = Bauteilvolumen | 0,00 % |
-| Körper +X mit Boden: Stirnfläche 50·40 − (4−π)·8² | 0,03 % |
-| Körper −Y: Stirnfläche 120·40 − (4−π)·8² | 0,24 % |
-| Kanallänge, Bodenhöhe, Lage Ein-/Auslass | exakt |
-| Fluidvolumen + Bauteilvolumen = Kanalvolumen | 0,00 % |
-| GUI: Reynoldszahl Rohrbogen 10 l/min Wasser (Re ≈ 10 570) | < 1 % |
+| Pipe bend cavity: fluid volume = π R_i² · pipe length (57,438 mm³) | 0.00 % |
+| Pipe bend part as fluid: volume = part volume | 0.00 % |
+| Body +X with floor: frontal area 50·40 − (4−π)·8² | 0.03 % |
+| Body −Y: frontal area 120·40 − (4−π)·8² | 0.24 % |
+| Channel length, floor height, position of inlet/outlet | exact |
+| Fluid volume + part volume = channel volume | 0.00 % |
+| GUI: Reynolds number pipe bend 10 l/min water (Re ≈ 10,570) | < 1 % |
 
-**Beispielteile** (`build/make_flow_samples.py`): `samples/rohrbogen.step` (Rohr 24/20 mm, 90°-Bogen R 40),
-`samples/koerper.step` (abgerundeter Quader 120 × 50 × 40 mm, 10 mm Bodenfreiheit).
+**Sample parts** (`build/make_flow_samples.py`): `samples/rohrbogen.step` (pipe 24/20 mm, 90° bend R 40),
+`samples/koerper.step` (rounded box 120 × 50 × 40 mm, 10 mm ground clearance).
 
-## 4. Grenzen / offen
+## 4. Limits / open
 
-- Strömungsrichtung nur entlang der Achsen (±X/±Y/±Z); schräge Anströmung (Anstellwinkel) später.
-- Deckel nur für ebene Stirnflächen mit innerer Kontur; nimmt die größte innere Kontur (bei Flanschen mit Bohrungen
-  also die Hauptbohrung).
-- Mitlaufender Boden ist im Modell, wirkt aber erst mit dem Rechnen (Phase 4).
-- Vernetzung (Phase 3) und Rechnen in der Oberfläche (Phase 4) fehlen noch – *Rechnen* erzeugt bei Strömungsstudien
-  vorerst nur das Gebiet.
+- Flow direction only along the axes (±X/±Y/±Z); inclined flow (angle of attack) later.
+- Caps only for planar end faces with an inner contour; takes the largest inner contour (for flanges with holes thus
+  the main bore).
+- The moving floor is in the model but only takes effect with solving (phase 4).
+- Meshing (phase 3) and solving in the GUI (phase 4) are still missing – for flow studies *Solve* only creates the
+  domain for now.

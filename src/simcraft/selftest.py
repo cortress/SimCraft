@@ -1,5 +1,5 @@
-"""Selbsttest der installierten (portablen) Version: rechnet einen Kragbalken
-statisch, modal und thermisch und vergleicht mit Handrechnungen."""
+"""Self-test of the installed (portable) version: computes a cantilever
+statically, modally and thermally and compares with hand calculations."""
 from __future__ import annotations
 
 import os
@@ -9,7 +9,7 @@ import numpy as np
 
 
 def el_vol(m):
-    """Volumen je Tet10 aus den Eckknoten (gerade Kanten genügen für den Quader)."""
+    """Volume per Tet10 from the corner nodes (straight edges are enough for the box)."""
     p = m.nodes[m.tets[:, :4]]
     return np.abs(np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), p[:, 3] - p[:, 0])) / 6
 
@@ -58,7 +58,7 @@ def run(out_path: str) -> bool:
         r = solve(fe, st)
         chk("Temperatur Mitte", r.fields["Temperatur"][np.isclose(m.nodes[:, 0], L / 2)].mean(), 50.0, 1e-4)
 
-        # STL-Import: Zylinder Ø40 × 100 wie aus einem CAD-Export (Deckel als Fächer aus Splitterdreiecken)
+        # STL import: cylinder Ø40 × 100 as from a CAD export (caps as fans of sliver triangles)
         import tempfile
         n, R, Hc = 200, 20.0, 100.0
         a = np.linspace(0, 2 * np.pi, n, endpoint=False)
@@ -66,9 +66,9 @@ def run(out_path: str) -> bool:
         P = np.vstack([np.c_[ring, np.zeros(n)], np.c_[ring, np.full(n, Hc)]])
         i = np.arange(n)
         j = (i + 1) % n
-        tri = [np.c_[i, j + n, j], np.c_[i, i + n, j + n]]                          # Mantel
+        tri = [np.c_[i, j + n, j], np.c_[i, i + n, j + n]]                          # lateral surface
         k = np.arange(1, n - 1)
-        tri += [np.c_[np.zeros_like(k), k + 1, k], np.c_[np.full_like(k, n), k + n, k + 1 + n]]   # Deckel-Fächer
+        tri += [np.c_[np.zeros_like(k), k + 1, k], np.c_[np.full_like(k, n), k + n, k + 1 + n]]   # cap fans
         stl = os.path.join(tempfile.mkdtemp(prefix="simcraft_selftest_"), "zylinder.stl")
         g._write_stl(stl, P, np.vstack(tri))
         geo = g.load_cad(stl)
@@ -79,10 +79,10 @@ def run(out_path: str) -> bool:
         st = Study(STATIC)
         st.bcs = [BC("fixed", faces=fz(0.0)), BC("force", faces=fz(Hc), fz=-1000.0)]
         r = solve(fe, st)
-        A = 0.5 * n * R ** 2 * np.sin(2 * np.pi / n)                                 # Fläche des n-Ecks
+        A = 0.5 * n * R ** 2 * np.sin(2 * np.pi / n)                                 # area of the n-gon
         chk("STL-Zylinder Stauchung", -r.fields["Verschiebung Z"][np.isclose(m.nodes[:, 2], Hc)].mean(),
             1000 * Hc / (E * A), 0.02)
-        # 3D-Druck aus G-Code: Quader 30 × 10 × 6, 2 Wände, 2 Boden-/Decklagen, Gitterfüllung
+        # 3D printing from G-code: box 30 × 10 × 6, 2 walls, 2 bottom/top layers, grid infill
         from .materials import LIBRARY, PrintSettings
         w, h, Lq, Bq, Hq = 0.45, 0.2, 30.0, 10.0, 6.0
         area = np.pi * 0.875 ** 2
@@ -122,7 +122,7 @@ def run(out_path: str) -> bool:
         log(f"G-Code: {r.summary.get('G-Code-Lage')}")
         chk("G-Code Masse gedruckt", float(r.summary["Masse gedruckt"].split()[0]),
             vol_g * st.default_material.rho * 1e-6, 0.03)
-        # Große Verformung: Kragbalken 100 x 4 x 4, PL²/EI = 2 -> Elastica v/L = 0,49346 (grobes Netz)
+        # large deformation: cantilever 100 x 4 x 4, PL²/EI = 2 -> elastica v/L = 0.49346 (coarse mesh)
         from .materials import Material
         g.make_box(100.0, 4.0, 4.0)
         m = g.generate_mesh(2.0)
@@ -134,14 +134,14 @@ def run(out_path: str) -> bool:
         r = solve(FEModel(m, log=lambda s: None), st)
         chk("Große Verformung v/L", -r.fields["Verschiebung Z"][np.isclose(m.nodes[:, 0], 100.0)].mean() / 100,
             0.49346, 0.03)
-        # gmsh-Hilfsprozess (Issue 1): Vorschau und Netz außerhalb des Hauptprozesses, in der EXE über --gmsh-worker
+        # gmsh helper process (issue 1): preview and mesh outside the main process, in the EXE via --gmsh-worker
         from . import gmsh_worker
         geo = g.make_box(50.0, 20.0, 10.0)
         pts, ft = gmsh_worker.preview(geo)
         chk("Hilfsprozess Vorschau (Flächen)", float(len(ft)), float(len(geo.faces)), 0)
         m = gmsh_worker.mesh(geo, 5.0)
         chk("Hilfsprozess Netz Volumen", float(sum(el_vol(m))), 50.0 * 20.0 * 10.0, 1e-6)
-        # Updater: HTTPS muss in der EXE gehen (Zertifikate aus Windows); ohne Netz kein Fehler
+        # updater: HTTPS must work in the EXE (certificates from Windows); without network no error
         import ssl
         from . import updater
         ssl.create_default_context()

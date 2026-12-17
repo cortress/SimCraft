@@ -1,4 +1,4 @@
-"""Erzeugt das App-Icon (dunkle Kachel, gruenes Tetraeder-Netz)."""
+"""Creates the app icon (dark tile, green tetrahedral mesh)."""
 import sys
 from PIL import Image, ImageDraw, ImageFilter
 

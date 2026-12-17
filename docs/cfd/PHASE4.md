@@ -1,159 +1,159 @@
-# Strömung – Phase 4 (Rechnen aus der Oberfläche)
+# Flow – phase 4 (solving from the GUI)
 
-Stand: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · vorher: [PHASE3.md](PHASE3.md)
+As of: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · before: [PHASE3.md](PHASE3.md)
 
-## Ergebnis
+## Result
 
-*Rechnen* löst Strömungsstudien jetzt vollständig. Bei Bedarf entstehen vorher Gebiet und Netz, dann läuft SU2
-im Hintergrund.
+*Solve* now solves flow studies completely. If needed, domain and mesh are created first, then SU2 runs in the
+background.
 
-- **Abbrechen:** Mit *Stopp* im Menüband bricht man ab; der Zwischenstand wird ausgewertet.
-- **Verlauf:** Der neue Reiter *Verlauf* zeigt das Druckresiduum (log) und bei Aero c_W live je Iteration.
-- **Werte:**
-  - Aero: Widerstand, Auftrieb, Seitenkraft [N], c_W, c_A, Stirnfläche, Staudruck.
-  - Durchströmung: statischer und Totaldruckverlust, Volumenstrom, Geschwindigkeit und Druck je Öffnung.
-  - Beide: größte Geschwindigkeit, Iterationen, Konvergenz.
-- **Bewertung:** eine Kurzfassung in Klartext. Die eigentliche Bewertung mit Netzstudie folgt in Phase 6.
+- **Cancel:** *Stop* in the ribbon cancels; the intermediate state is evaluated.
+- **History:** the new tab *History* shows the pressure residual (log) and, for aero, c_D live per iteration.
+- **Values:**
+  - Aero: drag, lift, side force [N], c_D, c_L, frontal area, dynamic pressure.
+  - Internal flow: static and total pressure loss, flow rate, velocity and pressure per opening.
+  - Both: maximum velocity, iterations, convergence.
+- **Assessment:** a short plain-language summary. The actual assessment with mesh study follows in phase 6.
 
 Code:
-- `src/simcraft/cfd/run.py`: `make_config` (Studie → SU2), `solve`, `evaluate`, `FlowResult`
-  (`result.json` im Fallordner `…\solve`), `assess`.
-- `gui/convergence.py`: Verlaufsdiagramm.
+- `src/simcraft/cfd/run.py`: `make_config` (study → SU2), `solve`, `evaluate`, `FlowResult`
+  (`result.json` in the case folder `…\solve`), `assess`.
+- `gui/convergence.py`: history chart.
 - `main_window.py`: `run_flow`, `stop_flow`, `_show_flow_result`.
 
-Tests: `src/tests/cfd_run_test.py [kugel rohr rohrbogen koerper]`, `gui_flow_smoke.py` (Rechnen, Verlauf, Stopp).
+Tests: `src/tests/cfd_run_test.py [kugel rohr rohrbogen koerper]`, `gui_flow_smoke.py` (solving, history, stop).
 
-## Konfiguration aus der Studie (`make_config`)
+## Configuration from the study (`make_config`)
 
-| Rand | SU2 |
+| Boundary | SU2 |
 |---|---|
-| `inlet` (Aero) | Geschwindigkeitseinlass in Strömungsrichtung |
-| `inlet_<i>` (Fluid) | Geschwindigkeit senkrecht zum Deckel (Normale aus dem Netz); Volumen- und Massenstrom werden geregelt (`su2.regulate_inflow`) |
-| `outlet`, `outlet_<i>` | Druckauslass (Überdruck aus der Randbedingung, Aero 0) |
+| `inlet` (aero) | velocity inlet in flow direction |
+| `inlet_<i>` (fluid) | velocity normal to the cap (normal from the mesh); flow rate and mass flow are controlled (`su2.regulate_inflow`) |
+| `outlet`, `outlet_<i>` | pressure outlet (gauge pressure from the boundary condition, aero 0) |
 | `far`, `symmetry_<i>` | `MARKER_SYM` |
 | `slip_wall_<i>` | `MARKER_EULER` |
-| `ground` | fest: haftende Wand **mit Prismenschichten**; mitlaufend: reibungsfrei (Näherung) |
-| `wall` | haftende Wand |
+| `ground` | fixed: no-slip wall **with prism layers**; moving: frictionless (approximation) |
+| `wall` | no-slip wall |
 
-**Laminar:** unverändert die validierte Einstellung aus Phase 0–3 (FDS, MUSCL ohne Limiter, CFL 1000, LU_SGS).
+**Laminar:** unchanged, the validated setting from phases 0–3 (FDS, MUSCL without limiter, CFL 1000, LU_SGS).
 
-**Turbulent:** `INC_RANS` mit SST. Freie Turbulenz 1 %, Viskositätsverhältnis 10. Die CFL-Zahl wird adaptiv von
-20 auf höchstens 500 hochgefahren. Venkatakrishnan-Limiter mit Koeffizient 20.
+**Turbulent:** `INC_RANS` with SST. Free-stream turbulence 1 %, viscosity ratio 10. The CFL number is raised
+adaptively from 20 to at most 500. Venkatakrishnan limiter with coefficient 20.
 
-**Abbruch:**
-- Aero: Cauchy-Kriterium auf c_W (10 Iterationen, 10⁻⁴).
-- Durchströmung: relativer Abfall des Druckresiduums, laminar 10⁻⁶, turbulent 10⁻⁴.
-- Höchstens *Iterationen* (Vorgabe 2000).
+**Stop:**
+- Aero: Cauchy criterion on c_D (10 iterations, 10⁻⁴).
+- Internal flow: relative drop of the pressure residual, laminar 10⁻⁶, turbulent 10⁻⁴.
+- At most *Iterations* (default 2000).
 
-Messung (`cfd_bench.py --base kugel_100_medium`, 340 000 Knoten):
+Measurement (`cfd_bench.py --base kugel_100_medium`, 340,000 nodes):
 
-| Variante | Zeit | Iterationen | c_W |
+| Variant | Time | Iterations | c_D |
 |---|---|---|---|
-| rms[P] < 10⁻¹⁰ (bisher) | 95 s | 64 | 1,07137 |
-| rms[P] < 10⁻⁹ | 75 s | 43 | 1,07158 |
-| **Cauchy 10⁻⁴ (neu, Aero)** | **72 s** | 45 | 1,07155 (+0,02 %) |
-| Cauchy 10⁻⁵ | 90 s | 61 | 1,07137 |
-| 16 Threads | 111 s | 88 | 1,07132 |
-| CFL 10⁴ | 92 s | 64 | 1,07136 |
+| rms[P] < 10⁻¹⁰ (before) | 95 s | 64 | 1.07137 |
+| rms[P] < 10⁻⁹ | 75 s | 43 | 1.07158 |
+| **Cauchy 10⁻⁴ (new, aero)** | **72 s** | 45 | 1.07155 (+0.02 %) |
+| Cauchy 10⁻⁵ | 90 s | 61 | 1.07137 |
+| 16 threads | 111 s | 88 | 1.07132 |
+| CFL 10⁴ | 92 s | 64 | 1.07136 |
 
-Seit Phase 1 sind die Einstellungen schon schnell. Ein Teil der Zeit ist fest, unabhängig vom Abbruchkriterium
-(Netz einlesen, Vorverarbeitung).
+Since phase 1 the settings are already fast. Part of the time is fixed, independent of the stopping criterion
+(reading the mesh, preprocessing).
 
-## Gefundene Probleme und Lösungen
+## Problems found and solutions
 
-1. **`\` im Netzpfad:** SU2 liest `\` als Zeilenfortsetzung. Pfade in der Konfiguration mit `/`.
-2. **SST braucht `SOLVER= INC_RANS`.** Mit `INC_NAVIER_STOKES` bricht SU2 ab.
-3. **SST startet nicht aus ruhendem Fluid** (k, ω aus |v| = 0 → NaN). Start mit der Einlassgeschwindigkeit.
-4. **MUSCL ohne Limiter divergiert bei SST** in Iteration 2–3. Die Wandzellen bei y⁺ ≈ 1 sind extrem flach (Körper
-   30 m/s: 10,7 µm). Venkatakrishnan stabilisiert. Mit dem Standardkoeffizienten 0,05 begrenzt er aber auch in glatten
-   Bereichen, rechnet dort praktisch in erster Ordnung, und das Residuum bleibt bei 10⁻⁴,³ stehen. Mit Koeffizient 20
-   begrenzt er nur an starken Sprüngen.
-5. **Fester Boden ohne Wandschichten verstopft den Windkanal.**
-   - Die erste Bodenzelle lag ~50 mm hoch.
-   - Der SST-Wandwert ω = 60 ν/(β₁ d²) wird dadurch winzig (≈ 4/s). Die Wirbelviskosität wird riesig, und die
-     Bodengrenzschicht ist nach 1 m über 150 mm dick.
-   - Folge: Der Kern beschleunigt von 30 auf 40 m/s, der Druck fällt um 600 Pa, und der Körper sah +300 Pa auf allen
-     Flächen (c_A = −1,0).
-   - Lösung: Bei festem Boden bekommt auch der Boden Prismenschichten (`mesh.py`, Gruppen `wall` + `ground`).
-     Die Verfeinerung bleibt am Bauteil.
-   - SU2-Wandfunktionen (`MARKER_WALL_FUNCTIONS`) stürzen im inkompressiblen OpenMP-Build ab.
-6. **Durchfluss am Rand:** Auf groben Netzen ist er etwa 1 % ungenau (Knotenwerte, wie in Phase 3). Die
-   Massenbilanz-Prüfung nutzt deshalb die 2-%-Toleranz.
+1. **`\` in the mesh path:** SU2 reads `\` as a line continuation. Paths in the configuration with `/`.
+2. **SST needs `SOLVER= INC_RANS`.** With `INC_NAVIER_STOKES` SU2 aborts.
+3. **SST does not start from fluid at rest** (k, ω from |v| = 0 → NaN). Start with the inlet velocity.
+4. **MUSCL without limiter diverges with SST** in iteration 2–3. The wall cells at y⁺ ≈ 1 are extremely flat (body
+   30 m/s: 10.7 µm). Venkatakrishnan stabilises. With the default coefficient 0.05, however, it also limits in smooth
+   regions, practically computes first order there, and the residual stalls at 10⁻⁴·³. With coefficient 20 it only
+   limits at strong jumps.
+5. **A fixed floor without wall layers clogs the wind tunnel.**
+   - The first floor cell was ~50 mm high.
+   - The SST wall value ω = 60 ν/(β₁ d²) thus becomes tiny (≈ 4/s). The eddy viscosity becomes huge, and the floor
+     boundary layer is over 150 mm thick after 1 m.
+   - Consequence: the core accelerates from 30 to 40 m/s, the pressure drops by 600 Pa, and the body saw +300 Pa on
+     all faces (c_L = −1.0).
+   - Solution: with a fixed floor the floor gets prism layers too (`mesh.py`, groups `wall` + `ground`). The
+     refinement stays at the part.
+   - SU2 wall functions (`MARKER_WALL_FUNCTIONS`) crash in the incompressible OpenMP build.
+6. **Flow rate at the boundary:** on coarse meshes it is about 1 % inaccurate (nodal values, as in phase 3). The
+   mass-balance check therefore uses the 2 % tolerance.
 
-## Validierung und Tests
+## Validation and tests
 
-`cfd_run_test.py` geht über dieselbe Kette wie die Oberfläche (Studie → Gebiet → Netz → `run.solve`):
+`cfd_run_test.py` goes through the same chain as the GUI (study → domain → mesh → `run.solve`):
 
-| Fall | Ergebnis | Ziel | |
+| Case | Result | Target | |
 |---|---|---|---|
-| Kugel Re 100, laminar, Netz mittel | c_W = 1,0732 (Referenz 1,087), 41 It., 3 min | < 2 % | ✓ 1,27 % |
-| Rohr Re 50, laminar, 0,0236 l/min geregelt | Δp im Kern 1,13 % zu Hagen-Poiseuille, Durchfluss 1,27 %, Massenbilanz 1,20 % | < 2 % | ✓ |
-| Körper auf festem Boden, 30 m/s, SST, Netz grob | c_W = 0,316, c_A = 0,39; über 200 Iterationen gemittelt, Ende nach 1050 Iterationen (15 min) | plausibel 0,2–1,5 | ✓ |
-| Rohrbogen 10 l/min, SST, Netz grob | **nicht auskonvergiert**, Massenbilanz verletzt → Bewertung „Ergebnis unbrauchbar“ | Kennzeichnung | ✓ (bekannte Grenze) |
+| Sphere Re 100, laminar, mesh medium | c_D = 1.0732 (reference 1.087), 41 it., 3 min | < 2 % | ✓ 1.27 % |
+| Pipe Re 50, laminar, 0.0236 l/min controlled | Δp in the core 1.13 % to Hagen-Poiseuille, flow rate 1.27 %, mass balance 1.20 % | < 2 % | ✓ |
+| Body on fixed floor, 30 m/s, SST, mesh coarse | c_D = 0.316, c_L = 0.39; averaged over 200 iterations, end after 1050 iterations (15 min) | plausible 0.2–1.5 | ✓ |
+| Pipe bend 10 l/min, SST, mesh coarse | **not converged**, mass balance violated → assessment "result unusable" | marking | ✓ (known limit) |
 
-Die Prüfungen `validate.py`, `gui_smoke.py`, `cfd_domain_test.py`, `cfd_mesh_test.py grob --su2` und `gui_flow_smoke.py` sind bestanden.
-Der Oberflächentest prüft die Fluid-Rechnung (Kennwerte, Verlauf), Speichern und Laden sowie den Stopp beim Aero-Körper:
-Er endet nach 15 Iterationen, und der Zwischenstand wird ausgewertet.
+The checks `validate.py`, `gui_smoke.py`, `cfd_domain_test.py`, `cfd_mesh_test.py grob --su2` and `gui_flow_smoke.py`
+passed. The GUI test checks the fluid computation (key figures, history), saving and loading as well as the stop for
+the aero body: it ends after 15 iterations, and the intermediate state is evaluated.
 
-### Auslass-Verlängerung
+### Outlet extension
 
-Beim Rohrbogen liegt der Auslass nur etwa 4 D hinter dem Bogen. Am Druckauslass strömte Fluid zurück, mit Spitzen von
-25–40 m/s, laminar wie turbulent. Jeder Auslass wird deshalb im Strömungsgebiet um 5 hydraulische Durchmesser
-gerade verlängert (`domain._extend_outlets`, haftende Wand mit Schichten). Der Auslassdruck wird an der
-Bauteil-Öffnung gemessen (`run._plane_pressure`), nicht am Ende der Verlängerung. So zählt die Reibung der
-Verlängerung nicht zum Druckverlust. Rohr mit Verlängerung: Δp im Kern 1,13 % (vorher 1,26 %).
+In the pipe bend the outlet is only about 4 D behind the bend. Fluid flowed back at the pressure outlet, with peaks of
+25–40 m/s, laminar and turbulent alike. Every outlet is therefore extended straight by 5 hydraulic diameters in the
+flow domain (`domain._extend_outlets`, no-slip wall with layers). The outlet pressure is measured at the part opening
+(`run._plane_pressure`), not at the end of the extension. So the friction of the extension does not count towards the
+pressure loss. Pipe with extension: Δp in the core 1.13 % (before 1.26 %).
 
-### Turbulente Durchströmung mit Umlenkung (gelöst in [Phase 4b](PHASE4B.md))
+### Turbulent internal flow with deflection (solved in [phase 4b](PHASE4B.md))
 
-Der Rohrbogen mit SST konvergiert auf dem groben Netz trotzdem nicht. Getestet je 300 Iterationen:
+The pipe bend with SST still does not converge on the coarse mesh. Tested with 300 iterations each:
 
-| Variante | Ergebnis |
+| Variant | Result |
 |---|---|
-| adaptive CFL (gewählt) | CFL bleibt bei 10–16, Feld nach 2000 It. nicht stationär (Druckwellen zwischen Ein- und Auslass) |
-| lineare Toleranz lockerer (CFL steigt auf 500–1000) | divergiert, bis 376 m/s |
-| feste CFL 10 | Spitzen 41 m/s |
-| Neustart aus Restart | unauffällig, nicht die Ursache |
+| adaptive CFL (chosen) | CFL stays at 10–16, field not steady after 2000 it. (pressure waves between inlet and outlet) |
+| looser linear tolerance (CFL rises to 500–1000) | diverges, up to 376 m/s |
+| fixed CFL 10 | peaks 41 m/s |
+| restart from restart file | unremarkable, not the cause |
 
-Der Grund ist noch nicht gefunden. Kandidaten sind die 21 Schichten, die 68 % des Radius füllen, das
-Gradientenverfahren an Zellen mit Seitenverhältnis bis 209 und der Start aus dem homogenen Feld.
+The reason has not been found yet. Candidates are the 21 layers that fill 68 % of the radius, the gradient method at
+cells with aspect ratio up to 209, and the start from the homogeneous field.
 
-Schutz bis dahin:
-- Die Massenbilanz wird geprüft. Ab 5 % Abweichung zeigt die Bewertung rot „Ergebnis unbrauchbar“.
-- Die Volumenstrom-Regelung rechnet nach einem nicht konvergierten Lauf keine weitere Runde und korrigiert keine
-  unplausiblen Messwerte (Faktor außerhalb 0,7–1,4).
-- Folgerunden der Regelung messen das Residuum absolut (Ziel = in Runde 1 erreichtes Residuum). Vorher zählte das
-  relative Kriterium ab jedem Neustart, und jede Runde lief bis zum Iterationslimit.
+Protection until then:
+- The mass balance is checked. From 5 % deviation the assessment shows red "result unusable".
+- After a non-converged run the flow-rate control computes no further round and does not correct implausible
+  measurements (factor outside 0.7–1.4).
+- Follow-up rounds of the control measure the residual absolutely (target = residual reached in round 1). Before,
+  the relative criterion counted from every restart, and every round ran to the iteration limit.
 
-### Turbulente Konvergenz am stumpfen Körper
+### Turbulent convergence at a bluff body
 
-Körper 120 mm auf festem Boden, 30 m/s, Netz grob mit 115 000 Knoten, je 500 Iterationen:
+Body 120 mm on fixed floor, 30 m/s, coarse mesh with 115,000 nodes, 500 iterations each:
 
-| CFL | c_W nach 500 It. | Residuum |
+| CFL | c_D after 500 it. | Residual |
 |---|---|---|
-| adaptiv ab 20 (gewählt) | 0,336, ruhig | 10⁻²·²⁹ |
-| fest 100 | 2,8, springt | 10⁻²·⁰ |
-| fest 500 | −7,0, unsinnig | 10⁻²·⁰ |
-| adaptiv ab 50, schneller | 0,96, wandert | 10⁻²·⁰ |
+| adaptive from 20 (chosen) | 0.336, calm | 10⁻²·²⁹ |
+| fixed 100 | 2.8, jumps | 10⁻²·⁰ |
+| fixed 500 | −7.0, nonsense | 10⁻²·⁰ |
+| adaptive from 50, faster | 0.96, wanders | 10⁻²·⁰ |
 
-- Die adaptive CFL bleibt die ganze Zeit am Minimum (10): Größere Schritte macht SST an diesem Körper nicht mit.
-- Nach 2000 Iterationen (817 s) liegt c_W bei 0,282, driftet aber noch um 1–4 % je 200 Iterationen.
-- Die Ablösung an der stumpfen Hinterkante ist in Wahrheit instationär; eine stationäre Rechnung pendelt dort.
+- The adaptive CFL stays at the minimum (10) all the time: SST does not accept larger steps on this body.
+- After 2000 iterations (817 s) c_D is 0.282 but still drifts by 1–4 % per 200 iterations.
+- Separation at the blunt trailing edge is really unsteady; a steady computation oscillates there.
 
-Deshalb gibt es ein zusätzliches Ende für Aero: Ändert sich der Mittelwert von c_W über zwei aufeinanderfolgende
-Fenster à 200 Iterationen um weniger als 0,5 %, endet die Rechnung. Die Kräfte werden dann über das letzte Fenster
-gemittelt, und die Bewertung nennt die Schwankung.
+Therefore there is an additional end for aero: if the mean of c_D over two consecutive windows of 200 iterations
+changes by less than 0.5 %, the computation ends. The forces are then averaged over the last window, and the
+assessment states the fluctuation.
 
-Ohne Konvergenz steht ein Hinweis in der Bewertung. Turbulente Fälle sind in `cfd_run_test.py` deshalb
-Plausibilitätsprüfungen (Konvergenz wird berichtet, nicht verlangt).
+Without convergence a note appears in the assessment. Turbulent cases in `cfd_run_test.py` are therefore
+plausibility checks (convergence is reported, not required).
 
-## Offen
+## Open
 
-- ~~Turbulente Durchströmung mit Umlenkung (Rohrbogen) konvergiert nicht~~ → gelöst in [Phase 4b](PHASE4B.md)
-  (zweistufiger SST-Start).
-- Turbulente Konvergenz stumpfer Körper: Ein feineres Netz im Nachlauf, ein Start aus der laminaren Lösung oder eine
-  instationäre Rechnung (Phase 10) könnten helfen.
-- Ergebnisfelder im 3D-Fenster (Geschwindigkeit, Druck, Schnitte, Stromlinien) → Phase 5.
-- Netzstudie und Bewertung → Phase 6; PDF → Phase 8.
-- Turbulente Validierungsfälle mit Referenz (ebene Platte, NACA 0012 aus NASA TMR) stehen noch aus. Die
-  turbulenten Fälle sind bisher nur auf Plausibilität geprüft.
-- ~~Mitlaufender Boden als echte bewegte Wand~~ → [Phase 4b](PHASE4B.md).
+- ~~Turbulent internal flow with deflection (pipe bend) does not converge~~ → solved in [phase 4b](PHASE4B.md)
+  (two-stage SST start).
+- Turbulent convergence of bluff bodies: a finer mesh in the wake, a start from the laminar solution or a transient
+  computation (phase 10) could help.
+- Result fields in the 3D view (velocity, pressure, sections, streamlines) → phase 5.
+- Mesh study and assessment → phase 6; PDF → phase 8.
+- Turbulent validation cases with reference (flat plate, NACA 0012 from NASA TMR) are still pending. The turbulent
+  cases have so far only been checked for plausibility.
+- ~~Moving floor as a real moving wall~~ → [phase 4b](PHASE4B.md).

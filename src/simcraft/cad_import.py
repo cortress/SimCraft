@@ -1,5 +1,5 @@
-"""Dateiimport: STEP/IGES/BREP direkt, SolidCraft (.sc) ueber solidcraft-cli,
-SolidWorks nur als STEP-Export."""
+"""File import: STEP/IGES/BREP directly, SolidCraft (.sc) via solidcraft-cli,
+SolidWorks only as STEP export."""
 from __future__ import annotations
 
 import glob
@@ -37,7 +37,7 @@ def find_solidcraft_cli() -> str | None:
             patterns += [os.path.join(root, "solidcraft*", "solidcraft-cli.exe"),
                          os.path.join(root, "Programs", "solidcraft*", "solidcraft-cli.exe"),
                          os.path.join(root, "SolidCraft", "solidcraft-cli.exe")]
-    hits = sorted({h for pat in patterns for h in glob.glob(pat)}, reverse=True)  # neueste Version zuerst
+    hits = sorted({h for pat in patterns for h in glob.glob(pat)}, reverse=True)  # newest version first
     if hits:
         settings.set("solidcraft_cli", hits[0])
         return hits[0]
@@ -61,7 +61,7 @@ def solidcraft_to_step(sc_path: str, cli: str | None = None) -> str:
 
 
 def open_cad(path: str, log=print) -> tuple[Geometry, str]:
-    """Oeffnet eine CAD-Datei. Rueckgabe: (Geometrie, tatsaechlich gelesene STEP/CAD-Datei)."""
+    """Opens a CAD file. Returns: (geometry, STEP/CAD file actually read)."""
     ext = os.path.splitext(path)[1].lower()
     if ext in SOLIDWORKS_EXT:
         raise ImportError_(

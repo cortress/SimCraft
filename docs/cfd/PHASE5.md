@@ -1,98 +1,97 @@
-# Strömung – Phase 5 (Ergebnisse im 3D-Fenster)
+# Flow – phase 5 (results in the 3D view)
 
-Stand: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · vorher: [PHASE4.md](PHASE4.md)
+As of: 2026-12-09 · Roadmap: [../ROADMAP-CFD.md](../ROADMAP-CFD.md) · before: [PHASE4.md](PHASE4.md)
 
-## Ergebnis
+## Result
 
-Nach *Rechnen* zeigt das 3D-Fenster das Strömungsfeld. Gesteuert wird es im Menüband *Ergebnisse*: Das Feld wählt
-man unter *Ergebnis*, die Darstellung in der neuen Gruppe *Strömung*.
+After *Solve* the 3D view shows the flow field. It is controlled in the ribbon *Results*: the field is chosen under
+*Result*, the display in the new group *Flow*.
 
-| Feld | wo | Hinweis |
+| Field | Where | Note |
 |---|---|---|
-| Geschwindigkeit [m/s] | Schnitt, Stromlinien | Vorgabe bei Durchströmung |
-| Druck [Pa] | Wand, Schnitt, Stromlinien | Überdruck gegen den Auslass |
-| Druckbeiwert c_p | Wand, Schnitt, Stromlinien | nur Aero, Vorgabe; Skala symmetrisch um 0 |
-| Totaldruck [Pa] | Wand, Schnitt, Stromlinien | p + ½ρv² |
-| Wandschubspannung [Pa] | Bauteilwand | aus der ersten Prismenschicht, 2. Ordnung |
-| y⁺ | Bauteilwand | Prüfung der Wandschichten (SST braucht ≈ 1) |
-| Turbulente Energie k [m²/s²] | Schnitt, Stromlinien | nur turbulent |
+| Velocity [m/s] | section, streamlines | default for internal flow |
+| Pressure [Pa] | wall, section, streamlines | gauge pressure against the outlet |
+| Pressure coefficient c_p | wall, section, streamlines | aero only, default; scale symmetric about 0 |
+| Total pressure [Pa] | wall, section, streamlines | p + ½ρv² |
+| Wall shear stress [Pa] | part wall | from the first prism layer, 2nd order |
+| y⁺ | part wall | check of the wall layers (SST needs ≈ 1) |
+| Turbulent energy k [m²/s²] | section, streamlines | turbulent only |
 
-Darstellung:
-- **Schnitt** ⊥ X, Y oder Z, mit Regler für die Lage; die Lage in mm steht daneben.
-  - Vorgabe Aero: Seitenschnitt durch die Bauteilmitte.
-  - Vorgabe Durchströmung: Schnitt senkrecht zur kleinsten Ausdehnung, also durch die Rohrachse.
-  - Bei Aero sind Schnitt und Stromlinien auf einen Ausschnitt um das Bauteil begrenzt: 1 L davor, 2,5 L Nachlauf,
-    0,75 L seitlich. Sonst wäre das Bauteil im 1,4-m-Kanal nur ein Punkt.
-- **Stromlinien:**
-  - Aero: Startpunkte auf einem Rechen 0,3 L vor dem Bauteil über die Stirnfläche (+10–20 %).
-  - Durchströmung: zufällig auf den Einlässen, nach Fläche gewichtet.
-  - Gefärbt mit dem gewählten Feld; bei Wandfeldern hellgrau.
-- **Bauteilwand:**
-  - Bei Wandfeldern farbig.
-  - Bei Durchströmung sonst durchsichtig (20 %), damit Schnitt und Stromlinien im Rohr sichtbar sind.
-  - Bei Aero sonst grau.
-- **Netz:** Netzlinien auf Wand und Schnitt. **Stufen** aus der FEM-Darstellung gilt auch hier (12 Farbstufen).
-- **Ansicht beim ersten Anzeigen:** senkrecht auf den Schnitt (Aero von der Seite, Rohrbogen von oben).
-- Kennwerte und Bewertung nennen jetzt y⁺ an der Wand (Mittel und Max). Bei turbulenter Rechnung mit y⁺ > 5 erscheint
-  ein Hinweis.
-- Für Strömung sind *PDF-Bericht* (Phase 8) und *CSV* gesperrt, *Bild* und *VTU* bleiben.
+Display:
+- **Section** ⊥ X, Y or Z, with a slider for the position; the position in mm is shown next to it.
+  - Default aero: side section through the middle of the part.
+  - Default internal flow: section normal to the smallest extent, i.e. through the pipe axis.
+  - For aero, section and streamlines are limited to a window around the part: 1 L in front, 2.5 L wake, 0.75 L to
+    the side. Otherwise the part would be a dot in the 1.4 m channel.
+- **Streamlines:**
+  - Aero: seed points on a rake 0.3 L in front of the part across the frontal area (+10–20 %).
+  - Internal flow: random on the inlets, weighted by area.
+  - Coloured with the chosen field; light grey for wall fields.
+- **Part wall:**
+  - Coloured for wall fields.
+  - Otherwise transparent (20 %) for internal flow so that section and streamlines are visible in the pipe.
+  - Otherwise grey for aero.
+- **Mesh:** mesh lines on wall and section. **Bands** from the FEM display apply here too (12 colour bands).
+- **View at first display:** normal to the section (aero from the side, pipe bend from the top).
+- Key figures and assessment now state y⁺ at the wall (mean and max). For a turbulent computation with y⁺ > 5 a note
+  appears.
+- For flow, *PDF report* (phase 8) and *CSV* are disabled, *Image* and *VTU* remain.
 
 Code:
 - `src/simcraft/cfd/fields.py`: `load` (restart.csv + mesh_view.npz → `FlowField`), `wall_shear`, `slice_plane`,
   `streamlines`, `seeds`, `cut_default`, `cut_range`, `view_box`.
-- `main_window.py`: `_fill_flow_result_ui`, `_show_flow_field`; die Felder werden im Hintergrund nach der Rechnung
-  geladen (`run_flow`).
+- `main_window.py`: `_fill_flow_result_ui`, `_show_flow_field`; the fields are loaded in the background after the
+  computation (`run_flow`).
 
-## Wandschubspannung und y⁺
+## Wall shear stress and y⁺
 
-SU2 schreibt bei `RESTART_ASCII` keine Wandgrößen. SimCraft rechnet sie selbst aus dem Knotenstapel der Prismenschichten:
-- Jeder Wandknoten w hat über die senkrechten Prismenkanten einen Nachbarn in Schicht 1 (Abstand d₁) und einen in
-  Schicht 2 (d₂).
-- Mit u(0) = 0 und u_t(y) ≈ a y + b y²:
+SU2 writes no wall quantities with `RESTART_ASCII`. SimCraft computes them itself from the node stack of the prism
+layers:
+- Every wall node w has, via the normal prism edges, a neighbour in layer 1 (distance d₁) and one in layer 2 (d₂).
+- With u(0) = 0 and u_t(y) ≈ a y + b y²:
   τ_w = μ · |u₁ d₂² − u₂ d₁²| / (d₁ d₂ (d₂ − d₁)),  y⁺ = d₁ √(τ_w/ρ) / ν.
-- Nur 1. Ordnung (u₁/d₁) liegt im laminaren Rohr 1,75 % zu tief (Parabelprofil); 2. Ordnung ist im Profil exakt.
-- Wandknoten ohne Schicht (Schichten ausgelaufen, z. B. Bodenberührung) bekommen keinen Wert und erscheinen grau.
+- Only 1st order (u₁/d₁) is 1.75 % too low in the laminar pipe (parabolic profile); 2nd order is exact in the profile.
+- Wall nodes without layers (layers faded out, e.g. floor contact) get no value and appear grey.
 
-## Fehler gefunden
+## Bug found
 
-`mesh_view.npz` speichert die Knoten in **mm**. Die Netzanzeige aus Phase 3 rechnete zusätzlich ×1000. Das Netz
-wurde damit 1000-fach zu groß gezeichnet. Es fiel nicht auf, weil die Kamera es einpasst und das Bauteil dabei
-ausgeblendet ist. Behoben in `_flow_mesh_view`.
+`mesh_view.npz` stores the nodes in **mm**. The mesh display from phase 3 additionally multiplied by 1000. The mesh
+was thus drawn 1000 times too large. It went unnoticed because the camera fits it and the part is hidden then. Fixed
+in `_flow_mesh_view`.
 
-## Validierung (`src/tests/cfd_fields_test.py`)
+## Validation (`src/tests/cfd_fields_test.py`)
 
-Nutzt die Rechnungen aus `cfd_run_test.py rohr kugel`:
+Uses the computations from `cfd_run_test.py rohr kugel`:
 
-| Prüfung | Ergebnis | Ziel |
+| Check | Result | Target |
 |---|---|---|
-| Rohr Re 50: τ_w = 8 μ ū / D (Hagen-Poiseuille) im Kern | 1,32 % | < 2 % ✓ |
-| Rohr: größte Geschwindigkeit im Schnitt = 2 ū | 1,20 % | < 5 % ✓ |
-| Rohr: Stromlinien vom Einlass bis zum Auslass | bis x = 149,6 mm (Ende der Verlängerung) | ✓ |
-| Kugel Re 100: c_p am Staupunkt | 1,107 (Re 100: etwas über 1 durch Zähigkeit) | 1,0–1,15 ✓ |
-| Kugel: c_p-Minimum an der Flanke | −0,57 | < −0,3 ✓ |
+| Pipe Re 50: τ_w = 8 μ ū / D (Hagen-Poiseuille) in the core | 1.32 % | < 2 % ✓ |
+| Pipe: maximum velocity in the section = 2 ū | 1.20 % | < 5 % ✓ |
+| Pipe: streamlines from inlet to outlet | up to x = 149.6 mm (end of the extension) | ✓ |
+| Sphere Re 100: c_p at the stagnation point | 1.107 (Re 100: slightly above 1 due to viscosity) | 1.0–1.15 ✓ |
+| Sphere: c_p minimum at the flank | −0.57 | < −0.3 ✓ |
 
-`gui_flow_smoke.py` prüft zusätzlich:
-- Felder in der Auswahl; Schnitt, Stromlinien und Wand werden gezeichnet; Regler und Achse funktionieren; Wandfeld
-  ohne Schnitt.
-- Aero-Abbruch nach 110 Iterationen: Der Zwischenstand von Iteration 100 wird angezeigt.
+`gui_flow_smoke.py` additionally checks:
+- Fields in the selection; section, streamlines and wall are drawn; slider and axis work; wall field without section.
+- Aero stop after 110 iterations: the intermediate state of iteration 100 is shown.
 
-Bildschirmfotos: `cache/shots/fluid_rohrbogen_geschwindigkeit.png`, `fluid_rohrbogen_yplus.png`, `aero_koerper_cp.png`,
+Screenshots: `cache/shots/fluid_rohrbogen_geschwindigkeit.png`, `fluid_rohrbogen_yplus.png`, `aero_koerper_cp.png`,
 `aero_koerper_geschwindigkeit.png`.
 
-## Nachtrag 2026-12-10 (bisher offene Punkte)
+## Addendum 2026-12-10 (points open until then)
 
-- **Teilchen in der Zeitleiste:** Auf jeder Stromlinie wandern 6 Teilchen mit der echten Geschwindigkeit
-  (`Viewer.set_particles`, Zeit aus `IntegrationTime` der Stromlinien, mm / (m/s) = ms).
-  - Ein Durchlauf der Zeitleiste entspricht der Zeit, in der drei Viertel der Linien durchlaufen sind.
-  - Die Anzeige rechts zeigt „Teilchen t = … s“. Abspielen läuft durchgehend (nicht hin und zurück wie bei der FEM).
-- **Werte antasten:** Ein Klick auf die Schnittebene zeigt den interpolierten Wert, ein Klick auf die Wand den Wert am
-  nächsten Wandknoten, mit Einheit und Position in der Statuszeile.
-- **Verlustbeiwert ζ** = Totaldruckverlust / (½ ρ v²) mit v am (ersten) Einlass, in der Wertetabelle.
-- **Strömungsergebnisse im Projekt:** Gebiet, Netz und Ergebnis jeder Strömungsstudie werden unter `flow/<Studie>/`
-  in die `.simcraft`-Datei gepackt und beim Öffnen geladen. Neu rechnen ist nicht nötig. Nur aktuelle Ergebnisse
-  werden gespeichert; die Netzsignatur muss zur Studie passen.
-- `gui_flow_smoke.py` prüft alles davon. Bild: `cache/shots/fluid_rohrbogen_teilchen.png`.
+- **Particles in the timeline:** on every streamline 6 particles move with the real velocity (`Viewer.set_particles`,
+  time from `IntegrationTime` of the streamlines, mm / (m/s) = ms).
+  - One pass of the timeline corresponds to the time in which three quarters of the lines have been traversed.
+  - The display on the right shows "Particles t = … s". Playback runs continuously (not back and forth as for FEM).
+- **Probing values:** a click on the section plane shows the interpolated value, a click on the wall the value at the
+  nearest wall node, with unit and position in the status bar.
+- **Loss coefficient ζ** = total pressure loss / (½ ρ v²) with v at the (first) inlet, in the value table.
+- **Flow results in the project:** domain, mesh and result of every flow study are packed into the `.simcraft` file
+  under `flow/<study>/` and loaded on opening. Recomputing is not needed. Only current results are saved; the mesh
+  signature must match the study.
+- `gui_flow_smoke.py` checks all of this. Image: `cache/shots/fluid_rohrbogen_teilchen.png`.
 
-## Offen
+## Open
 
-- Kräfte und Momente je Bauteilfläche → mit Phase 6 (Bewertung).
+- Forces and moments per part face → with phase 6 (assessment).

@@ -1,7 +1,7 @@
-"""Bewertung der Ergebnisse in Klartext: bricht das Teil, reicht die Reserve,
-ist es ueberdimensioniert? Wird in der Oberflaeche und im PDF-Bericht verwendet.
+"""Plain-language assessment of the results: does the part break, is the reserve enough,
+is it oversized? Used in the UI and in the PDF report.
 
-Die Grenzen sind uebliche Faustwerte fuer statische Lasten, keine Norm-Nachweise.
+The limits are usual rules of thumb for static loads, not code checks.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import numpy as np
 from .i18n import grp, num
 from .model import STATIC, MODAL, THERMAL
 
-# Stufen, von gut nach schlecht sortiert; Farbe fuer Oberflaeche/Bericht
+# levels, sorted from good to bad; colour for UI/report
 LEVELS = {
     "over": ("Überdimensioniert", "#5AA9FF"),
     "ok": ("Sicher", "#7BD65A"),
@@ -22,7 +22,7 @@ LEVELS = {
 }
 _RANK = {"info": 0, "over": 1, "ok": 2, "warn": 3, "crit": 4}
 
-# Dauergebrauchstemperatur (°C) - grobe Richtwerte; darueber erweicht bzw. kriecht der Werkstoff
+# continuous service temperature (°C) - rough guide values; above it the material softens or creeps
 SERVICE_TEMP = {
     "PLA": 50, "PLA-CF": 55, "PETG": 65, "PETG-CF": 70, "ASA": 85, "ABS": 80,
     "PA6": 80, "POM": 95, "Aluminium": 150, "Kupfer": 200, "Messing": 200,
@@ -42,9 +42,9 @@ class Finding:
 class Assessment:
     level: str
     headline: str
-    conclusion: str                         # Fazit, 2-4 Saetze
+    conclusion: str                         # conclusion, 2-4 sentences
     findings: list[Finding] = field(default_factory=list)
-    load_factor: float | None = None        # Versagen bei x-facher Last
+    load_factor: float | None = None        # failure at x times the load
 
     @property
     def color(self) -> str:
@@ -67,12 +67,12 @@ def _material_kind(m) -> str:
 
 
 def required_sf(m) -> float:
-    """Uebliche Mindestsicherheit gegen Fliessen/Bruch bei statischer Last."""
+    """Usual minimum safety factor against yielding/fracture under static load."""
     return {"ductile": 1.5, "plastic": 2.0, "brittle": 2.5, "printed": 2.5}[_material_kind(m)]
 
 
 def service_temp(m) -> float | None:
-    for k, t in sorted(SERVICE_TEMP.items(), key=lambda kv: -len(kv[0])):   # laengster Treffer zuerst
+    for k, t in sorted(SERVICE_TEMP.items(), key=lambda kv: -len(kv[0])):   # longest match first
         if m.name.startswith(k):
             return t
     return None
@@ -82,7 +82,7 @@ def _fmt(x: float) -> str:
     return num(x)
 
 
-# ------------------------------------------------------------------ Statik
+# ------------------------------------------------------------------ statics
 def _static(res, study, diag, bc_nodes) -> Assessment:
     F: list[Finding] = []
     mesh = res.mesh
@@ -90,13 +90,13 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
     any_printed = any(m.printed for m in mats.values())
     sf_key = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in res.fields else "Sicherheitsfaktor"
     sf = res.fields[sf_key]
-    # Mindestsicherheit am Knoten: strengster Werkstoff der angrenzenden Koerper
+    # minimum safety factor at the node: strictest material of the adjacent bodies
     req_node = np.zeros(mesh.n_nodes)
     for v, m in mats.items():
         nodes = np.unique(mesh.tets[mesh.tet_volume == v])
         req_node[nodes] = np.maximum(req_node[nodes], required_sf(m))
     req_node[req_node == 0] = 1.5
-    ratio = sf / req_node                       # >= 1: Mindestsicherheit eingehalten
+    ratio = sf / req_node                       # >= 1: minimum safety factor met
     out = peak_outliers(mesh, sf)
     keep = np.ones(len(sf), dtype=bool)
     keep[out] = False
@@ -109,11 +109,11 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
     vm_max = float(vm[keep].max())
     u_max = float(res.fields["Verschiebung |u|"].max())
 
-    # --- Festigkeit Bauteil
+    # --- strength of the part
     layer_first = "Layer" in res.summary.get("Versagt zuerst", "")
     nl = bool(getattr(res, "nonlinear", False))
     fail = getattr(res, "fail", None)
-    lam_fail = fail["lam"] if (nl and fail) else sf_min      # linear: Last ~ 1/SF; nichtlinear: berechnet
+    lam_fail = fail["lam"] if (nl and fail) else sf_min      # linear: load ~ 1/SF; nonlinear: computed
     if sf_min < 1:
         what = ("bricht das Teil voraussichtlich" if kind in ("printed", "brittle") else
                 "verformt sich das Teil bleibend (Fließen); bei weiterer Steigerung droht Bruch")
@@ -137,7 +137,7 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
                          f"Selbst die höchstbelastete Stelle hat Sicherheitsfaktor {_fmt(sf_min)} – mehr als das "
                          f"Vierfache der üblichen {_fmt(req)}. Wandstärken oder Querschnitte lassen sich "
                          "voraussichtlich verringern, sofern die Steifigkeit nicht maßgebend ist."))
-    # wenig ausgelastetes Material (nur sinnvoll, wenn das Teil nicht versagt)
+    # lightly loaded material (only meaningful if the part does not fail)
     if sf_min >= req:
         idle = float((ratio > 6).mean())
         if idle > 0.6:
@@ -145,7 +145,7 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
                              f"An rund {idle * 100:.0f} % der Netzknoten liegt die Sicherheit über dem Sechsfachen "
                              "des Nötigen. Dort kann Material eingespart werden (Taschen, Rippen statt Vollmaterial, "
                              "beim 3D-Druck weniger Füllung)."))
-    # Temperaturlast: Werkstoffwerte gelten nur unterhalb der Gebrauchstemperatur
+    # temperature load: material values only apply below the service temperature
     t_hi = getattr(res, "t_max", None)
     if t_hi is not None:
         for v, m in mats.items():
@@ -178,21 +178,21 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
                    "meist ist es ein verzerrtes Element oder eine scharfe Kante. Die Bewertung nutzt den Wert ohne "
                    "diese Knoten. Die Stelle mit feinerem Netz nachrechnen; bleibt die Spitze, ist sie echt.")
         F.append(Finding("warn", "Einzelne Spannungsspitze", txt))
-    # Spannungsspitze an Lasteinleitung/Einspannung -> Singularitaet moeglich
+    # stress peak at load introduction/fixed support -> singularity possible
     hot = [name for name, nodes in bc_nodes.items() if i in nodes]
     if hot and sf_min < 4 * req:
         F.append(Finding("info", "Spitze an einer Randbedingung",
                          f"Der kleinste Sicherheitsfaktor liegt direkt an „{hot[0]}“. An Einspannkanten und "
                          "punktförmigen Lasten überschätzt die FEM die Spannung oft (Singularität): Feineres Netz "
                          "erhöht den Wert dort immer weiter. Aussagekräftig ist die Spannung etwas daneben."))
-    # Layer
+    # layers
     if any_printed and "Min. SF Layerhaftung" in res.summary:
         rec = res.summary.get("Empfehlung")
         txt = f"Maßgebend ist {res.summary.get('Versagt zuerst', '–')}."
         if rec:
             txt += f" {rec} – das kann die Haltbarkeit deutlich erhöhen."
         F.append(Finding("info", "3D-Druck", txt))
-    # --- Verformung
+    # --- deformation
     rel = u_max / max(diag, 1e-12)
     if rel > 0.02 and nl:
         F.append(Finding("warn", "Große Verformung",
@@ -209,7 +209,7 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
                          "oder Funktion das zulassen."))
     else:
         F.append(Finding("ok", "Verformung gering", f"Maximal {_fmt(u_max)} mm ({rel * 100:.2f} % der Bauteilgröße)."))
-    # --- Verbindungen
+    # --- connections
     for c in res.connectors:
         nm, s = c["name"].split(" (")[0], c["sf"]
         typ = "Schraube" if c["type"] == "bolt" else "Schweißnaht"
@@ -230,10 +230,10 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
         F.append(Finding("info", "Mehrere Körper",
                          "Sich berührende Körper sind fest miteinander verbunden (kein Kontakt, keine Reibung)."))
 
-    # --- Gesamturteil
+    # --- overall verdict
     worst = max((f for f in F if f.level != "info"), key=lambda f: _RANK[f.level])
     lvl = worst.level
-    # "Verformung gering" (ok) soll ein reines Ueberdimensioniert-Urteil nicht verdecken
+    # "small deformation" (ok) must not hide a pure "oversized" verdict
     strength = [f.level for f in F if f.level in ("ok", "over") and not f.title.startswith("Verformung")]
     if lvl == "ok" and strength and all(s == "over" for s in strength):
         lvl = "over"
@@ -262,16 +262,16 @@ def _static(res, study, diag, bc_nodes) -> Assessment:
     return Assessment(lvl, head, c, F, load_factor=lf)
 
 
-# ------------------------------------------------------------------- Ausreißer
-PEAK_JUMP = 1.5         # Knoten so viel kritischer als alle Nachbarn: physikalisch unplausibel
-PEAK_MAX = 10           # höchstens so viele Ausreißer; mehr ist ein echtes Spannungsfeld
+# ------------------------------------------------------------------- outliers
+PEAK_JUMP = 1.5         # a node this much more critical than all neighbours is physically implausible
+PEAK_MAX = 10           # at most this many outliers; more is a real stress field
 
 
 def peak_outliers(mesh, sf) -> np.ndarray:
-    """Einzelne Knoten, deren Sicherheitsfaktor um mehr als PEAK_JUMP unter allen Nachbarn liegt.
+    """Single nodes whose safety factor lies more than PEAK_JUMP below all their neighbours.
 
-    Echte Kerbspannungen steigen über mehrere Knoten an; ein Sprung an einem einzelnen Knoten kommt von
-    verzerrten Elementen oder Singularitäten. Werden nicht gestrichen, sondern in der Bewertung gemeldet."""
+    Real notch stresses rise over several nodes; a jump at a single node comes from
+    distorted elements or singularities. They are not dropped but reported in the assessment."""
     sf = np.asarray(sf, dtype=float)
     out: list[int] = []
     for c in np.argsort(sf)[:PEAK_MAX + 1]:
@@ -332,7 +332,7 @@ def _modal(res, study) -> Assessment:
     return Assessment(lvl, head, c, F)
 
 
-# ----------------------------------------------------------------- Thermik
+# ----------------------------------------------------------------- thermal
 def _thermal(res, study) -> Assessment:
     F: list[Finding] = []
     T = res.fields["Temperatur"]
@@ -369,7 +369,7 @@ def _thermal(res, study) -> Assessment:
 
 
 def assess(res, study, diag: float, bc_nodes: dict[str, set] | None = None) -> Assessment:
-    """bc_nodes: Name der Randbedingung -> Knoten ihrer Flaechen (fuer den Singularitaets-Hinweis)."""
+    """bc_nodes: name of the boundary condition -> nodes of its faces (for the singularity note)."""
     if res.kind == STATIC:
         return _static(res, study, diag, bc_nodes or {})
     if res.kind == MODAL:

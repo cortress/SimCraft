@@ -1,6 +1,6 @@
-# Veroeffentlicht eine Version auf GitHub: ZIP aus dist\SimCraft packen, Tag pushen, Release anlegen, ZIP hochladen.
-# Voraussetzung: build\build.ps1 ist durchgelaufen, Commit ist gepusht, Git-Anmeldung (Git Credential Manager) besteht.
-# Aufruf:  powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-notes\v0.3.0.md
+# Publishes a version on GitHub: pack the ZIP from dist\SimCraft, push the tag, create the release, upload the ZIP.
+# Requires: build\build.ps1 has run, the commit is pushed, a git login (Git Credential Manager) exists.
+# Usage:  powershell -ExecutionPolicy Bypass -File build\release.ps1 -Notes docs\release-notes\v0.3.0.md
 param([Parameter(Mandatory)][string]$Notes)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -15,30 +15,30 @@ $tag = "v$ver"
 $name = "SimCraft-$ver-win64.zip"
 $zip = Join-Path $root "release\$name"
 
-# Numba-Cache (entsteht bei jedem Probestart der EXE, gilt nur für diese CPU) nicht mitpacken
+# do not pack the Numba cache (created by every test start of the EXE, only valid for this CPU)
 Remove-Item (Join-Path $root "dist\SimCraft\cache") -Recurse -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path $zip)) {
     New-Item -ItemType Directory -Force (Join-Path $root "release") | Out-Null
-    Write-Host "Packe $name ..."
+    Write-Host "Packing $name ..."
     Compress-Archive (Join-Path $root "dist\SimCraft") $zip -CompressionLevel Optimal
 }
 
-if (-not (& $git tag -l $tag)) {      # annotierter Tag braucht einen Autor (im Repo ist keiner eingestellt)
+if (-not (& $git tag -l $tag)) {      # an annotated tag needs an author (none is configured in the repo)
     & $git -c user.name=cortress -c user.email=cortress@users.noreply.github.com tag -a $tag -m "SimCraft $ver"
-    if ($LASTEXITCODE -ne 0) { throw "Tag $tag konnte nicht angelegt werden" }
+    if ($LASTEXITCODE -ne 0) { throw "Could not create tag $tag" }
 }
-$ErrorActionPreference = "Continue"            # git schreibt Fortschritt nach stderr (PS 5.1 wertet das als Fehler)
+$ErrorActionPreference = "Continue"            # git writes progress to stderr (PS 5.1 treats that as an error)
 & $git push origin $tag 2>&1 | % { "$_" }
-if ($LASTEXITCODE -ne 0) { throw "Tag-Push fehlgeschlagen" }
+if ($LASTEXITCODE -ne 0) { throw "Tag push failed" }
 $ErrorActionPreference = "Stop"
 
-# Eingabe als Datei mit reinen LF-Zeilen ohne BOM; die PowerShell-Pipe haengt CRLF/BOM an und git lehnt das ab.
+# input as a file with plain LF lines without BOM; the PowerShell pipe adds CRLF/BOM and git rejects that.
 $cf = Join-Path $env:TEMP "simcraft_cred.txt"
 [IO.File]::WriteAllText($cf, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
 $cred = cmd /c "`"$git`" credential fill < `"$cf`""
 Remove-Item $cf -Force
 $tok = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
-if (-not $tok) { throw "Kein GitHub-Token (einmal 'git push' ausfuehren und anmelden)" }
+if (-not $tok) { throw "No GitHub token (run 'git push' once and log in)" }
 $h = @{ Authorization = "Bearer $tok"; 'User-Agent' = 'simcraft-release'; Accept = 'application/vnd.github+json' }
 
 $text = [IO.File]::ReadAllText((Resolve-Path $Notes), [Text.Encoding]::UTF8)

@@ -1,10 +1,10 @@
-"""3D-Ansicht: Geometrie mit Flaechenauswahl, Ergebnisdarstellung, Animation."""
+"""3D view: geometry with face selection, result display, animation."""
 from __future__ import annotations
 
 import numpy as np
 import pyvista as pv
 from pyvistaqt import QtInteractor
-from vtkmodules.vtkRenderingCore import vtkCellPicker   # nicht „import vtk“: lädt alle VTK-Module (Build-Größe)
+from vtkmodules.vtkRenderingCore import vtkCellPicker   # not "import vtk": loads all VTK modules (build size)
 from PySide6.QtCore import Signal, QTimer, QObject, QEvent, Qt
 
 from . import style
@@ -12,7 +12,7 @@ from ..i18n import tr
 
 
 def tri6_to_tri3(tris6: np.ndarray) -> np.ndarray:
-    """Tri6 in 4 lineare Dreiecke teilen (fuer glatte Darstellung)."""
+    """Split Tri6 into 4 linear triangles (for a smooth display)."""
     t = tris6
     return np.vstack([t[:, [0, 3, 5]], t[:, [3, 1, 4]], t[:, [5, 4, 2]], t[:, [3, 4, 5]]])
 
@@ -23,9 +23,9 @@ def _polydata(points, tris):
 
 
 class Viewer(QObject):
-    face_clicked = Signal(int, bool)        # Flaechen-Tag, Strg gedrueckt
-    probe = Signal(str)                     # Wert unter dem Mauszeiger (Ergebnis)
-    frame_changed = Signal(float)           # Animation: Lastfaktor 0..1
+    face_clicked = Signal(int, bool)        # face tag, Ctrl pressed
+    probe = Signal(str)                     # value under the mouse pointer (result)
+    frame_changed = Signal(float)           # animation: load factor 0..1
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -33,7 +33,7 @@ class Viewer(QObject):
         self.plotter = QtInteractor(parent, auto_update=False)
         self.widget = self.plotter.interactor
         self.plotter.set_background(style.VIEW_BG_BOTTOM, top=style.VIEW_BG_TOP)
-        # MSAA glättet nur Geometriekanten; SSAA rendert das ganze Bild größer und rechnet es herunter -> Schrift weich
+        # MSAA smooths only geometry edges; SSAA renders the whole image larger and scales it down -> blurred text
         self.plotter.enable_anti_aliasing("msaa", multi_samples=8)
         self.plotter.add_axes(color=style.VIEW_TEXT, line_width=2)
         self.mode = "geometry"
@@ -42,8 +42,8 @@ class Viewer(QObject):
         self._face_of_cell = None
         self._colors_base = None
         self._result = None
-        self.flow_probe = None                   # Strömung: f(Aktorname, Position mm) -> Text oder None
-        self._particles = None                   # Strömung: wandernde Teilchen auf den Stromlinien
+        self.flow_probe = None                   # flow: f(actor name, position mm) -> text or None
+        self._particles = None                   # flow: moving particles on the streamlines
         self._picker = vtkCellPicker()
         self._picker.SetTolerance(0.0005)
         self.last_pick = None
@@ -52,13 +52,13 @@ class Viewer(QObject):
         self._anim = QTimer(self)
         self._anim.timeout.connect(self._anim_step)
         self._phase = self.ANIM_FRAMES
-        self._sel = None                    # Ansichtsauswahl (Leertaste)
-        self.parallel = False               # Projektion: False = perspektivisch
+        self._sel = None                    # view selector (space bar)
+        self.parallel = False               # projection: False = perspective
 
-    # ------------------------------------------------------------ Geometrie
+    # ------------------------------------------------------------ geometry
     def show_faces(self, points: np.ndarray, face_tris: dict[int, np.ndarray], show_edges=False,
                    reset_camera=True):
-        """face_tris: Flaeche -> Dreiecke (n,3) mit Indizes in points."""
+        """face_tris: face -> triangles (n,3) with indices into points."""
         self.stop_animation()
         self._sel = None
         self.plotter.clear_actors()
@@ -93,7 +93,7 @@ class Viewer(QObject):
 
     @staticmethod
     def _face_borders(poly, cell_face):
-        """Kanten zwischen verschiedenen CAD-Flaechen + offene Raender."""
+        """Edges between different CAD faces + open boundaries."""
         faces = poly.faces.reshape(-1, 4)[:, 1:]
         e = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
         f = np.concatenate([cell_face, cell_face, cell_face])
@@ -120,9 +120,9 @@ class Viewer(QObject):
         self._face_poly.cell_data["colors"] = c
         self.plotter.render()
 
-    # --------------------------------------------------------------- Legende
+    # --------------------------------------------------------------- legend
     def set_legend(self, entries):
-        """entries: Liste (Text, (r,g,b)) - Farblegende oben rechts."""
+        """entries: list (text, (r,g,b)) - colour legend at the top right."""
         try:
             self.plotter.remove_legend(render=False)
         except Exception:
@@ -131,7 +131,7 @@ class Viewer(QObject):
             return
         entries = [(tr(t), rgb) for t, rgb in entries]
         labels = [[t, [c / 255 for c in rgb]] for t, rgb in entries]
-        # Größe in Pixeln: VTK passt die Schrift an die Zeilenhöhe an, die Breite muss den längsten Text fassen
+        # size in pixels: VTK fits the font to the line height, the width must hold the longest text
         W, H = (max(1, int(v)) for v in self.plotter.window_size)
         row, pad = 17, 10
         n = max(len(t) for t, _ in entries)
@@ -139,8 +139,8 @@ class Viewer(QObject):
         h = min(0.9, (row * len(entries) + 8) / H)
         leg = self.plotter.add_legend(labels, bcolor=style.LEGEND_BG, border=False, face="circle",
                                       loc="upper right", size=(w, h), background_opacity=0.9)
-        # pyvista (map_loc_to_pos) rechnet x bei „right“ mit der Höhe statt der Breite -> Legende ragte rechts
-        # aus dem Fenster („Feste Einspa…“). Position deshalb selbst setzen.
+        # pyvista (map_loc_to_pos) computes x for "right" from the height instead of the width -> the legend stuck out
+        # of the window on the right ("Feste Einspa…"). Hence set the position ourselves.
         if leg is not None:
             leg.SetPosition(1 - w - pad / W, 1 - h - pad / H)
             leg.SetPosition2(w, h)
@@ -160,7 +160,7 @@ class Viewer(QObject):
         elif t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton and self._press is not None:
             p0, p1 = self._press, ev.position()
             self._press = None
-            if abs(p1.x() - p0.x()) + abs(p1.y() - p0.y()) <= 4:   # Klick, keine Drehung
+            if abs(p1.x() - p0.x()) + abs(p1.y() - p0.y()) <= 4:   # click, no rotation
                 x, y = self._xy(p1)
                 if self._sel is not None:
                     g = self._sel_pick(x, y)
@@ -208,7 +208,7 @@ class Viewer(QObject):
         else:
             self._probe(cid, np.array(self._picker.GetPickPosition()))
 
-    # ------------------------------------------------------------- Ergebnis
+    # ------------------------------------------------------------- result
     def _result_actor(self):
         return self.plotter.actors.get("result")
 
@@ -225,8 +225,8 @@ class Viewer(QObject):
                     scale: float = 0.0, show_undeformed: bool = False, banded: bool = True,
                     clim=None, show_edges=False, reset_camera=False, label_extrema=True, cmap=None,
                     scaling="none", anim="load", note=None, steps=None):
-        """scaling: wie sich der Wert mit dem Lastfaktor aendert ("linear", "inverse", "none");
-        anim: "load" (0 -> volle Last) oder "osc" (Eigenform schwingt)."""
+        """scaling: how the value changes with the load factor ("linear", "inverse", "none");
+        anim: "load" (0 -> full load) or "osc" (mode shape oscillates)."""
         r = self._result
         if r is None:
             return
@@ -234,7 +234,7 @@ class Viewer(QObject):
         self._sel = None
         self.plotter.clear_actors()
         try:
-            self.plotter.scalar_bars.clear()     # sonst bleibt die Farbskala registriert, aber unsichtbar
+            self.plotter.scalar_bars.clear()     # otherwise the colour bar stays registered but invisible
         except Exception:
             pass
         self.set_legend(None)
@@ -247,14 +247,14 @@ class Viewer(QObject):
         vals = scalars[ids]
         poly.point_data["value"] = vals
         r["poly"], r["vals"], r["disp"], r["scale"], r["title"] = poly, vals, disp, scale, title
-        # große Verformung: Animation folgt den Laststufen (lams 0..1 bezogen auf den gezeigten Endzustand, U je Stufe)
+        # large deformation: the animation follows the load steps (lams 0..1 relative to the shown final state, U per step)
         r["steps"] = None
         if steps is not None:
             lams, Us = steps
             r["steps"] = (np.asarray(lams, dtype=float), np.stack([U[ids] for U in Us]))
         lo, hi = (float(vals.min()), float(vals.max())) if clim is None else clim
         if clim is None and len(vals) > 1000:
-            # einzelne Spitzen (Kerben, Einspannkanten) machten sonst das ganze Bauteil einfarbig
+            # single peaks (notches, edges of fixed supports) otherwise made the whole part one colour
             top = float(np.percentile(vals, 99.9))
             if hi > 1.5 * top > lo:
                 hi = top
@@ -262,10 +262,10 @@ class Viewer(QObject):
                 note = f"{note}\n{clip}" if note else clip
         if hi - lo < 1e-30:
             hi = lo + 1e-30
-        if scaling == "linear":          # Farbskala bleibt bei 0 verankert, damit f*Wert sichtbar waechst
+        if scaling == "linear":          # the colour scale stays anchored at 0 so that f*value visibly grows
             lo, hi = min(lo, 0.0), max(hi, 0.0)
         r["clim"], r["scaling"], r["anim"] = (lo, hi), scaling, anim
-        self._phase = self.ANIM_FRAMES               # Anzeige startet bei voller Last / Amplitude
+        self._phase = self.ANIM_FRAMES               # display starts at full load / amplitude
         self.plotter.add_mesh(
             poly, scalars="value", cmap=style.COLORMAP if cmap is None else cmap, clim=(lo, hi), n_colors=12 if banded else 256,
             smooth_shading=True, split_sharp_edges=True, show_edges=show_edges, edge_color=style.MESH_EDGE,
@@ -274,7 +274,7 @@ class Viewer(QObject):
                                  position_x=0.89, position_y=0.08, width=0.05, height=0.74,
                                  title_font_size=1, label_font_size=12, n_labels=7, shadow=False))
         self.plotter.add_text(tr(title), position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
-        if note:                                     # Hinweis zur Darstellung (z. B. lineare Rechnung, große Verformung)
+        if note:                                     # note on the display (e.g. linear analysis, large deformation)
             self.plotter.add_text(tr(note), position="upper_left", font_size=11, color="#E8A33D", name="note")
         if show_undeformed and disp is not None and scale:
             ref = _polydata(r["X"], r["tris"])
@@ -305,11 +305,11 @@ class Viewer(QObject):
         x = r["nodes"][node]
         self.probe.emit(f"{r['title']}: {v:.5g}   an Knoten {node} ({x[0]:.2f}, {x[1]:.2f}, {x[2]:.2f}) mm")
 
-    # ------------------------------------------------------------ Animation
-    # Statik: Lastfaktor 0 -> 1 -> 0 (nur zwischen unbelastet und simulierter Last).
-    # Linear: Spannungen/Verschiebungen wachsen proportional, der Sicherheitsfaktor mit 1/f.
-    # Modal: Eigenform schwingt +/- (eine Schwingung hat keine "Last").
-    ANIM_FRAMES = 48                     # Bilder je Halbzyklus
+    # ------------------------------------------------------------ animation
+    # Statics: load factor 0 -> 1 -> 0 (only between unloaded and the simulated load).
+    # Linear: stresses/displacements grow proportionally, the safety factor with 1/f.
+    # Modal: the mode shape oscillates +/- (an oscillation has no "load").
+    ANIM_FRAMES = 48                     # frames per half cycle
 
     def can_animate(self) -> bool:
         if self._particles is not None:
@@ -317,13 +317,13 @@ class Viewer(QObject):
         r = self._result
         return bool(r and "poly" in r and r.get("disp") is not None)
 
-    # Strömung: Teilchen wandern mit der echten Geschwindigkeit entlang der Stromlinien. Ein Durchlauf der
-    # Zeitleiste (0..1) entspricht der Zeit `period` [s]; auf jeder Linie laufen PER_LINE Teilchen im Abstand
-    # period/PER_LINE, sodass das Bild nahtlos weiterläuft.
+    # Flow: particles move with the real velocity along the streamlines. One pass of the timeline
+    # (0..1) corresponds to the time `period` [s]; on every line PER_LINE particles run at a spacing of
+    # period/PER_LINE, so that the image continues seamlessly.
     PER_LINE = 6
 
     def apply_theme(self):
-        """Hintergrund, Achsenkreuz und Schrift auf das aktuelle Thema setzen (Szene zeichnet der Aufrufer neu)."""
+        """Set background, axes triad and text to the current theme (the caller redraws the scene)."""
         pv.global_theme.font.color = style.VIEW_TEXT
         self.plotter.set_background(style.VIEW_BG_BOTTOM, top=style.VIEW_BG_TOP)
         try:
@@ -334,7 +334,7 @@ class Viewer(QObject):
         self.plotter.render()
 
     def set_particles(self, sl, color=None, size=9.0):
-        """sl: Stromlinien (PolyData mit Punktfeld „IntegrationTime“ [s] oder None)."""
+        """sl: streamlines (PolyData with point field "IntegrationTime" [s] or None)."""
         import pyvista as pv
         color = color or style.VIEW_TEXT
         self._particles = None
@@ -350,13 +350,13 @@ class Viewer(QObject):
             if n < 2:
                 continue
             tt = np.abs(t[ids] - t[ids[0]])
-            ok = np.r_[True, np.diff(tt) > 0]           # streng steigend für np.interp
+            ok = np.r_[True, np.diff(tt) > 0]           # strictly increasing for np.interp
             if ok.sum() >= 2:
                 lines.append((tt[ok], P[ids][ok]))
         if not lines:
             return False
         ends = np.array([ln[0][-1] for ln in lines])
-        period = float(np.percentile(ends, 75))          # die meisten Linien sind in einem Durchlauf durch
+        period = float(np.percentile(ends, 75))          # most lines are traversed in one pass
         if not period > 0:
             return False
         poly = pv.PolyData(np.zeros((len(lines) * self.PER_LINE, 3)))
@@ -376,7 +376,7 @@ class Viewer(QObject):
         pts = np.full((len(pa["lines"]) * k, 3), np.nan)
         off = (f + np.arange(k) / k) % 1.0 * T
         for j, (tt, P) in enumerate(pa["lines"]):
-            # Teilchen, die das Linienende erreicht haben, starten nach dem Durchlauf wieder vorn
+            # particles that reached the end of the line start again at the front after the pass
             tj = off % max(tt[-1], 1e-12) if tt[-1] < T else off
             vis = tj <= tt[-1]
             q = np.c_[np.interp(tj, tt, P[:, 0]), np.interp(tj, tt, P[:, 1]), np.interp(tj, tt, P[:, 2])]
@@ -388,7 +388,7 @@ class Viewer(QObject):
     def start_animation(self, fps=30):
         if self.can_animate():
             if self._result.get("anim") == "load" and self._phase == self.ANIM_FRAMES:
-                self._phase = 0                         # von unbelastet aus starten
+                self._phase = 0                         # start from unloaded
             self._anim.start(int(1000 / fps))
 
     def stop_animation(self):
@@ -402,7 +402,7 @@ class Viewer(QObject):
         if not self.can_animate():
             self._anim.stop()
             return
-        if self._particles is not None:                   # Strömung: durchlaufend, nicht hin und zurück
+        if self._particles is not None:                   # flow: continuous, not back and forth
             f = (self._particles["f"] + 1.0 / (4 * self.ANIM_FRAMES)) % 1.0
             self.set_frame(f)
             self.frame_changed.emit(f)
@@ -414,7 +414,7 @@ class Viewer(QObject):
         self.frame_changed.emit(f)
 
     def set_frame(self, f: float):
-        """Animationszustand 0..1 setzen (Zeitleiste)."""
+        """Set the animation state 0..1 (timeline)."""
         if self._particles is not None:
             self._place_particles(float(min(max(f, 0.0), 1.0)))
             self.plotter.render()
@@ -438,7 +438,7 @@ class Viewer(QObject):
             r["poly"].point_data["value"] = r["vals"] * f
         elif sc == "inverse":
             r["poly"].point_data["value"] = np.minimum(r["vals"] / max(f, 1e-9), r["clim"][1])
-        for nm, act in self.plotter.actors.items():      # Max/Min gelten nur bei voller Last
+        for nm, act in self.plotter.actors.items():      # max/min only apply at full load
             if nm.startswith("extrema"):
                 act.SetVisibility(f > 0.999 or osc)
         self.plotter.render()
@@ -449,7 +449,7 @@ class Viewer(QObject):
             return self._particles["f"]
         return self._phase / self.ANIM_FRAMES if self._phase <= self.ANIM_FRAMES else 2 - self._phase / self.ANIM_FRAMES
 
-    # ------------------------------------------------- Ansichtsauswahl (Leertaste)
+    # ------------------------------------------------- view selector (space bar)
     _SEL_LABELS = {(0, -1, 0): "Vorne", (0, 1, 0): "Hinten", (1, 0, 0): "Rechts", (-1, 0, 0): "Links",
                    (0, 0, 1): "Oben", (0, 0, -1): "Unten"}
 
@@ -463,8 +463,8 @@ class Viewer(QObject):
             self.hide_view_selector()
 
     def show_view_selector(self):
-        """Wuerfel mit abgeflachten Kanten/Ecken um das Modell: 26 Blickrichtungen.
-        Klick auf eine Flaeche dreht die Ansicht dorthin (wie die SolidWorks-Ansichtsauswahl)."""
+        """Cube with chamfered edges/corners around the model: 26 view directions.
+        A click on a face rotates the view there (like the SolidWorks view selector)."""
         from scipy.spatial import ConvexHull
         main = self._face_actor if self.mode == "geometry" else self._result_actor()
         if main is None:
@@ -473,7 +473,7 @@ class Viewer(QObject):
         b = np.array(main.GetBounds()).reshape(3, 2)
         c = b.mean(1)
         h = 0.62 * float(np.linalg.norm(b[:, 1] - b[:, 0])) or 1.0
-        a = 0.58                                              # Anteil der ebenen Wuerfelflaeche
+        a = 0.58                                              # share of the flat cube face
         P = []
         for perm in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
             for s0 in (-1, 1):
@@ -485,7 +485,7 @@ class Viewer(QObject):
         P = np.array(P)
         hull = ConvexHull(P)
         n = hull.equations[:, :3]
-        # Dreiecke nach Hullflaeche gruppieren (gleiche Normale)
+        # group triangles by hull face (same normal)
         keys = np.round(np.sign(np.round(n, 3)) * (np.abs(n) > 1e-3), 0)
         groups, gid = {}, np.zeros(len(n), dtype=np.int32)
         for i, k in enumerate(map(tuple, keys.astype(int))):
@@ -495,11 +495,11 @@ class Viewer(QObject):
             dirs[g] = np.array(k, float) / np.linalg.norm(k)
         poly = pv.PolyData(c + h * P, np.hstack([np.full((len(hull.simplices), 1), 3), hull.simplices]).ravel())
         poly.cell_data["gid"] = gid
-        base = np.tile(np.array([225, 230, 238, 34], np.uint8), (poly.n_cells, 1))   # RGBA je Zelle
+        base = np.tile(np.array([225, 230, 238, 34], np.uint8), (poly.n_cells, 1))   # RGBA per cell
         poly.cell_data["colors"] = base.copy()
         actor = self.plotter.add_mesh(poly, scalars="colors", rgba=True, lighting=False,
                                       name="vsel", pickable=True, show_scalar_bar=False)
-        # Kanten zwischen den Gruppen
+        # edges between the groups
         e = np.vstack([hull.simplices[:, [0, 1]], hull.simplices[:, [1, 2]], hull.simplices[:, [2, 0]]])
         eg = np.concatenate([gid, gid, gid])
         e.sort(axis=1)
@@ -520,7 +520,7 @@ class Viewer(QObject):
                                       always_visible=False, name="vsel_labels", shape="rounded_rect", margin=3)
         self._sel = {"poly": poly, "actor": actor, "dirs": dirs, "base": base, "hover": -1, "center": c, "h": h}
         self.widget.setMouseTracking(True)
-        self.plotter.reset_camera()            # ganzer Wuerfel sichtbar (wie SolidWorks: herauszoomen)
+        self.plotter.reset_camera()            # whole cube visible (like SolidWorks: zoom out)
         self.plotter.render()
 
     def hide_view_selector(self):
@@ -529,7 +529,7 @@ class Viewer(QObject):
         for nm in ("vsel", "vsel_edges", "vsel_labels"):
             self.plotter.remove_actor(nm, render=False)
         self._sel = None
-        self.plotter.reset_camera()            # wieder auf das Modell einpassen
+        self.plotter.reset_camera()            # fit to the model again
         self.plotter.render()
 
     def _sel_pick(self, x, y) -> int:
@@ -554,7 +554,7 @@ class Viewer(QObject):
         self.plotter.render()
 
     def look_from(self, d, animate=True):
-        """Kamera blickt aus Richtung d (Einheitsvektor vom Modell zur Kamera)."""
+        """The camera looks from direction d (unit vector from the model to the camera)."""
         cam = self.plotter.camera
         fp = np.array(cam.focal_point)
         dist = float(np.linalg.norm(np.array(cam.position) - fp)) or 1.0
@@ -577,13 +577,13 @@ class Viewer(QObject):
         self.plotter.reset_camera()
         self.plotter.render()
 
-    # ----------------------------------------------------------- Kamera
-    # ----------------------------------------------------------- Projektion
+    # ----------------------------------------------------------- camera
+    # ----------------------------------------------------------- projection
     def set_projection(self, parallel: bool):
-        """Perspektivisch (Fluchtpunkt) oder parallel/orthografisch (masshaltig, wie Zeichnungsansichten)."""
+        """Perspective (vanishing point) or parallel/orthographic (true to scale, like drawing views)."""
         self.parallel = bool(parallel)
         if self.parallel:
-            self.plotter.enable_parallel_projection()     # Massstab wird so gesetzt, dass die Groesse bleibt
+            self.plotter.enable_parallel_projection()     # scale is set so that the size stays
         else:
             self.plotter.disable_parallel_projection()
         self.plotter.render()

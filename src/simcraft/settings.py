@@ -1,5 +1,5 @@
-"""Einstellungen portabel neben der EXE (settings.json); falls dort nicht
-beschreibbar, unter %APPDATA%\\SimCraft."""
+"""Settings stored portably next to the EXE (settings.json); if that is not
+writable, under %APPDATA%\\SimCraft."""
 from __future__ import annotations
 
 import json

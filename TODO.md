@@ -2,7 +2,7 @@
 
 Planned work, roughly in priority order. Want to take something? Comment on (or open) the matching GitHub issue
 first so work is not duplicated. Known bugs and limitations: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
-CFD details: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md) (German).
+CFD details: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md).
 
 ## Next
 
@@ -43,5 +43,4 @@ CFD details: [docs/ROADMAP-CFD.md](docs/ROADMAP-CFD.md) (German).
 
 ## Contributor experience
 
-- [ ] English version of `docs/ENTWICKLUNG.md`.
 - [ ] Faster CI (cache the pip packages; GUI tests on CI with software OpenGL).

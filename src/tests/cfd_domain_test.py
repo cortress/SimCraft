@@ -1,5 +1,5 @@
-"""Test Phase 2: Strömungsgebiet aus CAD (Hohlraum mit Deckeln, Bauteil als Fluid, Windkanal).
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_domain_test.py"""
+"""Test phase 2: flow domain from CAD (cavity with caps, part as fluid, wind tunnel).
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_domain_test.py"""
 from __future__ import annotations
 
 import math
@@ -28,7 +28,7 @@ def check(name, got, ref, tol=0.02):
 
 
 def end_faces(geo, path):
-    """Ebene Ringflächen an den Rohrenden (kleinste Flächen mit Normale entlang X bzw. Y an den Enden)."""
+    """Planar annular faces at the pipe ends (smallest faces with normal along X or Y at the ends)."""
     import gmsh
     out = []
     for f in geo.faces:
@@ -52,7 +52,7 @@ st.bcs = [BC("inlet", faces=[fin], value=5.0, flow_spec="volume"), BC("outlet", 
 dom = domain.build(p, st, os.path.join(WORK, "rohr"))
 print(" ", dom.summary())
 def ext_vol(d):
-    """Volumen der Auslass-Verlängerungen (Querschnitt × Länge)."""
+    """Volume of the outlet extensions (cross-section × length)."""
     return sum(d.areas[g] / len(pl) * e[3] for g, pl in d.outlet_planes.items() for e in pl)
 
 
@@ -86,12 +86,12 @@ dom3 = domain.build(p3, st3, os.path.join(WORK, "aero"))
 print(" ", dom3.summary())
 L = 120.0
 check("Stirnfläche [mm²] = 50·40 − (4−π)·8²", dom3.ref_area, 50 * 40 - (4 - math.pi) * 64)
-box = (3 * L + 120 + 8 * L) * (50 + 6 * L) * (40 + 3 * L)     # Boden bei z = 10 (Unterseite), oben 3 L über z = 50
+box = (3 * L + 120 + 8 * L) * (50 + 6 * L) * (40 + 3 * L)     # floor at z = 10 (underside), top 3 L above z = 50
 check("Kanallänge [mm]", dom3.bbox[3] - dom3.bbox[0], 3 * L + 120 + 8 * L)
 check("Bodenhöhe [mm]", dom3.bbox[2], 10.0)
 for g in ("inlet", "outlet", "far", "ground", "wall", "slip_wall_0"):
     assert g in dom3.groups, (g, dom3.groups.keys())
-assert len(dom3.groups["far"]) == 3, dom3.groups["far"]        # zwei Seiten + oben
+assert len(dom3.groups["far"]) == 3, dom3.groups["far"]        # two sides + top
 assert dom3.face_origin.get(dom3.groups["slip_wall_0"][0]) == top
 check("Fluidvolumen = Kanal − Körper [mm³]", dom3.volume + geo3.volume_size[geo3.volumes[0]], box)
 

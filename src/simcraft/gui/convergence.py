@@ -1,5 +1,5 @@
-"""Live-Verlauf einer Strömungsrechnung: Druckresiduum (log, links) und c_W (rechts) über den Iterationen.
-Einfach mit QPainter gezeichnet (keine Plot-Bibliothek nötig)."""
+"""Live history of a flow computation: pressure residual (log, left) and c_D (right) over the iterations.
+Drawn simply with QPainter (no plotting library needed)."""
 from __future__ import annotations
 
 import math
@@ -38,7 +38,7 @@ class ConvergencePlot(QWidget):
         self.it, self.res, self.cd = list(it), list(res), list(cd or [])
         self.update()
 
-    # ------------------------------------------------------------ Zeichnen
+    # ------------------------------------------------------------ drawing
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -80,7 +80,7 @@ class ConvergencePlot(QWidget):
         self._line(p, [X(i) for i in self.it], [Y(v, y0, y1) for v in self.res], C_RES)
         if len(self.cd) >= 2:
             n = len(self.cd)
-            tail = self.cd[n // 3:] if n > 6 else self.cd     # Anfangsspitzen ausblenden
+            tail = self.cd[n // 3:] if n > 6 else self.cd     # hide the initial peaks
             lo, hi = min(tail), max(tail)
             pad = max((hi - lo) * 0.15, abs(hi) * 1e-3, 1e-6)
             lo, hi = lo - pad, hi + pad

@@ -1,9 +1,9 @@
-"""Erzeugt Beispielteile in samples/ (mit gmsh/OpenCASCADE).
+"""Creates sample parts in samples/ (with gmsh/OpenCASCADE).
 
 winkel_verschraubt.step:
-  Fuss  C: 100 x 50 x 18 mm (z = -20 .. -2), zwei Bohrungen D9
-  Platte A: 100 x 50 x 8 mm (z = 0 .. 8), zwei Bohrungen D9 (2 mm Spalt zum Fuss)
-  Rippe B: 8 x 50 x 60 mm, auf A aufgesetzt (Kontaktflaeche -> Schweissnaht)
+  base   C: 100 x 50 x 18 mm (z = -20 .. -2), two holes D9
+  plate  A: 100 x 50 x 8 mm (z = 0 .. 8), two holes D9 (2 mm gap to the base)
+  rib    B: 8 x 50 x 60 mm, placed on A (contact face -> weld)
 """
 import os
 import sys

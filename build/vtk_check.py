@@ -1,8 +1,8 @@
-"""Prüft die VTK-Modulliste der portablen Version: führt ein Testskript aus dem Quellcode aus und sperrt dabei jedes
-vtkmodules-Modul, das nicht in build/vtk_modules.txt steht (wie in der EXE). Fehlt eines, bricht der Test mit
-ModuleNotFoundError ab.
+"""Checks the VTK module list of the portable version: runs a test script from source and blocks every vtkmodules
+module that is not listed in build/vtk_modules.txt (as in the EXE). If one is missing, the test stops with
+ModuleNotFoundError.
 
-Aufruf (aus src):  ..\\_tools\\python\\python.exe ..\\build\\vtk_check.py tests\\gui_smoke.py ..\\samples\\platte_bohrungen.stl
+Usage (from src):  ..\\_tools\\python\\python.exe ..\\build\\vtk_check.py tests\\gui_smoke.py ..\\samples\\platte_bohrungen.stl
 """
 import importlib.abc
 import os

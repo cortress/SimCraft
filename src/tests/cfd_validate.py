@@ -1,9 +1,9 @@
-"""Validierung der Strömungsanbindung (SU2) gegen exakte Lösungen und Benchmarks. Ziel: < 2 % je Prüfung.
+"""Validation of the flow coupling (SU2) against exact solutions and benchmarks. Target: < 2 % per check.
 
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_validate.py [fall ...]
-Fälle: rohr, zylinder, kugel (Phase 0, Netze direkt), rohr_netz, kugel_netz (Phase 3: CAD -> Gebiet -> Netz mit
-Prismenschichten -> SU2; Parameter Netzstufe coarse/medium/fine, z. B. kugel_netz=fine)
-Arbeitsordner: <repo>\\cache\\cfd_validate\\<fall>
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_validate.py [case ...]
+Cases: rohr, zylinder, kugel (phase 0, meshes directly), rohr_netz, kugel_netz (phase 3: CAD -> domain -> mesh with
+prism layers -> SU2; parameter mesh level coarse/medium/fine, e.g. kugel_netz=fine)
+Working folder: <repo>\\cache\\cfd_validate\\<case>
 """
 from __future__ import annotations
 
@@ -55,16 +55,16 @@ def solve(d, cfg, quiet=True):
     return h
 
 
-# ------------------------------------------------------------------ Fall 1: Rohr
+# ------------------------------------------------------------------ case 1: pipe
 def rohr(h_mm=0.35, h_wall=None, regel=1):
-    """Laminare Rohrströmung (Hagen-Poiseuille), 3D, Tetraeder aus gmsh.
-    D = 10 mm, L = 100 mm, Wasser, Re = 50. Ausgewertet im ausgebildeten Bereich x = 40 … 90 mm.
-    h_mm: Elementgröße im Kern, h_wall: an der Rohrwand (Verfeinerung über 1,5 mm)."""
+    """Laminar pipe flow (Hagen-Poiseuille), 3D, tetrahedra from gmsh.
+    D = 10 mm, L = 100 mm, water, Re = 50. Evaluated in the developed region x = 40 … 90 mm.
+    h_mm: element size in the core, h_wall: at the pipe wall (refinement over 1.5 mm)."""
     h_mm, h_wall, regel = float(h_mm), float(h_wall or h_mm), bool(int(regel))
     import gmsh
     D, L = 10.0, 100.0                      # mm
     rho, mu, Re = 1000.0, 1e-3, 50.0
-    um = Re * mu / (rho * D * 1e-3)         # mittlere Geschwindigkeit [m/s]
+    um = Re * mu / (rho * D * 1e-3)         # mean velocity [m/s]
     d = case_dir(f"rohr_h{h_mm:g}_w{h_wall:g}" + ("_q" if regel else ""))
     print(f"\nRohrströmung Hagen-Poiseuille, Re = {Re:g}, h = {h_mm} mm, an der Wand {h_wall} mm")
 
@@ -100,11 +100,11 @@ def rohr(h_mm=0.35, h_wall=None, regel=1):
     gmsh.finalize()
     print(f"     Netz: {nn} Knoten")
 
-    q_soll = um * math.pi * (D / 2 * 1e-3) ** 2          # Soll-Volumenstrom [m³/s]
+    q_soll = um * math.pi * (D / 2 * 1e-3) ** 2          # target flow rate [m³/s]
     cfg = su2.inc_base(rho=rho, mu=mu, vel=(um, 0, 0), iters=3000)
     cfg.update({
-        # Bei Knotenwerten haften die Einlass-Randknoten an der Wand: eine Geschwindigkeitsvorgabe verliert dort
-        # einen Ring der Breite ~h/2 (hier ~7 % Durchfluss). Ausgewertet wird daher gegen den gemessenen Durchfluss.
+        # With nodal values the inlet boundary nodes stick to the wall: a velocity inlet loses a ring
+        # of width ~h/2 there (here ~7 % of the flow rate). Hence evaluation against the measured flow rate.
         "INC_INLET_TYPE": "VELOCITY_INLET",
         "MARKER_INLET": ("inlet", 0.0, um, 1.0, 0.0, 0.0),
         "INC_OUTLET_TYPE": "PRESSURE_OUTLET",
@@ -113,7 +113,7 @@ def rohr(h_mm=0.35, h_wall=None, regel=1):
         "MARKER_PLOTTING": ("wall",),
         "MARKER_MONITORING": ("wall",),
     })
-    if regel:                                          # Volumenstrom-Regelung (Phase 1)
+    if regel:                                          # flow-rate control (phase 1)
         t0 = time.time()
         res = su2.regulate_inflow(d, cfg, {"inlet": q_soll}, log=None)
         q_in, v_in = res["inlet"]
@@ -135,7 +135,7 @@ def rohr(h_mm=0.35, h_wall=None, regel=1):
         return p[s].mean()
 
     def flow_rate(x0):
-        """Q = ∫ u dA über den Querschnitt x = x0 (lineare Interpolation im Tetraedernetz, Polargitter)."""
+        """Q = ∫ u dA over the cross-section x = x0 (linear interpolation in the tetrahedral mesh, polar grid)."""
         from scipy.interpolate import LinearNDInterpolator
         s = np.abs(x - x0) < 3 * h_mm * 1e-3
         f = LinearNDInterpolator(np.c_[x[s], y[s], z[s]], u[s], fill_value=0.0)
@@ -164,11 +164,11 @@ def rohr(h_mm=0.35, h_wall=None, regel=1):
     print(f"     Profilabweichung RMS: {100 * np.sqrt(np.mean(prof ** 2)) / umax:.2f} % von u_max")
 
 
-# --------------------------------------------------------------- Fall 2: Zylinder
+# --------------------------------------------------------------- case 2: cylinder
 def zylinder(hc=0.001, hf=0.01, probe=False):
-    """Zylinder im Kanal, Schäfer & Turek (1996) Benchmark 2D-1, stationär, Re = 20.
-    Kanal 2,2 × 0,41 m, Zylinder D = 0,1 m bei (0,2 | 0,2), parabolischer Einlass U_max = 0,3 m/s,
-    ν = 1e-3 m²/s, ρ = 1. Referenz (John & Matthies 2001, sehr feine Netze): c_W = 5,57954, Δp = 0,117520."""
+    """Cylinder in a channel, Schäfer & Turek (1996) benchmark 2D-1, steady, Re = 20.
+    Channel 2.2 × 0.41 m, cylinder D = 0.1 m at (0.2 | 0.2), parabolic inlet U_max = 0.3 m/s,
+    ν = 1e-3 m²/s, ρ = 1. Reference (John & Matthies 2001, very fine meshes): c_D = 5.57954, Δp = 0.117520."""
     import gmsh
     hc, hf = float(hc), float(hf)
     H, Lc, D, cx, cy, Um = 0.41, 2.2, 0.1, 0.2, 0.2, 0.3
@@ -225,7 +225,7 @@ def zylinder(hc=0.001, hf=0.01, probe=False):
         "MARKER_HEATFLUX": ("walls", 0.0, "cylinder", 0.0),
         "MARKER_PLOTTING": ("cylinder",),
         "MARKER_MONITORING": ("cylinder",),
-        "REF_AREA": D,                   # 2D: Bezugslänge D (je m Tiefe); Bezugsgeschwindigkeit = mittlere 0,2 m/s
+        "REF_AREA": D,                   # 2D: reference length D (per m depth); reference velocity = mean 0.2 m/s
         "REF_LENGTH": D,
         "REF_ORIGIN_MOMENT_X": cx, "REF_ORIGIN_MOMENT_Y": cy, "REF_ORIGIN_MOMENT_Z": 0.0,
         "HISTORY_OUTPUT": ("ITER", "RMS_RES", "AERO_COEFF"),
@@ -245,11 +245,11 @@ def zylinder(hc=0.001, hf=0.01, probe=False):
     check("Druckdifferenz Δp = p(0,15|0,2) − p(0,25|0,2) [Pa]", dp, 0.117520)
 
 
-# ------------------------------------------------------------------ Fall 3: Kugel
+# ------------------------------------------------------------------ case 3: sphere
 def kugel(hs=0.0125, hw=0.04, hf=0.75):
-    """Umströmte Kugel, laminar, stationär, Re = 100 (3D, Tetraeder). D = 1 m, U = 1 m/s, ρ = 1, μ = 0,01.
-    Viertelmodell (Strömung bis Re ≈ 210 achsensymmetrisch) mit Symmetrieebenen y = 0 und z = 0.
-    Gebiet x = −10 … 20 D, y, z = 0 … 10 D (Seiten reibungsfrei). Referenz: c_W = 1,087 (Johnson & Patel 1999)."""
+    """Flow around a sphere, laminar, steady, Re = 100 (3D, tetrahedra). D = 1 m, U = 1 m/s, ρ = 1, μ = 0.01.
+    Quarter model (flow axisymmetric up to Re ≈ 210) with symmetry planes y = 0 and z = 0.
+    Domain x = −10 … 20 D, y, z = 0 … 10 D (sides frictionless). Reference: c_D = 1.087 (Johnson & Patel 1999)."""
     import gmsh
     hs, hw, hf = float(hs), float(hw), float(hf)
     d = case_dir(f"kugel_hs{hs:g}_hw{hw:g}")
@@ -285,7 +285,7 @@ def kugel(hs=0.0125, hw=0.04, hf=0.75):
     f.setNumber(ft, "InField", fd)
     for k, val in (("SizeMin", hs), ("SizeMax", hf), ("DistMin", 0.0), ("DistMax", 6.0)):
         f.setNumber(ft, k, val)
-    fb = f.add("Box")                                # Nachlauf
+    fb = f.add("Box")                                # wake
     for k, val in (("VIn", hw), ("VOut", hf), ("XMin", 0.0), ("XMax", 4.0), ("YMin", 0.0), ("YMax", 1.0),
                    ("ZMin", 0.0), ("ZMax", 1.0), ("Thickness", 2.0)):
         f.setNumber(fb, k, val)
@@ -311,7 +311,7 @@ def kugel(hs=0.0125, hw=0.04, hf=0.75):
         "MARKER_HEATFLUX": ("sphere", 0.0),
         "MARKER_PLOTTING": ("sphere",),
         "MARKER_MONITORING": ("sphere",),
-        "REF_AREA": math.pi / 16,                    # Viertel der Stirnfläche π D²/4
+        "REF_AREA": math.pi / 16,                    # quarter of the frontal area π D²/4
         "HISTORY_OUTPUT": ("ITER", "RMS_RES", "AERO_COEFF"),
         "SCREEN_OUTPUT": ("INNER_ITER", "RMS_PRESSURE", "RMS_VELOCITY-X", "DRAG"),
     })
@@ -319,9 +319,9 @@ def kugel(hs=0.0125, hw=0.04, hf=0.75):
     check("Widerstandsbeiwert c_W Kugel Re 100 (Johnson & Patel)", h["CD"], 1.087)
 
 
-# ------------------------------------------------ Phase 3: Produktkette CAD -> Gebiet -> Netz (Prismen) -> SU2
+# ------------------------------------------------ phase 3: product chain CAD -> domain -> mesh (prisms) -> SU2
 def _study_netz(kind, step, fluid, level, bcs=(), layers=True, **flow):
-    """CAD laden, Studie anlegen, Gebiet und Netz wie in der Oberfläche erzeugen. Rückgabe (Fallordner, Netz, Gebiet)."""
+    """Load the CAD, create the study, build domain and mesh as in the UI. Returns (case folder, mesh, domain)."""
     from simcraft import geometry as geom
     from simcraft.model import Study
     from simcraft.cfd import domain, mesh
@@ -355,8 +355,8 @@ def _write_step(name, make):
 
 
 def rohr_netz(level="medium", layers="1"):
-    """Hagen-Poiseuille über die Produktkette: Rohr 12/10 mm × 100 mm als CAD, Hohlraum mit Deckeln, Netz mit
-    Prismenschichten (Phase 3), Volumenstrom-Regelung. Re = 50, ausgewertet bei x = 40 … 90 mm."""
+    """Hagen-Poiseuille through the product chain: pipe 12/10 mm × 100 mm as CAD, cavity with caps, mesh with
+    prism layers (phase 3), flow-rate control. Re = 50, evaluated at x = 40 … 90 mm."""
     import gmsh
     from simcraft.fluids import Fluid
     D, L, rho, mu, Re = 10.0, 100.0, 1000.0, 1e-3, 50.0
@@ -373,8 +373,8 @@ def rohr_netz(level="medium", layers="1"):
     d, m, dom = _study_netz("fluid", step, Fluid("Test", rho, mu, 4000, 0.6), level, bcs, layers=bool(int(layers)))
     q_soll = um * math.pi * (D / 2 * 1e-3) ** 2
     cfg = su2.inc_base(rho=rho, mu=mu, vel=(um, 0, 0), iters=3000)
-    # Abbruch nach relativem Residuenabfall: rms[P] startet hier schon bei −8,6 (Δp ≈ 0,08 Pa), das absolute
-    # Kriterium −11 hielt das feine Netz nach 24 Iterationen an (nicht auskonvergiert).
+    # stop on relative residual drop: rms[P] already starts at −8.6 here (Δp ≈ 0.08 Pa); the absolute
+    # criterion −11 stopped the fine mesh after 24 iterations (not converged).
     cfg.update({"CONV_FIELD": "REL_RMS_PRESSURE", "CONV_RESIDUAL_MINVAL": -6,
                 "HISTORY_OUTPUT": ("ITER", "RMS_RES", "REL_RMS_RES")})
     cfg.update({"INC_INLET_TYPE": "VELOCITY_INLET", "MARKER_INLET": ("inlet_0", 0.0, um, 1.0, 0.0, 0.0),
@@ -389,11 +389,11 @@ def rohr_netz(level="medium", layers="1"):
     h = m.h_wall * 1e-3
 
     def p_at(x0):
-        s = (np.abs(x - x0) < 0.6 * h) & (np.hypot(y, z) < 0.8 * R)   # Kern: Knoten im Schnitt
+        s = (np.abs(x - x0) < 0.6 * h) & (np.hypot(y, z) < 0.8 * R)   # core: nodes in the section
         return p[s].mean()
 
-    # Durchfluss exakt über die Auslass-Randelemente (lineare Knotenwerte, inkl. Prismen-Seitenflächen). Die
-    # Interpolation über die Punktwolke im Rohr (Fall „rohr“) ist auf diesem gröberen Kernnetz selbst ~2 % ungenau.
+    # flow rate exactly over the outlet boundary elements (linear nodal values, incl. prism side faces). The
+    # interpolation over the point cloud in the pipe (case "rohr") is itself ~2 % inaccurate on this coarser core mesh.
     mk = su2.read_markers(os.path.join(d, "mesh.su2"))
     Q = su2.flow_rate(r, mk["outlet_1"])
     dp = p_at(0.040) - p_at(0.090)
@@ -408,8 +408,8 @@ def rohr_netz(level="medium", layers="1"):
 
 
 def kugel_netz(level="medium"):
-    """Kugel Re = 100 über die Produktkette: Kugel D = 100 mm als CAD, Windkanal (Vorlauf 10 D, Nachlauf 20 D,
-    seitlich 10 D, Kanalwände reibungsfrei), Netz mit Prismenschichten. Vollmodell. Referenz c_W = 1,087."""
+    """Sphere Re = 100 through the product chain: sphere D = 100 mm as CAD, wind tunnel (upstream 10 D, wake 20 D,
+    side 10 D, channel walls frictionless), mesh with prism layers. Full model. Reference c_D = 1.087."""
     from simcraft.fluids import Fluid
     D = 100.0
     print(f"\nKugel Re 100 über Produktkette (Netz {level}, Prismenschichten, Vollmodell)")
@@ -430,8 +430,8 @@ def kugel_netz(level="medium"):
 
 
 def _inlet_profile(d, cfg, vel_of_y):
-    """Erzeugt inlet.dat: SU2 schreibt bei fehlender Datei eine Vorlage (example_inlet.dat),
-    deren Geschwindigkeitsspalte hier je Knoten aus vel_of_y(y) gesetzt wird."""
+    """Creates inlet.dat: if the file is missing, SU2 writes a template (example_inlet.dat),
+    whose velocity columns are set here per node from vel_of_y(y)."""
     tmpl = os.path.join(d, "example_inlet.dat")
     target = os.path.join(d, "inlet.dat")
     if os.path.exists(target):
@@ -445,7 +445,7 @@ def _inlet_profile(d, cfg, vel_of_y):
         parts = ln.split()
         if len(parts) >= 5 and _isnum(parts[0]):
             y = float(parts[1])
-            parts[3] = repr(float(vel_of_y(y)))               # Spalten: x y T |v| nx ny
+            parts[3] = repr(float(vel_of_y(y)))               # columns: x y T |v| nx ny
             ln = "\t".join(parts)
         out.append(ln)
     open(target, "w").write("\n".join(out) + "\n")
@@ -463,7 +463,7 @@ CASES = {"rohr": rohr, "zylinder": zylinder, "kugel": kugel, "rohr_netz": rohr_n
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CASES)
-    for n in names:                                   # "rohr" oder mit Parametern "rohr=0.5,0.2"
+    for n in names:                                   # "rohr" or with parameters "rohr=0.5,0.2"
         name, _, args = n.partition("=")
         CASES[name](*[a for a in args.split(",") if a])
     print()

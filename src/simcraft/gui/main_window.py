@@ -1,4 +1,4 @@
-"""Hauptfenster der SimCraft-Oberflaeche."""
+"""Main window of the SimCraft UI."""
 from __future__ import annotations
 
 import json
@@ -61,7 +61,7 @@ class Worker(QThread):
     log = Signal(str)
     done = Signal(object)
     failed = Signal(str)
-    progress = Signal(object)            # Strömung: (Iteration, Werte) je SU2-Iteration
+    progress = Signal(object)            # flow: (iteration, values) per SU2 iteration
 
     def __init__(self, fn, *args):
         super().__init__()
@@ -76,12 +76,12 @@ class Worker(QThread):
             self.failed.emit(f"{type(ex).__name__}: {ex}\n\n{traceback.format_exc()[-1500:]}")
 
 
-# ============================================================== Bausteine
+# ============================================================== building blocks
 RIBBON_ICON = QSize(22, 22)
 
 
 def card(title: str | None = None, glow=False) -> tuple[QFrame, QVBoxLayout]:
-    """Abschnitt in einem Seitenpanel (flach, durch Linie getrennt)."""
+    """Section in a side panel (flat, separated by a line)."""
     f = QFrame()
     f.setObjectName("section")
     lay = QVBoxLayout(f)
@@ -95,7 +95,7 @@ def card(title: str | None = None, glow=False) -> tuple[QFrame, QVBoxLayout]:
 
 
 def panel(title: str, icon_name: str | None = None) -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
-    """Seitenpanel mit Kopfzeile wie der SolidCraft-Browser."""
+    """Side panel with a header like the SolidCraft browser."""
     f = QFrame()
     f.setObjectName("panel")
     lay = QVBoxLayout(f)
@@ -189,12 +189,12 @@ def dspin(lo, hi, val, dec=3, suffix="", step=1.0) -> QDoubleSpinBox:
     if suffix:
         s.setSuffix(" " + suffix)
     s.setKeyboardTracking(False)
-    s.setMinimumWidth(56)          # sonst erzwingt der Wertebereich eine breite Seitenleiste
+    s.setMinimumWidth(56)          # otherwise the value range forces a wide sidebar
     return s
 
 
 def make_shrinkable(root: QWidget):
-    """Eingabefelder duerfen schmaler werden als ihr Inhalt: die Seitenleiste wird nie abgeschnitten."""
+    """Input fields may become narrower than their content: the sidebar is never cut off."""
     for cb in root.findChildren(QComboBox):
         cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         cb.setMinimumContentsLength(6)
@@ -206,7 +206,7 @@ def make_shrinkable(root: QWidget):
         fl.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
 
-# ============================================================ Hauptfenster
+# ============================================================ main window
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -219,10 +219,10 @@ class MainWindow(QMainWindow):
         self.preview = None              # (points, {face: tris3})
         self.studies: list[Study] = [Study(STATIC, name="Statik 1")]
         self.results: dict[int, Result] = {}
-        self.domains: dict[int, tuple] = {}    # id(Studie) -> (FlowDomain, Vorschau, Signatur)
-        self.flow_meshes: dict[int, tuple] = {}  # id(Studie) -> (FlowMesh, Anzeigedaten, Signatur)
-        self.flow_results: dict[int, tuple] = {}  # id(Studie) -> (FlowResult, Signatur des Netzes)
-        self.flow_fields: dict = {}              # id(Studie) -> cfd.fields.FlowField (Anzeige, Phase 5)
+        self.domains: dict[int, tuple] = {}    # id(study) -> (FlowDomain, preview, signature)
+        self.flow_meshes: dict[int, tuple] = {}  # id(study) -> (FlowMesh, display data, signature)
+        self.flow_results: dict[int, tuple] = {}  # id(study) -> (FlowResult, mesh signature)
+        self.flow_fields: dict = {}              # id(study) -> cfd.fields.FlowField (display, phase 5)
         self._stop_flow = False
         self.cur = 0
         self.selection: set[int] = set()
@@ -240,14 +240,14 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(4000, self._check_update)
         cli = find_solidcraft_cli()
         self.log(f"SolidCraft-CLI: {cli or 'nicht gefunden (Datei › Pfad zu SolidCraft)'}")
-        # Numba-Kernel im Hintergrund vorkompilieren (beim allerersten Start ~20 s, sonst < 1 s)
+        # precompile the Numba kernels in the background (~20 s on the very first start, otherwise < 1 s)
         from ..solver import warmup
         self._warm = Worker(lambda log: warmup(log))
         self._warm.log.connect(self.log)
         self._warm.failed.connect(lambda m: self.log(f"Vorkompilieren: {m.splitlines()[0]}"))
         self._warm.start()
 
-    # ------------------------------------------------------------ Aufbau
+    # ------------------------------------------------------------ layout
     def _build(self):
         central = QWidget()
         central.setObjectName("central")
@@ -272,7 +272,7 @@ class MainWindow(QMainWindow):
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(6)
         vf = QFrame()
-        vf.setObjectName("viewport")           # eckig: das native 3D-Fenster kann keine runden Ecken
+        vf.setObjectName("viewport")           # square: the native 3D view cannot do round corners
         vl = QVBoxLayout(vf)
         vl.setContentsMargins(1, 1, 1, 1)
         self.viewer = Viewer(vf)
@@ -304,7 +304,7 @@ class MainWindow(QMainWindow):
         from .. import settings
         self._set_projection(bool(settings.get("parallel_projection", False)), save=False)
         if style.THEME != "dark":
-            self.set_theme(style.THEME, save=False)       # beim Start schon gesetzt (simcraft_app): Knopf anpassen
+            self.set_theme(style.THEME, save=False)       # already set at start (simcraft_app): adjust the button
 
     def _build_titlebar(self):
         bar = QFrame()
@@ -381,7 +381,7 @@ class MainWindow(QMainWindow):
         cores = QLabel(f"{os.cpu_count()} Threads")
         cores.setProperty("class", "badge")
         l.addWidget(cores)
-        self.btn_update = QPushButton()           # Update: lädt im Hintergrund, dann „jetzt neu starten“
+        self.btn_update = QPushButton()           # update: downloads in the background, then "restart now"
         self.btn_update.setObjectName("primary")
         self.btn_update.setCursor(Qt.PointingHandCursor)
         self.btn_update.setFocusPolicy(Qt.NoFocus)
@@ -393,7 +393,7 @@ class MainWindow(QMainWindow):
         l.addWidget(ver)
         return bar
 
-    # ---------------------------------------------------------- Menueband
+    # ---------------------------------------------------------- ribbon
     def _build_ribbon(self):
         w = QWidget()
         v = QVBoxLayout(w)
@@ -554,7 +554,7 @@ class MainWindow(QMainWindow):
         vtu.clicked.connect(lambda: self.export_vtu())
         csv = ribbon_button("CSV", "export", "Knotenwerte als Tabelle")
         csv.clicked.connect(lambda: self.export_csv())
-        # Strömung (Phase 5): Schnittebene mit Regler, Stromlinien
+        # flow (phase 5): section plane with slider, streamlines
         fl = QWidget()
         fg = QGridLayout(fl)
         fg.setContentsMargins(4, 4, 4, 0)
@@ -635,7 +635,7 @@ class MainWindow(QMainWindow):
                                  ribbon_group("Design", self.btn_theme))
 
     def set_theme(self, name: str, save=True):
-        """Oberfläche hell oder dunkel: Stylesheet, Icons, 3D-Fenster und angezeigte Szene neu."""
+        """UI light or dark: stylesheet, icons, 3D view and the displayed scene anew."""
         from PySide6.QtWidgets import QApplication
         style.set_theme(name)
         app = QApplication.instance()
@@ -653,7 +653,7 @@ class MainWindow(QMainWindow):
                 self._show_geometry(reset_camera=False)
             if self.study is not None and self.study.is_flow:
                 self._update_advice()
-        except Exception:  # noqa: BLE001 – Themenwechsel darf nie an der Szene scheitern
+        except Exception:  # noqa: BLE001 – a theme change must never fail because of the scene
             pass
         self.update()
         if save:
@@ -679,7 +679,7 @@ class MainWindow(QMainWindow):
         self.viewer.plotter.reset_camera()
         self.viewer.plotter.render()
 
-    # ------------------------------------------------------- Seitenpanels
+    # ------------------------------------------------------- side panels
     def _build_left(self):
         pf, pl, _ = panel("Studie", "project")
         pf.setMinimumWidth(280)
@@ -694,7 +694,7 @@ class MainWindow(QMainWindow):
         sc.setWidget(w)
         pl.addWidget(sc, 1)
 
-        # --- Studie
+        # --- study
         c, cl = card("Studie")
         row = QHBoxLayout()
         self.cmb_study = QComboBox()
@@ -720,7 +720,7 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(self._build_flow_card())
 
-        # --- Werkstoff
+        # --- material
         self.card_mat, cl = card("Werkstoff")
         g = QFormLayout()
         g.setHorizontalSpacing(8)
@@ -742,7 +742,7 @@ class MainWindow(QMainWindow):
         self.cmb_build.currentIndexChanged.connect(self._on_build_axis)
         g.addRow(self.lbl_build, self.cmb_build)
         cl.addLayout(g)
-        print_at = cl.count()          # Druckeinstellungen direkt unter Werkstoff/Druckrichtung
+        print_at = cl.count()          # print settings directly below material/print direction
         f = QFormLayout()
         f.setHorizontalSpacing(8)
         f.setVerticalSpacing(4)
@@ -768,7 +768,7 @@ class MainWindow(QMainWindow):
         self.lbl_print_hint = hint("Werte für massives Material (100 % Füllung). Layerhaftung hängt stark von "
                                    "Düsentemperatur, Kühlung und Trocknung ab – eigene Zugproben sind genauer.")
         cl.addWidget(self.lbl_print_hint)
-        # Slicer-Einstellungen: Wände/Deck-/Bodenlagen massiv, Kern mit Füllung
+        # slicer settings: walls/top/bottom layers solid, core with infill
         self.print_box = QWidget()
         pv = QVBoxLayout(self.print_box)
         pv.setContentsMargins(0, 4, 0, 8)
@@ -822,7 +822,7 @@ class MainWindow(QMainWindow):
         cl.insertWidget(print_at, self.print_box)
         lay.addWidget(self.card_mat)
 
-        # --- Randbedingungen
+        # --- boundary conditions
         c, cl = card("Randbedingungen & Lasten")
         row = QHBoxLayout()
         self.btn_add_bc = QToolButton()
@@ -871,7 +871,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(hint("Ohne Lagerung werden auch die 6 Starrkörpermoden (≈ 0 Hz) gefunden."))
         lay.addWidget(self.card_modal)
 
-        # --- Statik: große Verformung
+        # --- statics: large deformation
         self.card_static, cl = card("Rechnung")
         self.chk_nl = QCheckBox("Große Verformung (nichtlinear)")
         self.chk_nl.toggled.connect(lambda on: setattr(self.study, "nonlinear", on))
@@ -881,7 +881,7 @@ class MainWindow(QMainWindow):
                           "20-mal so lange. Fließen und Bruch werden nicht nachgebildet."))
         lay.addWidget(self.card_static)
 
-        # --- Netz
+        # --- mesh
         c, cl = card("Netz")
         f = QFormLayout()
         self.chk_auto = QCheckBox("Automatisch")
@@ -1035,7 +1035,7 @@ class MainWindow(QMainWindow):
                            "Esc: Auswahl aufheben"))
         return bar
 
-    # ------------------------------------------------------ Bewertung
+    # ------------------------------------------------------ assessment
     def _show_assessment(self, a):
         lay = self.assess_lay
         while lay.count():
@@ -1108,7 +1108,7 @@ class MainWindow(QMainWindow):
                 out[b.label()] = s
         return out
 
-    # ------------------------------------------------------ Tastatur
+    # ------------------------------------------------------ keyboard
     def _space(self):
         if self.geo is None:
             return
@@ -1121,7 +1121,7 @@ class MainWindow(QMainWindow):
         else:
             self._clear_selection()
 
-    # ------------------------------------------------------ Animation
+    # ------------------------------------------------------ animation
     def _toggle_anim(self, on):
         set_icon(self.btn_anim, "pause" if on else "play")
         if on:
@@ -1163,7 +1163,7 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_time.setText(f"Last {f * getattr(self, '_load_cap', 1.0) * 100:.0f} %")
 
-    # ------------------------------------------------------------- Helfer
+    # ------------------------------------------------------------- helpers
     @property
     def study(self) -> Study:
         return self.studies[self.cur]
@@ -1209,21 +1209,21 @@ class MainWindow(QMainWindow):
         self.btn_stop.setEnabled(False)
         self.progress.hide()
 
-    # =========================================================== Datei
+    # =========================================================== file
     def open_cad_dialog(self):
         if self._busy():
             return
         p, _ = QFileDialog.getOpenFileName(self, "CAD-Datei öffnen", os.path.dirname(self.cad_path), FILE_FILTER)
         if p:
-            self.project_path = ""          # neues Modell = neues Projekt
+            self.project_path = ""          # new model = new project
             self.load_cad(p, keep_studies=False)
 
     def load_cad(self, path, keep_studies=False, then=None):
         def job(path, log):
             geo, src = open_cad(path, log=log)
-            if geo.kind == "stl":                       # Vorschau = Dreiecke der Datei, ohne gmsh
+            if geo.kind == "stl":                       # preview = triangles of the file, without gmsh
                 pts, ftris = geom.face_triangulation()
-            else:                                       # gmsh im Hilfsprozess: Absturz reißt SimCraft nicht mit
+            else:                                       # gmsh in the helper process: a crash does not take SimCraft down
                 pts, ftris = gmsh_worker.preview(geo, log=log)
             return geo, src, pts, ftris
 
@@ -1326,7 +1326,7 @@ class MainWindow(QMainWindow):
             cad, _ = QFileDialog.getOpenFileName(self, "CAD-Datei", "", FILE_FILTER)
             if not cad:
                 return
-        # alte .femsim-Projekte werden beim naechsten Speichern als .simcraft angelegt
+        # old .femsim projects are created as .simcraft on the next save
         self.project_path = p if p.lower().endswith(proj.EXT) else ""
         self.studies = [Study.from_json(json.dumps(s)) for s in d["studies"]] or [Study()]
         self.cur = min(d.get("current", 0), len(self.studies) - 1)
@@ -1337,8 +1337,8 @@ class MainWindow(QMainWindow):
         self.sp_curv.setValue(m.get("curvature", 12))
         self.load_cad(cad, keep_studies=True, then=lambda: self._restore_flow(p))
 
-    # Strömungsergebnisse im Projekt: Gebiet, Netz und Ergebnis je Studie unter flow/<Index>/ – nach dem Öffnen
-    # muss nicht neu gerechnet werden (SU2 braucht dafür Minuten).
+    # flow results in the project: domain, mesh and result per study under flow/<index>/ – after opening
+    # no recomputation is needed (SU2 needs minutes for that).
     FLOW_MESH_FILES = ("domain.json", "domain.brep", "mesh.json", "mesh.su2", "mesh_view.npz")
     FLOW_CASE_FILES = ("restart.csv", "history.csv", "result.json")
 
@@ -1356,7 +1356,7 @@ class MainWindow(QMainWindow):
         return extra
 
     def _restore_flow(self, project_path):
-        """Gespeicherte Strömungsergebnisse aus dem Projekt laden (Hintergrund)."""
+        """Load saved flow results from the project (background)."""
         import tempfile
         from ..cfd import domain as cfd_domain, mesh as cfd_mesh, run as cfd_run, fields as cfd_fields
         base = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "SimCraft", "cfd")
@@ -1384,7 +1384,7 @@ class MainWindow(QMainWindow):
                     ff.grid()
                     out.append((st, dom, cfd_domain.preview(dom), m, self._flow_mesh_view(m, dom), r, ff))
                     log(f"Strömungsergebnis „{st.name}“ geladen ({r.iterations} Iterationen)")
-                except Exception as ex:  # noqa: BLE001 – dann eben neu rechnen
+                except Exception as ex:  # noqa: BLE001 – then just recompute
                     log(f"Strömungsergebnis „{st.name}“ nicht lesbar: {ex}")
             return out
 
@@ -1426,7 +1426,7 @@ class MainWindow(QMainWindow):
                           "LICENSES.md im Programmordner.<br>"
                           "<a href='https://github.com/cortress/SimCraft'>github.com/cortress/SimCraft</a>")
 
-    # ========================================================== Studien
+    # ========================================================== studies
     def new_study(self, kind):
         n = sum(1 for s in self.studies if s.kind == kind) + 1
         short = {STATIC: "Statik", MODAL: "Modal", THERMAL: "Thermik", AERO: "Aero", FLUID: "Strömung"}[kind]
@@ -1436,7 +1436,7 @@ class MainWindow(QMainWindow):
         st.default_material = base.default_material
         st.build_axis = base.build_axis
         st.printing = replace(base.printing)
-        if kind in (STATIC, MODAL):   # Lagerungen uebernehmen
+        if kind in (STATIC, MODAL):   # take over the supports
             st.bcs = [replace(b) for b in base.bcs if b.kind in ("fixed", "displacement")]
         self.studies.append(st)
         self.cur = len(self.studies) - 1
@@ -1483,13 +1483,13 @@ class MainWindow(QMainWindow):
             self._fill_flow_card()
         self.sp_modes.setValue(st.n_modes)
         self.sp_shift.setValue(st.modal_shift_hz)
-        # Koerper
+        # bodies
         self.cmb_body.clear()
         self.cmb_body.addItem("Alle Körper", 0)
         if self.geo:
             for v in self.geo.volumes:
                 self.cmb_body.addItem(f"Körper {v}  ({self.geo.volume_size.get(v, 0) / 1000:.4g} cm³)", v)
-        # BC-Menue
+        # BC menu
         self.menu_bc.clear()
         for k, (name, kinds) in BC_TYPES.items():
             if st.kind in kinds:
@@ -1521,9 +1521,9 @@ class MainWindow(QMainWindow):
                 self.conv_plot.clear()
                 self._show_flow_result(fr[0])
 
-    # ========================================================= Strömung
+    # ========================================================= flow
     def _build_flow_card(self):
-        """Karte „Strömung“ (nur AERO/FLUID): Fluid, Anströmung/Windkanal bzw. Fluidraum, Turbulenz."""
+        """"Flow" card (AERO/FLUID only): fluid, free stream/wind tunnel or fluid region, turbulence."""
         self.card_flow, cl = card("Strömung")
         f = QFormLayout()
         f.setHorizontalSpacing(8)
@@ -1642,7 +1642,7 @@ class MainWindow(QMainWindow):
     ADVICE_MARKS = {"warn": "⚠", "tip": "➜", "info": "•", "ok": "✓"}
 
     def _update_advice(self):
-        """Empfehlungen aus Gebiet, Netz und Ergebnis der aktuellen Studie neu bestimmen und anzeigen."""
+        """Determine and show the recommendations from domain, mesh and result of the current study anew."""
         st = self.study
         if not st.is_flow:
             return
@@ -1652,7 +1652,7 @@ class MainWindow(QMainWindow):
         r = self.flow_results.get(id(st), (None,))[0]
         try:
             self._advice = advice.recommend(st, dom, m, r, n_bodies=len(self.geo.volumes) if self.geo else 1)
-        except Exception as ex:  # noqa: BLE001 – Empfehlungen dürfen die Oberfläche nie stören
+        except Exception as ex:  # noqa: BLE001 – recommendations must never disturb the UI
             self._advice = []
             self.lbl_advice.setText(f"Empfehlungen nicht verfügbar ({ex}).")
             self.btn_advice.setVisible(False)
@@ -1723,7 +1723,7 @@ class MainWindow(QMainWindow):
             self._draw_overlays()
 
     def _flow_numbers(self):
-        """Kennzahlen der Strömung: (Re, Ma, Bezugslänge [m], Geschwindigkeit [m/s]) oder None."""
+        """Flow key figures: (Re, Ma, reference length [m], velocity [m/s]) or None."""
         st, fs = self.study, self.study.flow
         fl = fs.fluid
         if st.kind == AERO:
@@ -1742,7 +1742,7 @@ class MainWindow(QMainWindow):
             if A <= 0:
                 return None
             U = {"velocity": b.value, "volume": b.value / 60000 / A, "mass": b.value / fl.rho / A}[b.flow_spec]
-            L = (4 * A / np.pi) ** 0.5                          # hydraulischer Durchmesser (Kreis)
+            L = (4 * A / np.pi) ** 0.5                          # hydraulic diameter (circle)
         Re = fl.rho * U * L / fl.mu
         Ma = U / fl.c_sound if fl.c_sound else 0.0
         return Re, Ma, L, U
@@ -1791,8 +1791,8 @@ class MainWindow(QMainWindow):
         return json.dumps(d, sort_keys=True)
 
     def _mesh_signature(self, st) -> str:
-        """Alles, was das Strömungsnetz bestimmt: Gebiet, Netzstufe, Schichten und (über y⁺) Geschwindigkeit,
-        Fluid, Strömungsart und Einlasswerte."""
+        """Everything that determines the flow mesh: domain, mesh level, layers and (via y⁺) velocity,
+        fluid, flow type and inlet values."""
         fs = st.flow
         inl = [(b.value, b.flow_spec) for b in st.bcs if b.enabled and b.kind == "inlet"]
         return self._domain_signature(st) + json.dumps(
@@ -1832,7 +1832,7 @@ class MainWindow(QMainWindow):
                                                          if ent[0].warnings else ""))
 
     def build_domain(self, then=None):
-        """Phase 2: Strömungsgebiet aus dem CAD erzeugen (Hintergrund) und anzeigen."""
+        """Phase 2: create the flow domain from the CAD (background) and show it."""
         if self._busy():
             return
         if not self.geo:
@@ -1875,8 +1875,8 @@ class MainWindow(QMainWindow):
         self._start(job, (), done, "Erzeuge Strömungsgebiet …")
 
     def build_flow_mesh(self, then=None):
-        """Phase 3: Strömungsnetz (Tetraeder + Prismenschichten) im Hintergrund; erzeugt vorher das Gebiet,
-        falls es fehlt oder veraltet ist."""
+        """Phase 3: flow mesh (tetrahedra + prism layers) in the background; creates the domain first
+        if it is missing or outdated."""
         if self._busy():
             return
         st = self.study
@@ -1913,11 +1913,11 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _flow_mesh_view(m, dom) -> dict:
-        """Anzeigedaten: Zellen, die eine Schnittebene durch die Bauteilmitte schneiden (je Zelltyp), und die
-        Wandoberfläche. Schnittebene: Aero quer zur Strömung seitlich (Seitenansicht), Fluid senkrecht zur
-        kleinsten Ausdehnung des Gebiets."""
+        """Display data: cells cut by a section plane through the middle of the part (per cell type), and the
+        wall surface. Section plane: aero across the flow from the side (side view), fluid normal to the
+        smallest extent of the domain."""
         z = np.load(os.path.join(os.path.dirname(m.su2), "mesh_view.npz"))
-        X = z["X"].astype(float)                               # mesh_view.npz speichert mm
+        X = z["X"].astype(float)                               # mesh_view.npz stores mm
         bb = np.array(dom.body_bbox if dom.kind == AERO else dom.bbox)
         c = (bb[:3] + bb[3:]) / 2
         if dom.kind == AERO:
@@ -1937,7 +1937,7 @@ class MainWindow(QMainWindow):
         return {"X": X, "cut": cut, "wall": wall, "axis": ax, "center": c}
 
     def _draw_flow_mesh(self, pl, ent) -> list:
-        """Schnitt durch das Strömungsnetz: Prismen grün, Pyramiden orange, Tetraeder grau. Legendeneinträge."""
+        """Section through the flow mesh: prisms green, pyramids orange, tetrahedra grey. Legend entries."""
         import pyvista as pv
         m, view, _ = ent
         X = view["X"]
@@ -1961,7 +1961,7 @@ class MainWindow(QMainWindow):
         return legend
 
     def _draw_domain(self) -> list:
-        """Zeichnet das Strömungsgebiet der aktuellen Studie (falls vorhanden). Rückgabe: Legendeneinträge."""
+        """Draws the flow domain of the current study (if present). Returns: legend entries."""
         pl = self.viewer.plotter
         for name in list(pl.actors):
             if name.startswith("dom_"):
@@ -1988,7 +1988,7 @@ class MainWindow(QMainWindow):
         for g, tri in groups.items():
             base = g.rsplit("_", 1)[0] if g[-1].isdigit() else g
             if st.kind == AERO and base == "wall":
-                continue                                        # Bauteil ist schon zu sehen
+                continue                                        # the part is already visible
             col = style.DOMAIN_COLORS.get(base) or style.BC_COLORS.get(base) or (200, 200, 200)
             if st.kind == FLUID and base == "wall":
                 col, op = style.DOMAIN_COLORS["fluid"], 0.45
@@ -2004,7 +2004,7 @@ class MainWindow(QMainWindow):
             if lab and lab not in seen:
                 seen.add(lab)
                 legend.append((lab, col))
-        if st.kind == AERO:                                     # Strömungsrichtung
+        if st.kind == AERO:                                     # flow direction
             x0, y0, z0, x1, y1, z1 = dom.body_bbox
             d = np.zeros(3)
             d[dom.flow_axis] = dom.flow_sign
@@ -2020,7 +2020,7 @@ class MainWindow(QMainWindow):
                                 shape="rounded_rect")
         return legend
 
-    # ========================================================= Werkstoff
+    # ========================================================= material
     def _body_material(self) -> Material:
         v = self.cmb_body.currentData()
         return self.study.material_for(v) if v else self.study.default_material
@@ -2065,7 +2065,7 @@ class MainWindow(QMainWindow):
         self.lbl_ps_hint.setVisible(not has)
         self.btn_gcode_clear.setVisible(has)
         self.lbl_gcode.setVisible(has)
-        if has:      # langer Dateiname darf das Panel nicht verbreitern
+        if has:      # a long file name must not widen the panel
             fm = self.btn_gcode.fontMetrics()
             self.btn_gcode.setText(fm.elidedText(os.path.basename(ps.gcode), Qt.ElideMiddle, 170))
             self.btn_gcode.setToolTip(ps.gcode)
@@ -2103,7 +2103,7 @@ class MainWindow(QMainWindow):
                            pattern=self.ps_pattern.currentText(), top_layers=self.ps_top.value(),
                            bottom_layers=self.ps_bottom.value(), layer_height=self.ps_layer.value(),
                            gcode=self.study.printing.gcode)
-        for st in self.studies:      # gilt fuer das Bauteil, also alle Studien
+        for st in self.studies:      # applies to the part, i.e. all studies
             st.printing = replace(ps)
         self.log(f"Druckeinstellungen: {ps.describe()}")
 
@@ -2119,7 +2119,7 @@ class MainWindow(QMainWindow):
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
                 tp = gcode.load(path)
-            except Exception as ex:      # noqa: BLE001 – Meldung an den Nutzer
+            except Exception as ex:      # noqa: BLE001 – message to the user
                 QApplication.restoreOverrideCursor()
                 QMessageBox.warning(self, "G-Code", f"G-Code kann nicht verwendet werden:\n{ex}")
                 return
@@ -2132,14 +2132,14 @@ class MainWindow(QMainWindow):
     def _on_build_axis(self, i):
         if self._updating:
             return
-        for st in self.studies:      # gilt fuer das Bauteil, also alle Studien
+        for st in self.studies:      # applies to the part, i.e. all studies
             st.build_axis = i
         self.log(f"Druckrichtung: {'XYZ'[i]}")
         self._draw_build_arrow()
 
     def _assign_material(self, m: Material):
         v = self.cmb_body.currentData()
-        for st in self.studies:   # Werkstoff gilt fuer alle Studien
+        for st in self.studies:   # the material applies to all studies
             if v:
                 st.materials[v] = m
             else:
@@ -2162,7 +2162,7 @@ class MainWindow(QMainWindow):
         self._assign_material(replace(m, **{key: val, "name": name}))
         self._refresh_material()
 
-    # ================================================= Randbedingungen
+    # ================================================= boundary conditions
     def _refresh_bc_list(self, select=None):
         self._updating = True
         self.lst_bc.clear()
@@ -2272,7 +2272,7 @@ class MainWindow(QMainWindow):
             return
         self._build_bc_editor(self._current_bc())
         if self._current_bc() is not None and self.viewer.mode == "result":
-            self._show_geometry(reset_camera=False)     # Randbedingungen werden an der Geometrie bearbeitet
+            self._show_geometry(reset_camera=False)     # boundary conditions are edited on the geometry
         self._update_face_colors()
 
     def _build_bc_editor(self, b: BC | None):
@@ -2534,7 +2534,7 @@ class MainWindow(QMainWindow):
             self.bc_form.addRow(hint("Ebene Bauteilfläche, die auf einer Symmetrieebene liegt (Halbmodell). "
                                      "Kräfte und Durchfluss gelten dann für die Hälfte."))
 
-    # ============================================================ Auswahl
+    # ============================================================ selection
     def _refresh_bolt_buttons(self, b: BC):
         for bt, txt, fl in zip(getattr(self, "_bolt_btns", []), ("Kopfseite", "Mutterseite"), (b.faces, b.faces2)):
             try:
@@ -2605,7 +2605,7 @@ class MainWindow(QMainWindow):
         self._update_face_colors()
 
     def _bc_face_colors(self, cur=None, selection=True) -> dict:
-        """Flaeche -> Farbe der Randbedingung (markierte kraeftig, uebrige gedaempft)."""
+        """Face -> colour of the boundary condition (selected ones strong, others dimmed)."""
         colors = {}
 
         def mix(c):
@@ -2636,9 +2636,9 @@ class MainWindow(QMainWindow):
         self.viewer.set_face_colors(self._bc_face_colors(self._current_bc()))
         self._draw_overlays()
 
-    # ------------------------------------------------- Symbole + Legende
+    # ------------------------------------------------- symbols + legend
     def _surface(self):
-        """Aktuelle Oberflaeche: (Punkte, {Flaeche: Dreiecke (n,3)})."""
+        """Current surface: (points, {face: triangles (n,3)})."""
         if self.mesh is not None:
             return self.mesh.nodes, {f: t[:, :3] for f, t in self.mesh.face_tris.items()}
         if self.preview is not None:
@@ -2665,7 +2665,7 @@ class MainWindow(QMainWindow):
         return u[cnt == 1]
 
     def _overlay_items(self, cur=None):
-        """Symbole der Randbedingungen: ([(name, mesh, kwargs)], [(name, punkte, texte)], legende)."""
+        """Symbols of the boundary conditions: ([(name, mesh, kwargs)], [(name, points, texts)], legend)."""
         import pyvista as pv
         items, labels, legend = [], [], {}
         if not self.geo:
@@ -2733,7 +2733,7 @@ class MainWindow(QMainWindow):
         return items, labels, list(legend.items())
 
     def _draw_overlays(self):
-        """Kraftpfeile, Schrauben, Schweissnaehte und Farblegende im Geometrie-Modus."""
+        """Force arrows, bolts, welds and colour legend in geometry mode."""
         pl = self.viewer.plotter
         for name in list(pl.actors):
             if name.startswith(("ov_", "dom_")):
@@ -2756,7 +2756,7 @@ class MainWindow(QMainWindow):
         pl.render()
 
     def _report_setup(self) -> dict:
-        """Szene der Ausgangslage fuer den PDF-Bericht (ohne Auswahl-Hervorhebung)."""
+        """Scene of the initial situation for the PDF report (without selection highlight)."""
         if self.mesh is not None:
             pts, tris = self.mesh.nodes, {f: tri6_to_tri3(t) for f, t in self.mesh.face_tris.items()}
         else:
@@ -2780,7 +2780,7 @@ class MainWindow(QMainWindow):
         self._draw_build_arrow()
 
     def _draw_build_arrow(self):
-        """Gruener Pfeil fuer die Druckrichtung (nur bei 3D-Druck-Werkstoff)."""
+        """Green arrow for the print direction (only for 3D-print materials)."""
         pl = self.viewer.plotter
         pl.remove_actor("build", render=False)
         pl.remove_actor("build_label", render=False)
@@ -2800,7 +2800,7 @@ class MainWindow(QMainWindow):
                                 show_points=False, always_visible=True, name="build_label", shape="rounded_rect")
         pl.render()
 
-    # ============================================================ Netz
+    # ============================================================ mesh
     def _mesh_size(self):
         if self.chk_auto.isChecked() and self.geo:
             div = (12, 25, 45, 80)[self.sp_fine.currentIndex()]
@@ -2849,7 +2849,7 @@ class MainWindow(QMainWindow):
                 then()
         self._start(job, (size, curv), done, "Vernetze …")
 
-    # ============================================================ Rechnen
+    # ============================================================ solving
     def _check_study(self) -> str | None:
         st = self.study
         act = [b for b in st.bcs if b.enabled]
@@ -2926,7 +2926,7 @@ class MainWindow(QMainWindow):
 
         def done(r: Result):
             self.results[id(st)] = r
-            if getattr(st, "printing", None) and st.printing.gcode:   # Druckrichtung kam aus dem G-Code
+            if getattr(st, "printing", None) and st.printing.gcode:   # the print direction came from the G-code
                 for s2 in self.studies:
                     s2.build_axis = st.build_axis
                 self._refresh_material()
@@ -2936,10 +2936,10 @@ class MainWindow(QMainWindow):
                 self._fill_result_ui(r, fresh=True)
         self._start(job, (self.fe, st, thermal), done, "Rechne …")
 
-    # ================================================== Strömung rechnen
+    # ================================================== solve flow
     def _check_flow_solver(self, st) -> bool:
-        """OpenFOAM gewählt, aber nicht installiert -> anbieten. Austritt ins Freie ohne OpenFOAM -> einmal
-        empfehlen. False: nicht rechnen."""
+        """OpenFOAM chosen but not installed -> offer it. Discharge into open space without OpenFOAM -> recommend once.
+        False: do not solve."""
         from ..cfd import openfoam
         from . import addons_ui
         fs = st.flow
@@ -2958,7 +2958,7 @@ class MainWindow(QMainWindow):
         return True
 
     def run_flow(self):
-        """Phase 4: SU2 im Hintergrund auf dem aktuellen Strömungsnetz; Fortschritt im Reiter „Verlauf“."""
+        """Phase 4: SU2 in the background on the current flow mesh; progress in the "History" tab."""
         if self._busy():
             return
         st = self.study
@@ -2979,12 +2979,12 @@ class MainWindow(QMainWindow):
             r = cfd_run.solve(st, dom, fmesh, log=log, stop=lambda: self._stop_flow,
                               progress=lambda it, res, cd: w.progress.emit((it, res, cd)))
             ff = None
-            try:                                       # Felder für die 3D-Anzeige (Phase 5)
+            try:                                       # fields for the 3D display (phase 5)
                 from ..cfd import fields as cfd_fields
                 ff = cfd_fields.load(r.case_dir, os.path.dirname(fmesh.su2), st.kind, st.flow.fluid.rho,
                                      st.flow.fluid.mu, r.q_ref, dom)
                 ff.grid()
-            except Exception as ex:  # noqa: BLE001 – ohne Feld bleiben Kennwerte und Bewertung
+            except Exception as ex:  # noqa: BLE001 – without fields key figures and assessment remain
                 log(f"Ergebnisfelder nicht verfügbar: {ex}")
             return r, ff
 
@@ -3012,7 +3012,7 @@ class MainWindow(QMainWindow):
 
     def _on_flow_progress(self, d):
         it, res, cd = d
-        if it <= self._conv_last:                    # neue Regelrunde (Restart): Zählung fortsetzen
+        if it <= self._conv_last:                    # new control round (restart): continue counting
             self._conv_off += self._conv_last + 1
         self._conv_last = it
         self.conv_plot.add(it + self._conv_off, res, cd)
@@ -3036,13 +3036,13 @@ class MainWindow(QMainWindow):
         self.right_tabs.setCurrentIndex(0)
         self._fill_flow_result_ui(r)
 
-    # ------------------------------------------------- Strömungsergebnis im 3D-Fenster (Phase 5)
+    # ------------------------------------------------- flow result in the 3D view (phase 5)
     def _result_groups(self, flow: bool):
         for w in (self.grp_fem_dar, self._sep_fem_dar, self.grp_fem_anim, self._sep_fem_anim):
             w.setVisible(not flow)
         self.grp_flow.setVisible(flow)
         self._sep_flow.setVisible(flow)
-        self.btn_pdf.setEnabled(not flow)                  # Strömungs-PDF folgt in Phase 8
+        self.btn_pdf.setEnabled(not flow)                  # flow PDF follows in phase 8
         self.btn_csv.setEnabled(not flow)
 
     def _fill_flow_result_ui(self, r):
@@ -3066,7 +3066,7 @@ class MainWindow(QMainWindow):
         self.cmb_field.setCurrentIndex(i if i >= 0 else max(0, self.cmb_field.findData(default)))
         self.cmb_field.blockSignals(False)
         self.cmb_mode.hide()
-        if getattr(ff, "_ui_init", False) is False:     # erste Anzeige: Vorgabeschnitt, Stromlinien an
+        if getattr(ff, "_ui_init", False) is False:     # first display: default section, streamlines on
             ax, pos = cfd_fields.cut_default(ff)
             self.cmb_cut.blockSignals(True)
             self.cmb_cut.setCurrentIndex(ax + 1)
@@ -3084,7 +3084,7 @@ class MainWindow(QMainWindow):
         self._show_flow_field(reset_camera=True)
 
     def _flow_probe_text(self, ff, name, actor, pos):
-        """Wert unter dem Mauszeiger: auf der Schnittebene interpoliert, an der Wand am nächsten Wandknoten."""
+        """Value under the mouse pointer: interpolated on the section plane, at the wall from the nearest wall node."""
         inf = ff.info(name)
         if inf is None:
             return None
@@ -3131,8 +3131,8 @@ class MainWindow(QMainWindow):
         self._show_result()
 
     def _show_flow_field(self, reset_camera=False):
-        """Strömungsergebnis zeichnen: Bauteilwand (Wandfelder farbig, sonst grau; Fluid durchsichtig),
-        Schnittebene und Stromlinien mit dem gewählten Feld."""
+        """Draw the flow result: part wall (wall fields coloured, otherwise grey; fluid transparent),
+        section plane and streamlines with the chosen field."""
         import pyvista as pv
         ff = self.flow_fields.get(id(self.study))
         name = self.cmb_field.currentData()
@@ -3149,11 +3149,11 @@ class MainWindow(QMainWindow):
             pass
         self.viewer.set_legend(None)
         self.viewer.mode = "result"
-        self.viewer._result = None                     # FEM-Antasten aus
+        self.viewer._result = None                     # FEM probing off
         self.viewer.flow_probe = lambda act, pos, ff=ff, name=name: self._flow_probe_text(ff, name, act, pos)
         aero = ff.kind == AERO
         edges = self.chk_fedges.isChecked()
-        parts = []                                     # (Objekt, farbig?)
+        parts = []                                     # (object, coloured?)
         wall = pv.PolyData(ff.X, np.hstack([np.full((len(ff.wall), 1), 3), ff.wall]).ravel()) \
             if ff.wall is not None and len(ff.wall) else None
         wall_col = inf.where in ("wall", "both") and (aero or inf.where == "wall")
@@ -3188,7 +3188,7 @@ class MainWindow(QMainWindow):
                 ff._stream_failed = st_lines is None
             if st_lines is not None and inf.where != "wall":
                 st_lines.point_data["value"] = st_lines.point_data[name]
-        # Farbbereich über alles, was farbig gezeigt wird
+        # colour range over everything shown in colour
         vals = []
         if wall is not None and wall_col:
             vals.append(ff.values[name][np.unique(ff.wall)])
@@ -3231,9 +3231,9 @@ class MainWindow(QMainWindow):
             else:
                 pl.add_mesh(st_lines, color=style.STREAM, line_width=1.5, opacity=0.7, name="flow_stream",
                             lighting=False, pickable=False)
-        if not shown_bar:                              # z. B. Wandfeld bei Fluid ohne Wand
+        if not shown_bar:                              # e.g. wall field for fluid without wall
             colored(wall if wall is not None else sl, "flow_wall")
-        # Zeitleiste: Teilchen wandern entlang der Stromlinien (Zeit aus der Integration, mm / (m/s) = ms)
+        # timeline: particles move along the streamlines (time from the integration, mm / (m/s) = ms)
         f0 = self.viewer.frame if self.viewer._particles is not None else 0.0
         self.viewer.set_particles(st_lines)
         self.timeline.setEnabled(self.viewer.can_animate())
@@ -3244,7 +3244,7 @@ class MainWindow(QMainWindow):
         if ax is not None and inf.where != "wall":
             title += f"\nSchnitt {'XYZ'[ax]} = {pos:.4g} mm"
         pl.add_text(tr(title), position="upper_right", font_size=11, color=style.VIEW_TEXT, name="title")
-        if reset_camera:                               # Blick senkrecht auf den Schnitt (sonst verdeckt er das Bauteil)
+        if reset_camera:                               # look normal to the section (otherwise it hides the part)
             self.viewer.view({0: "right", 1: "front", 2: "top"}.get(ax, "iso") if ax is not None else "iso")
             self._fit()
         else:
@@ -3253,7 +3253,7 @@ class MainWindow(QMainWindow):
         if self.btn_anim.isChecked() and self.viewer.can_animate():
             self.viewer.start_animation()
 
-    # ========================================================= Ergebnisse
+    # ========================================================= results
     def _fill_result_ui(self, r: Result, fresh=False):
         self._result_groups(False)
         self.resultbar.setEnabled(True)
@@ -3281,7 +3281,7 @@ class MainWindow(QMainWindow):
         self.cmb_field.blockSignals(False)
         self.cmb_mode.blockSignals(False)
         self._updating = False
-        # Tabelle
+        # table
         rows = list(r.summary.items())
         if r.kind == MODAL and r.eff_mass is not None:
             rows.append(("", ""))
@@ -3314,11 +3314,11 @@ class MainWindow(QMainWindow):
         self.tbl_summary.resizeRowsToContents()
         self.viewer.prepare_result(r.mesh.nodes, r.mesh.face_tris)
         self._show_result(reset_camera=False)
-        # Bewertung in Klartext
+        # plain-language assessment
         try:
             self.assessment = interpret.assess(r, self.study, self.geo.diagonal if self.geo else 1.0,
                                                self._bc_nodes(r))
-        except Exception as ex:  # noqa: BLE001  - Bewertung darf die Anzeige nie blockieren
+        except Exception as ex:  # noqa: BLE001  - the assessment must never block the display
             self.assessment = None
             self.log(f"Bewertung nicht möglich: {ex}")
         self._show_assessment(self.assessment)
@@ -3365,7 +3365,7 @@ class MainWindow(QMainWindow):
         self._load_cap = 1.0
         sfk = "Sicherheitsfaktor gesamt" if "Sicherheitsfaktor gesamt" in r.fields else "Sicherheitsfaktor"
         sf_min = np.inf
-        if r.kind == STATIC and sfk in r.fields:     # wie die Bewertung: ohne einzelne Ausreißer-Knoten
+        if r.kind == STATIC and sfk in r.fields:     # like the assessment: without isolated outlier nodes
             sf_all = r.fields[sfk]
             keep = np.ones(len(sf_all), dtype=bool)
             keep[interpret.peak_outliers(r.mesh, sf_all)] = False
@@ -3373,7 +3373,7 @@ class MainWindow(QMainWindow):
         steps = None
         if nl and r.steps and scale:
             lam_end = 1.0
-            if scale == 1.0 and r.fail:          # große Verformung: berechneter Zustand beim Versagen
+            if scale == 1.0 and r.fail:          # large deformation: computed state at failure
                 lam_end = r.fail["lam"]
                 vals = r.fail["fields"].get(name, vals)
                 disp = r.fail["fields"]["Verschiebung"]
@@ -3383,14 +3383,14 @@ class MainWindow(QMainWindow):
             Us = [U for l, U in r.steps if l < lam_end - 1e-9] + [disp]
             steps = (np.array(lams) / lam_end, Us)
         elif r.kind == STATIC and scale == 1.0 and sf_min < 1.0:
-            # 1:1 zeigt die wirkliche Form: bei Überlast nur bis zur Last, bei der das Teil rechnerisch versagt
+            # 1:1 shows the real shape: on overload only up to the load at which the part fails by calculation
             self._load_cap = max(sf_min, 1e-6)
             disp = disp * self._load_cap
             mx *= self._load_cap
             note = f"Überlast: gezeigt im Moment des Versagens\n({100 * self._load_cap:.0f} % der Last)."
         if r.kind == STATIC and not (nl and scale == 1.0) and scale and self.cmb_scale.currentIndex() != 0 \
                 and scale * mx > 0.1 * diag:
-            # lineare Rechnung verschiebt geradlinig statt auf einem Bogen: große Verschiebungen "dehnen" das Teil
+            # a linear analysis displaces in straight lines instead of on an arc: large displacements "stretch" the part
             rel = 100 * mx / diag
             if scale == 1.0:
                 txt = (f"Lineare Rechnung: Verformung {rel:.0f} % der Bauteilgröße.\n"
@@ -3403,12 +3403,12 @@ class MainWindow(QMainWindow):
         if r.kind == MODAL:
             title += f"\nMode {self.cmb_mode.currentIndex() + 1}: {r.frequencies[self.cmb_mode.currentIndex()]:.4g} Hz"
         clim, cmap = None, None
-        # linear-elastisch: alle Felder wachsen proportional zur Last, der Sicherheitsfaktor mit 1/Last
+        # linear elastic: all fields grow in proportion to the load, the safety factor with 1/load
         scaling = "linear" if r.kind == STATIC and name != "Temperaturdifferenz" and not nl else "none"
         if self._load_cap < 1.0 and not nl:
             vals = vals / self._load_cap if "Sicherheitsfaktor" in name else \
                 vals * self._load_cap if scaling == "linear" else vals
-        if "Sicherheitsfaktor" in name:       # rot = kritisch, Skala bis 10 begrenzt
+        if "Sicherheitsfaktor" in name:       # red = critical, scale limited to 10
             clim = (0.0, float(min(max(vals.max(), 1.0), 10.0)))
             cmap = style.COLORMAP.reversed()
             scaling = "inverse" if r.kind == STATIC else "none"
@@ -3425,7 +3425,7 @@ class MainWindow(QMainWindow):
             self.viewer.start_animation()
 
     def _draw_result_connectors(self, r: Result):
-        """Schrauben und Naehte im Ergebnis: Farbe nach Sicherheitsfaktor, Beschriftung."""
+        """Bolts and welds in the result: colour by safety factor, labels."""
         if not r.connectors:
             return
         import pyvista as pv
@@ -3443,7 +3443,7 @@ class MainWindow(QMainWindow):
                                             height=Lb + 2 * rr), color=col, name=f"rc_{i}")
                 pts.append(c["b"])
             else:
-                seg = c["lines"]                            # (n,3,3) Polylinien
+                seg = c["lines"]                            # (n,3,3) polylines
                 n = seg.shape[0]
                 P = seg.reshape(-1, 3)
                 lines = np.hstack([np.full((n, 1), 3), np.arange(3 * n).reshape(n, 3)]).ravel()
@@ -3511,7 +3511,7 @@ class MainWindow(QMainWindow):
         if not p:
             return
         import pyvista as pv
-        from vtkmodules.vtkCommonDataModel import VTK_QUADRATIC_TETRA   # nicht „import vtk“: lädt alle VTK-Module
+        from vtkmodules.vtkCommonDataModel import VTK_QUADRATIC_TETRA   # not "import vtk": loads all VTK modules
         m = r.mesh
         cells = np.hstack([np.full((m.n_elements, 1), 10), m.tets[:, [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]]]).ravel()
         grid = pv.UnstructuredGrid(cells, np.full(m.n_elements, VTK_QUADRATIC_TETRA, dtype=np.uint8), m.nodes)
@@ -3544,7 +3544,7 @@ class MainWindow(QMainWindow):
                 self._update_restart = False
                 return
             self.worker.terminate()
-        if getattr(self, "_update_src", None):           # geladenes Update beim Beenden einspielen
+        if getattr(self, "_update_src", None):           # apply a downloaded update on exit
             from .. import updater
             try:
                 updater.launch_install(self._update_src, restart=getattr(self, "_update_restart", False))
@@ -3555,7 +3555,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ Updates
     def _check_update(self, manual=False):
-        """Neuestes Release prüfen; in der EXE im Hintergrund laden und entpacken, dann Knopf „neu starten“."""
+        """Check the newest release; in the EXE download and unpack in the background, then the button "restart"."""
         from .. import updater
         if getattr(self, "_upd_worker", None) and self._upd_worker.isRunning():
             return
@@ -3565,7 +3565,7 @@ class MainWindow(QMainWindow):
             return
         ok, why = updater.can_install()
         if manual and not ok and not updater.frozen():
-            why = ""                                    # Quellcode: nur prüfen
+            why = ""                                    # source: check only
         holder = {}
 
         def job(log):

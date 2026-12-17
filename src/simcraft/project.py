@@ -1,7 +1,7 @@
-"""Projektdatei .simcraft: ZIP-Container mit project.json und eingebettetem CAD-Modell.
+"""Project file .simcraft: ZIP container with project.json and the embedded CAD model.
 
-Damit ist ein Projekt eine einzige Datei, die sich weitergeben laesst. Alte
-FEMSim-Projekte (.femsim, reines JSON mit verlinktem CAD) werden weiter gelesen.
+This makes a project a single file that can be passed on. Old
+FEMSim projects (.femsim, plain JSON with linked CAD) are still read.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ def _cache_dir() -> str:
 
 
 def save(path: str, data: dict, cad_path: str, extra: dict[str, str] | None = None):
-    """data: JSON-faehiges Projekt. Das CAD wird mit in die Datei gepackt.
-    extra: weitere Dateien {Name im Archiv: Pfad} (z. B. Strömungsergebnisse unter flow/<Studie>/)."""
+    """data: JSON-serialisable project. The CAD is packed into the file.
+    extra: further files {name in the archive: path} (e.g. flow results under flow/<study>/)."""
     data = dict(data, format=FORMAT, cad_name=os.path.basename(cad_path) if cad_path else "")
     tmp = path + ".tmp"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
@@ -33,11 +33,11 @@ def save(path: str, data: dict, cad_path: str, extra: dict[str, str] | None = No
         for arc, src in (extra or {}).items():
             if os.path.isfile(src):
                 z.write(src, arc)
-    os.replace(tmp, path)          # erst nach vollstaendigem Schreiben ersetzen
+    os.replace(tmp, path)          # replace only after writing completely
 
 
 def extract(path: str, prefix: str, out_dir: str) -> list[str]:
-    """Packt alle Dateien unter `prefix` (z. B. "flow/0/") nach out_dir aus. -> relative Namen."""
+    """Unpacks all files below `prefix` (e.g. "flow/0/") to out_dir. -> relative names."""
     if not zipfile.is_zipfile(path):
         return []
     out = []
@@ -58,8 +58,8 @@ def extract(path: str, prefix: str, out_dir: str) -> list[str]:
 
 
 def load(path: str) -> tuple[dict, str]:
-    """-> (Projektdaten, Pfad zu einer lesbaren CAD-Datei oder "")."""
-    if not zipfile.is_zipfile(path):               # FEMSim 0.1/0.2: JSON, CAD verlinkt
+    """-> (project data, path to a readable CAD file or "")."""
+    if not zipfile.is_zipfile(path):               # FEMSim 0.1/0.2: JSON, CAD linked
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         cad = d.get("cad_path", "")
@@ -73,7 +73,7 @@ def load(path: str) -> tuple[dict, str]:
         if not names:
             return d, d.get("cad_path", "") if os.path.isfile(d.get("cad_path", "")) else ""
         blob = z.read(names[0])
-    # eingebettetes CAD in einen Cache-Ordner auspacken (Inhalt-Hash -> keine Doppelten)
+    # unpack the embedded CAD into a cache folder (content hash -> no duplicates)
     h = hashlib.sha1(blob).hexdigest()[:16]
     out_dir = os.path.join(_cache_dir(), h)
     os.makedirs(out_dir, exist_ok=True)
@@ -85,7 +85,7 @@ def load(path: str) -> tuple[dict, str]:
 
 
 def register_file_type(exe: str, icon: str) -> None:
-    """Verknuepft .simcraft fuer den aktuellen Benutzer mit SimCraft (HKCU, ohne Adminrechte)."""
+    """Associates .simcraft with SimCraft for the current user (HKCU, no admin rights)."""
     import winreg
     base = r"Software\Classes"
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{base}\{EXT}") as k:
@@ -95,4 +95,4 @@ def register_file_type(exe: str, icon: str) -> None:
         winreg.SetValue(k, "DefaultIcon", winreg.REG_SZ, f'"{icon}"')
         winreg.SetValue(k, r"shell\open\command", winreg.REG_SZ, f'"{exe}" "%1"')
     import ctypes
-    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)   # Explorer-Icons auffrischen
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)   # refresh Explorer icons

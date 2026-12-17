@@ -82,7 +82,7 @@ def load(path: str) -> None:
     for k, v in d.items():
         if not v or k.startswith("_"):
             continue
-        frag = k[:1] in ", ·"                 # Bruchstück eines zusammengesetzten Textes (", außen {} mm")
+        frag = k[:1] in ", ·"                 # fragment of a composed text (", außen {} mm")
         k, v = k.strip(" ,·"), v.strip(" ,·")
         _lower.setdefault(k.lower(), v)
         if "{}" in k:
@@ -174,11 +174,12 @@ def _translate(s: str, depth: int):
     r = _whole(s, depth)
     if r is not None or depth >= 5:
         return r
+    best, best_left = None, None
     for rx in (_HARD, _SENT, _COMMA):                     # composed text: longest translatable runs of pieces
         parts = rx.split(s)                       # [text, sep, text, sep, ..., text]
         if len(parts) < 3:
             continue
-        out, i, changed = [], 0, False
+        out, i, changed, left = [], 0, False, 0
         while i < len(parts):
             hit = None
             for j in range(len(parts) - 1, i - 1, -2):
@@ -196,12 +197,15 @@ def _translate(s: str, depth: int):
             else:
                 j = i
                 out.append(parts[i])
+                left += len(parts[i])
             if j + 1 < len(parts):
                 out.append(parts[j + 1])
             i = j + 2
-        if changed:
-            return "".join(out)
-    return None
+        if changed and (best_left is None or left < best_left):   # the split that leaves least German
+            best, best_left = "".join(out), left
+            if not left:
+                break
+    return best
 
 
 def num(x, spec=".3g") -> str:
@@ -263,7 +267,7 @@ def install_qt() -> None:
         patch(cls, "addAction")
     patch(W.QFormLayout, "addRow", {0})
     patch(W.QFormLayout, "insertRow", {1})
-    from PySide6.QtCore import QLocale        # Zahlen mit Dezimalpunkt, ohne Tausendertrennung
+    from PySide6.QtCore import QLocale        # numbers with decimal point, without thousands separator
     loc = QLocale(QLocale.English, QLocale.UnitedStates)
     loc.setNumberOptions(QLocale.OmitGroupSeparator)
     QLocale.setDefault(loc)

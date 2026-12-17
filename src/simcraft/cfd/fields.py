@@ -1,13 +1,13 @@
-"""Strömungsergebnis als Felder für die Anzeige (Phase 5).
+"""Flow result as fields for the display (phase 5).
 
-Quelle: `…\\solve\\restart.csv` (Knotenwerte von SU2 in m, Reihenfolge nach PointID = Netzknoten) und
-`mesh_view.npz` (Knoten in mm, Zellen, Randdreiecke je Marker). Alles in mm für das 3D-Fenster, Werte in SI.
+Source: `…\\solve\\restart.csv` (nodal values from SU2 in m, order by PointID = mesh node) and
+`mesh_view.npz` (nodes in mm, cells, boundary triangles per marker). Everything in mm for the 3D view, values in SI.
 
-Wandschubspannung und y⁺ rechnet SimCraft selbst aus der ersten Prismenschicht: Jeder Wandknoten hat in seinem
-Prisma genau einen Nachbarn in der ersten Schicht (Kante Wand → Schicht 1). Dort ist u_Wand = 0, also
-τ_w = μ |u_t| / d  und  y⁺ = d · √(τ_w/ρ) / ν  (d = Abstand des Nachbarknotens zur Wand). Das ist der Wert, den
-auch SU2 für die erste Zelle ansetzt, und genau die Größe, an der die Schichtauslegung (y⁺ ≈ 1) gemessen wird.
-Wandknoten ohne Schicht (Schichten ausgelaufen) bekommen NaN.
+SimCraft computes wall shear stress and y⁺ itself from the prism layers: every wall node has exactly one neighbour in
+the first layer in its prism (edge wall → layer 1). There u_wall = 0, so
+τ_w = μ |u_t| / d  and  y⁺ = d · √(τ_w/ρ) / ν  (d = distance of the neighbour node to the wall). This is the value
+SU2 also uses for the first cell, and exactly the quantity by which the layer design (y⁺ ≈ 1) is measured.
+Wall nodes without layers (layers faded out) get NaN.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ VTK = {"tets": 10, "prisms": 13, "pyramids": 14}
 class FieldInfo:
     name: str
     unit: str
-    where: str            # "vol" (Schnitt, Stromlinien), "wall" (Bauteiloberfläche), "both"
+    where: str            # "vol" (section, streamlines), "wall" (part surface), "both"
     diverging: bool = False
 
     @property
@@ -35,7 +35,7 @@ class FieldInfo:
 
     @property
     def plot_title(self) -> str:
-        """Titel für das 3D-Fenster (VTK-Schrift kennt weder |, ⁺ noch ²)."""
+        """Title for the 3D view (the VTK font knows neither |, ⁺ nor ²)."""
         t = self.title.replace(" |v|", "").replace("⁺", "+").replace("²", "^2")
         return t
 
@@ -43,14 +43,14 @@ class FieldInfo:
 @dataclass
 class FlowField:
     kind: str
-    X: np.ndarray                                    # Knoten [mm]
-    values: dict = field(default_factory=dict)       # Name -> Knotenwerte (len N)
+    X: np.ndarray                                    # nodes [mm]
+    values: dict = field(default_factory=dict)       # name -> nodal values (len N)
     infos: list = field(default_factory=list)        # FieldInfo in Anzeigereihenfolge
-    U: np.ndarray | None = None                      # Geschwindigkeit [m/s] (N, 3)
-    wall: np.ndarray | None = None                   # Wanddreiecke (Bauteil)
-    openings: dict = field(default_factory=dict)     # Marker -> Dreiecke (inlet_*, outlet_*, inlet …)
-    cells: dict = field(default_factory=dict)        # tets/prisms/pyramids -> Knotenlisten
-    bbox: tuple = ()                                 # Gebiet [mm]
+    U: np.ndarray | None = None                      # velocity [m/s] (N, 3)
+    wall: np.ndarray | None = None                   # wall triangles (part)
+    openings: dict = field(default_factory=dict)     # marker -> triangles (inlet_*, outlet_*, inlet …)
+    cells: dict = field(default_factory=dict)        # tets/prisms/pyramids -> node lists
+    bbox: tuple = ()                                 # domain [mm]
     body_bbox: tuple = ()
     flow_axis: int = 0
     flow_sign: int = 1
@@ -61,7 +61,7 @@ class FlowField:
         return next((i for i in self.infos if i.name == name), None)
 
     def grid(self):
-        """Volumennetz (pyvista) mit allen Feldern und dem Vektor „U“; einmal gebaut, dann zwischengespeichert."""
+        """Volume mesh (pyvista) with all fields and the vector "U"; built once, then cached."""
         if self._grid is None:
             import pyvista as pv
             cells, types = [], []
@@ -85,7 +85,7 @@ class FlowField:
 
 
 def wall_shear(X_m: np.ndarray, U: np.ndarray, wall_nodes: np.ndarray, prisms: np.ndarray, mu: float, rho: float):
-    """τ_w [Pa] und y⁺ je Knoten (NaN außerhalb der Wand / ohne Schicht). X_m in m."""
+    """τ_w [Pa] and y⁺ per node (NaN off the wall / without layer). X_m in m."""
     n = len(X_m)
     tau = np.full(n, np.nan)
     yp = np.full(n, np.nan)
@@ -93,8 +93,8 @@ def wall_shear(X_m: np.ndarray, U: np.ndarray, wall_nodes: np.ndarray, prisms: n
         return tau, yp
     is_wall = np.zeros(n, bool)
     is_wall[wall_nodes] = True
-    a = np.concatenate([prisms[:, i] for i in range(3)])            # Unterseite
-    b = np.concatenate([prisms[:, i + 3] for i in range(3)])        # gegenüber in der nächsten Schicht
+    a = np.concatenate([prisms[:, i] for i in range(3)])            # underside
+    b = np.concatenate([prisms[:, i + 3] for i in range(3)])        # opposite in the next layer
     w = np.concatenate([a, b])
     o = np.concatenate([b, a])
     keep = is_wall[w] & ~is_wall[o] & (w != o)
@@ -112,16 +112,16 @@ def wall_shear(X_m: np.ndarray, U: np.ndarray, wall_nodes: np.ndarray, prisms: n
     def tangential(u):
         return u - (u * nrm).sum(axis=1)[:, None] * nrm
     ut1 = tangential(U[o])
-    g = ut1 / d[:, None]                                       # 1. Ordnung: u_t / d
-    # 2. Ordnung mit dem Knoten der zweiten Schicht (o2): u_t(y) ≈ a y + b y² durch (d1, u1), (d2, u2)
-    # -> du/dy(0) = (u1 d2² − u2 d1²) / (d1 d2 (d2 − d1)). Laminares Rohr: 1. Ordnung 1,75 % zu klein.
+    g = ut1 / d[:, None]                                       # 1st order: u_t / d
+    # 2nd order with the node of the second layer (o2): u_t(y) ≈ a y + b y² through (d1, u1), (d2, u2)
+    # -> du/dy(0) = (u1 d2² − u2 d1²) / (d1 d2 (d2 − d1)). Laminar pipe: 1st order 1.75 % too small.
     src = np.concatenate([a, b])
     dst = np.concatenate([b, a])
     pair = np.unique(np.c_[src, dst], axis=0)
     starts = np.searchsorted(pair[:, 0], o)
     ends = np.searchsorted(pair[:, 0], o, side="right")
     o2 = np.full(len(o), -1)
-    for k in range(3):                                         # höchstens 2 Partner je Knoten im Stapel
+    for k in range(3):                                         # at most 2 partners per node in the stack
         j = starts + k
         valid = j < ends
         cand = np.where(valid, pair[np.minimum(j, len(pair) - 1), 1], -1)
@@ -145,9 +145,9 @@ def wall_shear(X_m: np.ndarray, U: np.ndarray, wall_nodes: np.ndarray, prisms: n
 
 
 def load(case_dir: str, mesh_dir: str, kind: str, rho: float, mu: float, q_ref: float, dom=None) -> FlowField:
-    """Liest Ergebnis und Netz. q_ref: Staudruck [Pa] (Aero, für c_p)."""
+    """Reads result and mesh. q_ref: dynamic pressure [Pa] (aero, for c_p)."""
     z = np.load(os.path.join(mesh_dir, "mesh_view.npz"))
-    X_m = z["X"].astype(float) * 1e-3                 # mesh_view.npz speichert mm
+    X_m = z["X"].astype(float) * 1e-3                 # mesh_view.npz stores mm
     rs = su2.read_csv(os.path.join(case_dir, "restart.csv"))
     if len(rs["PointID"]) != len(X_m):
         raise RuntimeError("Ergebnis passt nicht zum Netz (Knotenzahl) – bitte neu rechnen.")
@@ -189,10 +189,10 @@ def load(case_dir: str, mesh_dir: str, kind: str, rho: float, mu: float, q_ref: 
     return ff
 
 
-# ------------------------------------------------------------------ Anzeige-Geometrie
+# ------------------------------------------------------------------ display geometry
 def cut_default(ff: FlowField) -> tuple[int, float]:
-    """Vorgabe für die Schnittebene: Achse (Normale) und Lage [mm]. Aero: Seitenansicht durch die Bauteilmitte,
-    Fluid: senkrecht zur kleinsten Ausdehnung des Gebiets."""
+    """Default for the section plane: axis (normal) and position [mm]. Aero: side view through the middle of the part,
+    fluid: normal to the smallest extent of the domain."""
     if ff.kind == AERO:
         ax = 0 if ff.flow_axis == 1 else 1
         bb = np.array(ff.body_bbox)
@@ -203,7 +203,7 @@ def cut_default(ff: FlowField) -> tuple[int, float]:
 
 
 def cut_range(ff: FlowField, ax: int) -> tuple[float, float]:
-    """Sinnvoller Bereich der Schnittebene: Fluid ganzes Gebiet, Aero Bauteil ± 0,5 L (sonst leerer Kanal)."""
+    """Sensible range of the section plane: fluid the whole domain, aero part ± 0.5 L (otherwise an empty channel)."""
     if ff.kind == AERO:
         bb = np.array(ff.body_bbox)
         pad = 0.5 * ff.ref_length
@@ -215,8 +215,8 @@ def cut_range(ff: FlowField, ax: int) -> tuple[float, float]:
 
 
 def view_box(ff: FlowField) -> tuple | None:
-    """Aero: Ausschnitt um das Bauteil (1 L davor, 2,5 L Nachlauf, 0,75 L seitlich/oben), damit Schnitt und
-    Stromlinien nicht den ganzen Windkanal füllen. Fluid: None (ganzes Gebiet)."""
+    """Aero: window around the part (1 L in front, 2.5 L wake, 0.75 L to the side/top), so that section and
+    streamlines do not fill the whole wind tunnel. Fluid: None (whole domain)."""
     if ff.kind != AERO:
         return None
     bb, ob = np.array(ff.body_bbox, float), np.array(ff.bbox, float)
@@ -241,7 +241,7 @@ def _clip(ff, obj):
 
 
 def slice_plane(ff: FlowField, ax: int, pos: float):
-    """Schnitt durch das Volumennetz (pyvista PolyData mit allen Feldern), bei Aero auf den Ausschnitt begrenzt."""
+    """Section through the volume mesh (pyvista PolyData with all fields), limited to the window for aero."""
     nrm = np.zeros(3)
     nrm[ax] = 1.0
     org = np.array(ff.X.mean(axis=0))
@@ -250,8 +250,8 @@ def slice_plane(ff: FlowField, ax: int, pos: float):
 
 
 def seeds(ff: FlowField, n: int = 160) -> np.ndarray:
-    """Startpunkte der Stromlinien [mm]. Fluid: auf den Einlässen (leicht ins Fluid versetzt), Aero: Rechen vor
-    dem Bauteil über dessen Stirnfläche (+20 %)."""
+    """Seed points of the streamlines [mm]. Fluid: on the inlets (slightly offset into the fluid), aero: rake in front
+    of the part across its frontal area (+20 %)."""
     rng = np.random.default_rng(0)
     if ff.kind == AERO:
         bb = np.array(ff.body_bbox)
@@ -283,15 +283,15 @@ def seeds(ff: FlowField, n: int = 160) -> np.ndarray:
         nrm = np.cross(B - A, C - A).sum(axis=0)
         nrm /= np.linalg.norm(nrm) or 1.0
         inside = cen + 1e-3 * np.linalg.norm(ff.X.max(0) - ff.X.min(0)) * nrm
-        # Normale ins Fluid: SU2-Randdreiecke zeigen ins Fluid (mesh.py) – Punkte minimal einwärts versetzen
+        # normal into the fluid: SU2 boundary triangles point into the fluid (mesh.py) – offset points minimally inwards
         P = P + (inside - cen)
-        P = cen + 0.97 * (P - cen)                    # nicht direkt auf der haftenden Wand starten
+        P = cen + 0.97 * (P - cen)                    # do not start directly on the no-slip wall
         pts.append(P)
     return np.vstack(pts) if pts else np.zeros((0, 3))
 
 
 def streamlines(ff: FlowField, n: int = 160):
-    """Stromlinien (pyvista PolyData mit Feldern) ab `seeds`."""
+    """Streamlines (pyvista PolyData with fields) from `seeds`."""
     import pyvista as pv
     P = seeds(ff, n)
     if not len(P):

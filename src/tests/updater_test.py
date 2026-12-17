@@ -1,5 +1,5 @@
-"""Updater ohne großen Download: Versionsvergleich, GitHub-Abfrage, Entpacken und Austausch eines kleinen
-Test-Releases in einem Testordner (Einstellungen bleiben), Rückfall auf den alten Stand bei gesperrter Datei."""
+"""Updater without a large download: version comparison, GitHub query, unpacking and replacing a small test release in
+a test folder (settings are kept), fallback to the old state when a file is locked."""
 import json
 import os
 import subprocess
@@ -35,7 +35,7 @@ def make_zip(path):
 
 
 def install_sync(u, src):
-    """Skript wie launch_install, aber synchron (Test wartet)."""
+    """Script like launch_install, but synchronous (the test waits)."""
     script = u.write_script()
     subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-ProcId", "999999",
                     "-App", u.app_dir(), "-Src", src, "-Restart", "0"], check=True)

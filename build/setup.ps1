@@ -1,6 +1,6 @@
-# Richtet die Entwicklungsumgebung auf einem neuen Rechner ein (nach git clone):
-#   portables Python 3.12.8 (NuGet) nach _tools\python und alle Pakete aus requirements.txt.
-# Aufruf:  powershell -ExecutionPolicy Bypass -File build\setup.ps1   [-Target <Ordner>]
+# Sets up the development environment on a new machine (after git clone):
+#   portable Python 3.12.8 (NuGet) into _tools\python and all packages from requirements.txt.
+# Usage:  powershell -ExecutionPolicy Bypass -File build\setup.ps1   [-Target <folder>]
 param([string]$Target = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -12,7 +12,7 @@ if (-not (Test-Path $py)) {
     New-Item -ItemType Directory -Force $dl | Out-Null
     $zip = Join-Path $dl "python.zip"
     if (-not (Test-Path $zip)) {
-        Write-Host "Lade Python 3.12.8 (NuGet) ..."
+        Write-Host "Downloading Python 3.12.8 (NuGet) ..."
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest "https://www.nuget.org/api/v2/package/python/3.12.8" -OutFile $zip -UseBasicParsing
     }
@@ -27,17 +27,17 @@ if (-not (Test-Path $py)) {
 & $py -m ensurepip --upgrade | Out-Null
 & $py -m pip install --upgrade pip --disable-pip-version-check -q
 & $py -m pip install -r (Join-Path $root "requirements.txt") --disable-pip-version-check
-if ($LASTEXITCODE -ne 0) { throw "pip install fehlgeschlagen" }
-& $py -c "import numpy, scipy, numba, gmsh, pypardiso, pyvista, pyvistaqt, PySide6; print('Umgebung OK:', __import__('sys').version.split()[0])"
+if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+& $py -c "import numpy, scipy, numba, gmsh, pypardiso, pyvista, pyvistaqt, PySide6; print('Environment OK:', __import__('sys').version.split()[0])"
 
-# Strömungslöser SU2 (OpenMP-Build, keine Installation/MPI nötig) nach _tools\su2
+# flow solver SU2 (OpenMP build, no installation/MPI needed) into _tools\su2
 $su2ver = "8.6.0"
 $su2 = Join-Path $root "_tools\su2"
 if (-not (Test-Path (Join-Path $su2 "SU2_CFD.exe"))) {
     $dl = Join-Path $root "_tools\dl\su2"
     New-Item -ItemType Directory -Force $dl | Out-Null
     $zip = Join-Path $dl "su2.zip"
-    Write-Host "Lade SU2 $su2ver ..."
+    Write-Host "Downloading SU2 $su2ver ..."
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest "https://github.com/su2code/SU2/releases/download/v$su2ver/SU2_v${su2ver}_win64-omp.zip" -OutFile $zip -UseBasicParsing
     $x = Join-Path $dl "x"
@@ -47,4 +47,4 @@ if (-not (Test-Path (Join-Path $su2 "SU2_CFD.exe"))) {
     Copy-Item (Join-Path $x "bin\SU2_CFD.exe"), (Join-Path $x "bin\SU2_SOL.exe") $su2
 }
 & (Join-Path $su2 "SU2_CFD.exe") --help | Select-Object -First 1
-Write-Host "Fertig. Test:  $py src\tests\validate.py"
+Write-Host "Done. Test:  $py src\tests\validate.py"

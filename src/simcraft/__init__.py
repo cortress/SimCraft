@@ -1,5 +1,5 @@
-"""SimCraft - portable FEM-Simulation (linear-statisch, modal, thermisch).
+"""SimCraft - portable FEM simulation (linear static, modal, thermal).
 
-Einheitensystem intern: mm, N, s, t (Tonne), MPa, mJ, mW, K.
+Internal unit system: mm, N, s, t (tonne), MPa, mJ, mW, K.
 """
 __version__ = "0.10.4"

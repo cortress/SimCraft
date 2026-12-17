@@ -1,6 +1,6 @@
-"""Test Phase 3: Strömungsnetz (Tetraeder + Prismenschichten) für Rohrbogen (Hohlraum) und Körper (Windkanal).
-Prüft Volumen, Gültigkeit aller Zellen, Randmarker, y⁺-Rechner und die Lesbarkeit durch SU2 (Netzprüfung).
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_mesh_test.py [grob|mittel|fein] [--su2]"""
+"""Test phase 3: flow mesh (tetrahedra + prism layers) for the pipe bend (cavity) and the body (wind tunnel).
+Checks volume, validity of all cells, boundary markers, y⁺ calculator and readability by SU2 (mesh check).
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_mesh_test.py [grob|mittel|fein] [--su2]"""
 from __future__ import annotations
 
 import math
@@ -37,7 +37,7 @@ def ok(name, cond, info=""):
 
 
 def su2_check(m: mesh.FlowMesh, markers_cfg: dict):
-    """SU2 liest das Netz und rechnet 2 Iterationen (Netzvorverarbeitung, Orientierung, Marker)."""
+    """SU2 reads the mesh and computes 2 iterations (mesh preprocessing, orientation, markers)."""
     d = os.path.dirname(m.su2)
     cfg = su2.inc_base(mesh=os.path.basename(m.su2), iters=2)
     cfg.update(markers_cfg)
@@ -61,9 +61,9 @@ def check_mesh(m: mesh.FlowMesh, dom: domain.FlowDomain, groups: set[str]):
     ok("Randmarker = Gebietsgruppen", set(m.markers) == groups, str(sorted(m.markers)))
 
 
-# ---------------------------------------------------------------- y⁺-Rechner
+# ---------------------------------------------------------------- y⁺ calculator
 print("\ny⁺-Rechner")
-# Platte Re = 1e6 (U = 15 m/s, L = 1 m, ν = 1,5e-5): c_f = 0,026 Re^(−1/7) = 3,57e-3, u_τ = 0,634 m/s
+# plate Re = 1e6 (U = 15 m/s, L = 1 m, ν = 1.5e-5): c_f = 0.026 Re^(−1/7) = 3.57e-3, u_τ = 0.634 m/s
 cf = mesh.skin_friction(1e6, internal=False)
 check("c_f Platte Re 10⁶ (0,026 Re^−1/7)", cf, 0.026 / 1e6 ** (1 / 7), 1e-9)
 y1 = mesh.first_cell_height(15.0, 1.0, 1.5e-5, 1.0)
@@ -73,7 +73,7 @@ sp = mesh.layer_spec(2.0, True, 15.0, 1.0, 1.5e-5, internal=False)
 check("oberste Schicht = 0,4 h", sp.first * sp.ratio ** (sp.n - 1), 0.8, 0.25)
 print(f"   Schichten: {sp.n} × ab {sp.first * 1000:.3g} µm, Wachstum {sp.ratio:.3g}, Dicke {sp.total:.3g} mm")
 
-# ---------------------------------------------------------------- Rohrbogen
+# ---------------------------------------------------------------- pipe bend
 print(f"\nRohrbogen – Hohlraum, Netz {LEVEL}")
 p = os.path.join(SAMPLES, "rohrbogen.step")
 geo = geom.load_cad(p)
@@ -94,7 +94,7 @@ if RUN_SU2:
                   "INC_OUTLET_TYPE": "PRESSURE_OUTLET", "MARKER_OUTLET": ("outlet_1", 0.0),
                   "MARKER_HEATFLUX": ("wall", 0.0)})
 
-# ---------------------------------------------------------------- Körper im Windkanal
+# ---------------------------------------------------------------- body in the wind tunnel
 print(f"\nKörper – Windkanal +X mit festem Boden, 30 m/s, Netz {LEVEL}")
 p3 = os.path.join(SAMPLES, "koerper.step")
 geom.load_cad(p3)

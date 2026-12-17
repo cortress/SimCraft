@@ -1,8 +1,8 @@
-"""Test Empfehlungen (cfd/advice.py) und Düsenkennwerte (run.FlowResult) – ohne Vernetzen und Rechnen.
+"""Test recommendations (cfd/advice.py) and nozzle key figures (run.FlowResult) – without meshing and solving.
 
-Synthetische Gebiete und Ergebnisse: Einlass/Auslass fehlen, Austritt ins Freie, turbulente Engstelle, Wandschichten
-nach y⁺, Konvergenz, Massenbilanz, Passungsspalt, Mach-Warnung, Übernehmen; ζ an der engsten Öffnung, K-Faktor.
-Aufruf:  ..\\_tools\\python\\python.exe tests\\cfd_advice_test.py
+Synthetic domains and results: missing inlet/outlet, discharge into open space, turbulent constriction, wall layers
+by y⁺, convergence, mass balance, fit gap, Mach warning, apply; ζ at the narrowest opening, K-factor.
+Usage:  ..\\_tools\\python\\python.exe tests\\cfd_advice_test.py
 """
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ st = fluid_study()
 st.flow.turbulence = "laminar"
 r = advice.recommend(st, dom_pipe())
 ok("laminar bei Re ≈ 10 600 -> Warnung + auto", any(x.apply.get("turbulence") == "auto" for x in r), titles(r))
-st = fluid_study(q=1.0)                      # Re am Einlass ≈ 1060, im Mund Ø2: ≈ 10 600
+st = fluid_study(q=1.0)                      # Re at the inlet ≈ 1060, in the mouth Ø2: ≈ 10,600
 r = advice.recommend(st, dom_pipe(20, 2))
 ok("laminar am Einlass, turbulente Engstelle -> SST", any(x.apply.get("turbulence") == "sst" for x in r), titles(r))
 ok("Verengung zum Auslass erkannt", "Verengung zum Auslass" in titles(r))

@@ -1,21 +1,22 @@
-"""Zweiter Strömungslöser: OpenFOAM (simpleFoam) als Zusatzpaket (addons.py, Ordner addons\\openfoam).
+"""Second flow solver: OpenFOAM (simpleFoam) as an add-on (addons.py, folder addons\\openfoam).
 
-Wofür: Düsen und Sprinkler mit Austritt ins Freie. SU2 kennt keinen Druckrand mit Rückströmung; am großen
-Umgebungsraum divergiert der Druckauslass dort, das Fernfeld konvergiert nicht (docs/cfd/DUESEN.md). OpenFOAM hat
-dafür `totalPressure` + `pressureInletOutletVelocity`, und `flowRateInletVelocity` gibt den Volumenstrom exakt vor
-(keine Regelung nötig). Machbarkeit und Genauigkeit: docs/cfd/OPENFOAM.md.
+What for: nozzles and sprinklers discharging into open space. SU2 has no pressure boundary with backflow; at the
+large ambient region the pressure outlet diverges there and the far field does not converge (docs/cfd/NOZZLES.md).
+OpenFOAM has `totalPressure` + `pressureInletOutletVelocity` for this, and `flowRateInletVelocity` prescribes the
+flow rate exactly (no control needed). Feasibility and accuracy: docs/cfd/OPENFOAM.md.
 
-Ablauf (im Ordner `solve` neben dem Netz, wie bei SU2):
-1. SimCraft-Netz (mesh.su2: Tetraeder, Prismen, Pyramiden) -> gmsh-MSH 2.2 -> gmshToFoam.
-2. polyDualMesh: Polyeder um jeden Netzknoten (wie SU2s Kontrollvolumen). Auf reinen Tetraedern ist OpenFOAM sonst
-   ~18 % ungenau bei der Wandreibung (Rohr), mit Polyedern ~1 %. Meldet checkMesh danach Fehler (zusammengedrückte
-   Wandschichten), rechnet SimCraft auf dem ursprünglichen Netz.
-3. simpleFoam in zwei Stufen: robuster Start mit Upwind (1. Ordnung), dann linearUpwind (2. Ordnung) ab der
-   Startlösung. Divergiert Stufe 2, gilt das Ergebnis der Stufe 1 (mit Hinweis).
-4. Ergebnis in SU2-Form ablegen (restart.csv mit Knotenwerten in Netzknoten-Reihenfolge, history.csv), damit
-   Auswertung (run.evaluate), Felder und Anzeige unverändert bleiben. Volumenströme exakt aus den Flüssen (phi).
+Procedure (in the folder `solve` next to the mesh, as with SU2):
+1. SimCraft mesh (mesh.su2: tetrahedra, prisms, pyramids) -> gmsh MSH 2.2 -> gmshToFoam.
+2. polyDualMesh: polyhedra around every mesh node (like SU2's control volumes). On pure tetrahedra OpenFOAM is
+   otherwise ~18 % off in wall friction (pipe), with polyhedra ~1 %. If checkMesh reports errors afterwards
+   (squeezed wall layers), SimCraft computes on the original mesh.
+3. simpleFoam in two stages: robust start with upwind (1st order), then linearUpwind (2nd order) from the
+   start solution. If stage 2 diverges, the result of stage 1 applies (with a note).
+4. Store the result in SU2 form (restart.csv with nodal values in mesh-node order, history.csv), so that
+   evaluation (run.evaluate), fields and display stay unchanged. Flow rates exactly from the fluxes (phi).
 
-OpenFOAM rechnet hier mit einem Prozess (ohne MPI). Programme ohne Fenster, Drücke in OpenFOAM kinematisch (p/ρ).
+OpenFOAM computes with one process here (without MPI). Programs without windows; pressures in OpenFOAM are
+kinematic (p/ρ).
 """
 from __future__ import annotations
 
@@ -34,9 +35,9 @@ from ..model import FLUID
 from . import su2
 
 AID = "openfoam"
-SU2_TO_MSH = {10: (4, 4), 13: (6, 6), 14: (7, 5), 12: (5, 8), 5: (2, 3), 9: (3, 4)}   # su2 -> (msh-Typ, Knoten)
-STAGE1 = 300                         # Iterationen robuster Start (Upwind)
-INTENSITY = 0.05                     # Turbulenzgrad am Einlass
+SU2_TO_MSH = {10: (4, 4), 13: (6, 6), 14: (7, 5), 12: (5, 8), 5: (2, 3), 9: (3, 4)}   # su2 -> (msh type, nodes)
+STAGE1 = 300                         # iterations of the robust start (upwind)
+INTENSITY = 0.05                     # turbulence intensity at the inlet
 
 
 class OpenFOAMError(RuntimeError):
@@ -48,10 +49,10 @@ def available() -> bool:
 
 
 def wanted(study) -> bool:
-    """Rechnet diese Studie mit OpenFOAM? (Einstellung „Löser“; automatisch bei Austritt ins Freie, falls installiert)"""
+    """Does this study compute with OpenFOAM? (setting "Solver"; automatic for discharge into open space, if installed)"""
     fs = study.flow
     s = getattr(fs, "solver", "auto")
-    if study.kind != FLUID:                              # Umströmung: nur SU2 eingerichtet
+    if study.kind != FLUID:                              # external flow: only SU2 is set up
         return False
     return s == "openfoam" or (s == "auto" and fs.free_outlet and available())
 
@@ -73,7 +74,7 @@ _FLAGS = 0x08000000 | 0x00004000                     # CREATE_NO_WINDOW | BELOW_
 
 
 def _run(case, prog, *args, log_name=None, on_line=None, stop=None) -> int:
-    """OpenFOAM-Programm im Fall starten. Ausgabe nach log.<prog>; on_line je Zeile; stop() -> sauber beenden."""
+    """Start an OpenFOAM program in the case. Output to log.<prog>; on_line per line; stop() -> end cleanly."""
     exe = os.path.join(_bin(), prog + ".exe")
     if not os.path.exists(exe):
         raise OpenFOAMError(f"{prog}.exe fehlt im Zusatzpaket OpenFOAM – bitte neu installieren (Einstellungen).")
@@ -89,7 +90,7 @@ def _run(case, prog, *args, log_name=None, on_line=None, stop=None) -> int:
                 on_line(line)
             if stop and not asked and stop():
                 asked = time.time()
-                _set(case, "system/controlDict", "stopAt", "writeNow")     # sauber: aktuellen Stand schreiben
+                _set(case, "system/controlDict", "stopAt", "writeNow")     # clean: write the current state
             if asked and time.time() - asked > 60:
                 pr.kill()
         return pr.wait()
@@ -102,9 +103,9 @@ def _set(case, rel, key, value):
     open(p, "w", encoding="utf-8", newline="\n").write(s)
 
 
-# ------------------------------------------------------------------ Netz
+# ------------------------------------------------------------------ mesh
 def write_msh(su2_path: str, msh_path: str) -> tuple[int, list[str]]:
-    """SU2-Netz -> gmsh MSH 2.2 (ASCII). Marker werden Physical Groups. Rückgabe (Knotenzahl, Marker)."""
+    """SU2 mesh -> gmsh MSH 2.2 (ASCII). Markers become physical groups. Returns (node count, markers)."""
     elems, nodes, markers = [], [], []
     with open(su2_path, encoding="ascii") as f:
         line = f.readline()
@@ -115,7 +116,7 @@ def write_msh(su2_path: str, msh_path: str) -> tuple[int, list[str]]:
                     v = f.readline().split()
                     t = int(v[0])
                     c = [int(a) + 1 for a in v[1:1 + SU2_TO_MSH[t][1]]]
-                    if t == 13:                          # VTK-Keil -> gmsh-Prisma (Umlaufsinn umgekehrt)
+                    if t == 13:                          # VTK wedge -> gmsh prism (reversed winding)
                         c = [c[0], c[2], c[1], c[3], c[5], c[4]]
                     elems.append((t, c))
             elif s.startswith("NPOIN="):
@@ -178,7 +179,7 @@ def _mesh_ok(case) -> tuple[bool, str]:
     return not bad, t
 
 
-# ------------------------------------------------------------------ Fall
+# ------------------------------------------------------------------ case
 HEAD = "FoamFile\n{\n    version 2.0;\n    format ascii;\n    class %s;\n    object %s;\n}\n"
 
 
@@ -190,8 +191,8 @@ def _write(case, rel, body, cls="dictionary"):
 
 
 def _schemes(order2: bool, turb: bool = True, dual: bool = False) -> str:
-    """Stufe 1 robust (Upwind, begrenzte Gradienten), Stufe 2 genau. Laminar auf Polyedern ohne Begrenzer:
-    Rohr Re 50 grob 1 %, mit cellLimited/limited 0,5 dagegen 5 % zu viel Druckverlust."""
+    """Stage 1 robust (upwind, limited gradients), stage 2 accurate. Laminar on polyhedra without limiter:
+    pipe Re 50 coarse 1 %, with cellLimited/limited 0.5 on the other hand 5 % too much pressure loss."""
     u = "bounded Gauss linearUpwind grad(U)" if order2 else "bounded Gauss upwind"
     lim = order2 and turb or not order2
     g = ("default Gauss linear; grad(U) cellLimited Gauss linear 1;" if lim else "default Gauss linear;") if order2 \
@@ -210,10 +211,10 @@ wallDist {{ method meshWave; }}
 
 
 def _fv_solution(turb: bool, stage2: bool) -> str:
-    """Stufe 1 ohne Konvergenzkriterium (läuft bis zum Ende der Stufe, sonst „konvergiert“ schon die ungenaue
-    Upwind-Lösung), Stufe 2 mit. Turbulent stärker gedämpft (Sprinkler: 0,7/0,3 divergierte, 0,5/0,2 nicht)."""
+    """Stage 1 without convergence criterion (runs to the end of the stage, otherwise the inaccurate upwind solution
+    already "converges"), stage 2 with. Turbulent more strongly damped (sprinkler: 0.7/0.3 diverged, 0.5/0.2 did not)."""
     ru, rp = (0.5, 0.2) if turb else ((0.9, 1.0) if stage2 else (0.7, 0.3))
-    simplec = "yes" if stage2 and not turb else "no"   # SIMPLEC: laminar schneller, ohne Druck-Unterrelaxation
+    simplec = "yes" if stage2 and not turb else "no"   # SIMPLEC: laminar faster, without pressure under-relaxation
     res = ("p 1e-5; U 1e-6; \"(k|omega)\" 1e-5;" if turb else "p 1e-6; U 1e-7;") if stage2 else ""
     return f"""
 solvers
@@ -227,7 +228,7 @@ relaxationFactors {{ equations {{ U {ru}; k {ru}; omega {ru}; }} fields {{ p {rp
 
 
 def setup(case: str, study, dom, fmesh, cfg: dict, targets: dict, info: dict, names: list[str]) -> dict:
-    """Randbedingungen, Stoffwerte, Löser- und Ausgabeeinstellungen. Rückgabe: Einlässe {Marker: Q [m³/s]}."""
+    """Boundary conditions, material properties, solver and output settings. Returns: inlets {marker: Q [m³/s]}."""
     from .run import _inward_normal
     fl = study.flow.fluid
     rho, nu = fl.rho, fl.mu / fl.rho
@@ -253,7 +254,7 @@ def setup(case: str, study, dom, fmesh, cfg: dict, targets: dict, info: dict, na
             nut_bc.append(f"{g} {{ type calculated; value uniform 0; }}")
         elif g.startswith("outlet"):
             p0 = p_out.get(g, 0.0) / rho
-            if g == "outlet_free":                       # Umgebung: Rückströmung mit Totaldruck p0
+            if g == "outlet_free":                       # ambient: backflow with total pressure p0
                 p_bc.append(f"{g} {{ type totalPressure; p0 uniform {p0:.6g}; value uniform {p0:.6g}; }}")
             else:
                 p_bc.append(f"{g} {{ type fixedValue; value uniform {p0:.6g}; }}")
@@ -319,7 +320,7 @@ functions
     return flows
 
 
-# ------------------------------------------------------------------ Ergebnis
+# ------------------------------------------------------------------ result
 def _times(case) -> list[str]:
     ts = [d for d in os.listdir(case) if re.fullmatch(r"\d+(\.\d+)?", d) and d != "0"]
     return sorted(ts, key=float)
@@ -340,10 +341,10 @@ def _internal(case, t, name) -> np.ndarray:
 
 
 def _point_values(case, t, n_nodes, dual: bool, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(p kinematisch, U) in den Netzknoten (Reihenfolge = mesh.su2)."""
+    """(p kinematic, U) at the mesh nodes (order = mesh.su2)."""
     if dual:
-        # polyDualMesh: eine Zelle je Netzknoten, meist in Knotenreihenfolge – an Kanten/Ecken des Rands aber
-        # umsortiert. Darum: Zelle i, wenn ihr Mittelpunkt nahe Knoten i liegt, sonst die nächstgelegene Zelle.
+        # polyDualMesh: one cell per mesh node, mostly in node order – but reordered at edges/corners of the
+        # boundary. Hence: cell i if its centre lies close to node i, otherwise the nearest cell.
         from scipy.spatial import cKDTree
         p, U = _internal(case, t, "p"), _internal(case, t, "U")
         if len(p) < n_nodes:
@@ -351,7 +352,7 @@ def _point_values(case, t, n_nodes, dual: bool, X: np.ndarray) -> tuple[np.ndarr
         if _run(case, "postProcess", "-func", "writeCellCentres", "-time", t):
             raise OpenFOAMError("Zellmittelpunkte nicht lesbar (log.postProcess).")
         C = _internal(case, t, "C")
-        h = cKDTree(X).query(X, k=2)[0][:, 1]                 # Abstand zum nächsten Nachbarknoten
+        h = cKDTree(X).query(X, k=2)[0][:, 1]                 # distance to the nearest neighbour node
         idx = np.arange(n_nodes)
         far = np.linalg.norm(C[:n_nodes] - X, axis=1) > 0.5 * h
         if far.any():
@@ -379,14 +380,14 @@ def _point_values(case, t, n_nodes, dual: bool, X: np.ndarray) -> tuple[np.ndarr
         n = int(sub[i + 2])
         return np.array(sub[i + 4:i + 4 + n * ncomp], float).reshape(n, ncomp)
     p, U = parr("p", 1)[:, 0], parr("U", 3)
-    # ASCII-VTK schreibt 6 Stellen; vertauschte Knoten lägen um eine Zellgröße daneben
+    # ASCII VTK writes 6 digits; swapped nodes would be off by one cell size
     if len(P) < n_nodes or np.abs(P[:n_nodes] - X).max() > 2e-5 * np.abs(X).max():
         raise OpenFOAMError("Punktreihenfolge von OpenFOAM passt nicht zum Netz.")
     return p[:n_nodes], U[:n_nodes]
 
 
 def _series(case, fo) -> dict[int, float]:
-    """Verlauf eines Funktionsobjekts (Iteration -> Wert) über alle Startzeiten (Stufe 1 und 2)."""
+    """History of a function object (iteration -> value) over all start times (stages 1 and 2)."""
     d = os.path.join(case, "postProcessing", fo)
     out = {}
     if not os.path.isdir(d):
@@ -408,12 +409,12 @@ def _phi_sum(case, g) -> float | None:
     return s[max(s)] if s else None
 
 
-MON_WIN, MON_TOL = 100, 0.002            # Einlassdruck über 100 Iterationen auf 0,2 % stabil = fertig
+MON_WIN, MON_TOL = 100, 0.002            # inlet pressure stable to 0.2 % over 100 iterations = done
 
 
 def _settled(case, names, it0) -> bool:
-    """Einlassdruck (Mittel über die Fläche) seit it0 mindestens MON_WIN Iterationen und darin auf MON_TOL stabil.
-    OpenFOAMs normierte Residuen bleiben bei Strahlen ins Freie oft bei 10⁻⁵ stehen, obwohl sich nichts mehr ändert."""
+    """Inlet pressure (area average) for at least MON_WIN iterations since it0 and stable within MON_TOL.
+    OpenFOAM's normalised residuals often stall at 10⁻⁵ for jets into open space although nothing changes any more."""
     ok = False
     for g in names:
         if not g.startswith("inlet"):
@@ -429,9 +430,9 @@ def _settled(case, names, it0) -> bool:
     return ok
 
 
-# ------------------------------------------------------------------ Rechnen
+# ------------------------------------------------------------------ solving
 def solve(study, dom, fmesh, log=print, progress=None, stop=None):
-    """Wie run.solve, mit OpenFOAM. Rückgabe FlowResult."""
+    """Like run.solve, with OpenFOAM. Returns FlowResult."""
     from . import run
     if not available():
         raise OpenFOAMError("Das Zusatzpaket OpenFOAM ist nicht installiert (Datei › Einstellungen › Zusatzpakete).")
@@ -488,7 +489,7 @@ def solve(study, dom, fmesh, log=print, progress=None, stop=None):
             it0 = state["stage2"]
             if it0 is not None and not state["settled"] and (state["it"] - it0) % 25 == 0 \
                     and hist["rp"] and hist["rp"][-1] < -3 and _settled(case, names, it0):
-                state["settled"] = True                  # Kennwert steht: sauber beenden
+                state["settled"] = True                  # key figure settled: end cleanly
                 _set(case, "system/controlDict", "stopAt", "writeNow")
                 if log:
                     log(f"OpenFOAM: Einlassdruck seit {MON_WIN} Iterationen stabil (< {100 * MON_TOL:.1g} %) – Ende.")
@@ -553,7 +554,7 @@ def solve(study, dom, fmesh, log=print, progress=None, stop=None):
     ts = _times(case)
     if not ts:
         raise OpenFOAMError("OpenFOAM hat kein Ergebnis geschrieben (openfoam.log).")
-    # SU2-Form ablegen
+    # store in SU2 form
     z = np.load(os.path.join(os.path.dirname(fmesh.su2), "mesh_view.npz"))
     X = z["X"].astype(float) * 1e-3
     p_k, U = _point_values(case, ts[-1], n_nodes, dual, X)
@@ -572,7 +573,7 @@ def solve(study, dom, fmesh, log=print, progress=None, stop=None):
     res.stopped = stopped
     res.seconds = time.time() - t0
     run.evaluate(res, study, dom, fmesh, cfg, converged=state["conv"], solver_log="openfoam.log")
-    # Volumenströme exakt aus den Flächenflüssen
+    # flow rates exactly from the face fluxes
     qi = qo = 0.0
     for g, o in res.openings.items():
         q = _phi_sum(case, g)

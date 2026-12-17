@@ -1,17 +1,17 @@
-"""Baut das Zusatzpaket „OpenFOAM“ aus dem offiziellen Windows-Installer von openfoam.com.
+"""Builds the "OpenFOAM" add-on from the official Windows installer from openfoam.com.
 
-Der Installer wird NICHT ausgeführt: Das NSIS-Archiv wird gelesen, daraus msys64.7z entpackt (py7zr) und nur das
-Nötige übernommen – die gebrauchten Programme, ihre DLLs (Abhängigkeiten aus den PE-Importtabellen plus die zur
-Laufzeit geladenen Bibliotheken) und OpenFOAMs etc-Ordner. libPstream wird gegen die MPI-freie Fassung getauscht
-(MS-MPI bräuchte eine Installation mit Administratorrechten; SimCraft rechnet mit einem Prozess).
+The installer is NOT run: the NSIS archive is read, msys64.7z is unpacked from it (py7zr) and only what is needed
+is taken – the programs used, their DLLs (dependencies from the PE import tables plus the libraries loaded at run
+time) and OpenFOAM's etc folder. libPstream is swapped for the MPI-free version (MS-MPI would need an installation
+with administrator rights; SimCraft computes with one process).
 
-Ergebnis:
-  addons\\openfoam\\                                  installiert für den Quellcode-Start (wie nach dem Download)
-  dist\\addons\\SimCraft-Addon-OpenFOAM-<ver>-win64.zip  zum Hochladen als Release-Asset (build\\release_addon.ps1)
+Result:
+  addons\\openfoam\\                                  installed for starting from source (as after the download)
+  dist\\addons\\SimCraft-Addon-OpenFOAM-<ver>-win64.zip  for upload as a release asset (build\\release_addon.ps1)
 
-Aufruf (einmalig: ..\\_tools\\python\\python.exe -m pip install py7zr, nur für dieses Skript):
+Usage (once: ..\\_tools\\python\\python.exe -m pip install py7zr, only for this script):
   _tools\\python\\python.exe build\\make_addon_openfoam.py <OpenFOAM-v2606-windows-mingw.exe>
-Download des Installers: https://dl.openfoam.com/source/v2606/ (verweist auf SourceForge).
+Installer download: https://dl.openfoam.com/source/v2606/ (redirects to SourceForge).
 """
 import hashlib
 import json
@@ -31,7 +31,7 @@ OF_VER = "v2606"
 TYPE = "win64MingwDPInt32Opt"
 PRE = f"msys64/home/ofuser/OpenFOAM/OpenFOAM-{OF_VER}/"
 EXES = ("simpleFoam", "gmshToFoam", "polyDualMesh", "checkMesh", "foamToVTK", "postProcess", "foamDictionary")
-# zur Laufzeit per Name geladen (controlDict libs, Function Objects, Turbulenz)
+# loaded by name at run time (controlDict libs, function objects, turbulence)
 RUNTIME = ("libforces.dll", "libfieldFunctionObjects.dll", "libutilityFunctionObjects.dll",
            "libincompressibleTurbulenceModels.dll", "libturbulenceModels.dll", "libincompressibleTransportModels.dll",
            "libfvOptions.dll", "libfiniteVolume.dll", "libmeshTools.dll", "libsampling.dll", "libconversion.dll",
@@ -41,7 +41,7 @@ RUNTIME = ("libforces.dll", "libfieldFunctionObjects.dll", "libutilityFunctionOb
 
 
 def nsis_file(inst: bytes, name: str) -> bytes:
-    """Datei `name` aus einem NSIS-3-Installer (nicht solide, zlib) – ohne ihn auszuführen."""
+    """File `name` from an NSIS 3 installer (not solid, zlib) – without running it."""
     i = inst.find(b"\xef\xbe\xad\xdeNullsoftInst") - 4
     base = i + 28
 
